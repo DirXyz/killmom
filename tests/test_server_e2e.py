@@ -1,0 +1,348 @@
+import asyncio
+import json
+import unittest
+from pathlib import Path
+
+import aiohttp
+
+from server.protocol import (
+    CLIENT_HELLO,
+    FRAME_BINARY,
+    FRAME_TEXT,
+    SERVER_HELLO,
+    probe_km_tcp,
+    read_frame,
+    write_frame,
+)
+from server.room_server import RoomServer
+from version import APP_VERSION, PROTOCOL_VERSION
+
+
+class TestRoomServerE2E(unittest.IsolatedAsyncioTestCase):
+    async def test_single_port_lobby_game_and_voice_relay(self):
+        async def _run_scenario():
+            web_dir = Path(__file__).resolve().parent.parent / "web"
+            srv = RoomServer(web_dir=web_dir, port=0, host="127.0.0.1")
+            port = await srv.start()
+            base_http = f"http://127.0.0.1:{port}"
+            ws_url = f"ws://127.0.0.1:{port}/ws"
+
+            try:
+                timeout = aiohttp.ClientTimeout(total=5)
+                async with aiohttp.ClientSession(timeout=timeout) as session:
+                    # 1. Static index + JS served on the same single port
+                    async with session.get(f"{base_http}/") as resp:
+                        self.assertEqual(resp.status, 200)
+                        text = await resp.text()
+                        self.assertIn("KillMom", text)
+
+                    async with session.get(f"{base_http}/api/health") as resp:
+                        self.assertEqual(resp.status, 200)
+                        hdata = await resp.json()
+                        self.assertEqual(hdata["game"], "KillMom")
+
+                    async with session.get(f"{base_http}/static/app.js") as resp:
+                        self.assertEqual(resp.status, 200)
+
+                    # 2. Two human clients connect via WebSocket on the same port
+                    async with session.ws_connect(ws_url) as ws1, session.ws_connect(ws_url) as ws2:
+                        await ws1.send_str(
+                            json.dumps(
+                                {
+                                    "type": "join",
+                                    "name": "房主测试",
+                                    "app_version": APP_VERSION,
+                                    "protocol_version": PROTOCOL_VERSION,
+                                    "platform": "pc",
+                                }
+                            )
+                        )
+                        w1_msg = json.loads(await asyncio.wait_for(ws1.receive_str(), timeout=5.0))
+                        self.assertEqual(w1_msg["type"], "welcome")
+                        self.assertTrue(w1_msg["is_host"])
+
+                        await ws2.send_str(
+                            json.dumps(
+                                {
+                                    "type": "join",
+                                    "name": "朋友测试",
+                                    "app_version": APP_VERSION,
+                                    "protocol_version": PROTOCOL_VERSION,
+                                    "platform": "android",
+                                }
+                            )
+                        )
+                        w2_msg = json.loads(await asyncio.wait_for(ws2.receive_str(), timeout=5.0))
+                        self.assertEqual(w2_msg["type"], "welcome")
+                        self.assertFalse(w2_msg["is_host"])
+
+                        # 3. Binary voice frame sent by ws1 is relayed to ws2 on the same port
+                        await ws1.send_bytes(b"\x01\x10\x20\x30\x40")
+                        got_voice = False
+                        for _ in range(10):
+                            msg = await asyncio.wait_for(ws2.receive(), timeout=2.0)
+                            if msg.type == aiohttp.WSMsgType.BINARY:
+                                self.assertEqual(msg.data[:2], b"\x01\x00")
+                                self.assertEqual(msg.data[2:], b"\x10\x20\x30\x40")
+                                got_voice = True
+                                break
+                        self.assertTrue(got_voice)
+
+                        # 4. Fill remaining 4 seats with bots and start game
+                        await ws1.send_str(json.dumps({"type": "fill_bots"}))
+                        await asyncio.sleep(0.1)
+                        await ws1.send_str(json.dumps({"type": "start_game"}))
+
+                        game_state = None
+                        for _ in range(15):
+                            raw = await asyncio.wait_for(ws1.receive(), timeout=3.0)
+                            if raw.type == aiohttp.WSMsgType.TEXT:
+                                parsed = json.loads(raw.data)
+                                if parsed.get("type") == "state" and parsed.get("game"):
+                                    game_state = parsed["game"]
+                                    break
+                        self.assertIsNotNone(game_state)
+                        self.assertEqual(game_state["phase"], "peeking")
+                        self.assertEqual(len(game_state["players"]), 6)
+            finally:
+                await asyncio.wait_for(srv.stop(), timeout=5.0)
+
+        await asyncio.wait_for(_run_scenario(), timeout=15.0)
+
+    async def test_raw_tcp_km_protocol_and_bot_numbering_reuse(self):
+        async def _run_raw_tcp():
+            web_dir = Path(__file__).resolve().parent.parent / "web"
+            srv = RoomServer(web_dir=web_dir, port=0, host="127.0.0.1")
+            port = await srv.start()
+            w1 = None
+            w2 = None
+            try:
+                # 1. Raw TCP probe works with zero HTTP headers
+                probe = await probe_km_tcp("127.0.0.1", port, timeout=4.0)
+                self.assertTrue(probe["ok"])
+                self.assertEqual(probe["game"], "KillMom")
+                self.assertEqual(probe["port"], port)
+
+                # 2. Two raw binary KM2026 TCP clients connect on the same port
+                r1, w1 = await asyncio.open_connection("127.0.0.1", port)
+                w1.write(CLIENT_HELLO)
+                await w1.drain()
+                self.assertEqual(await r1.readexactly(len(SERVER_HELLO)), SERVER_HELLO)
+
+                r2, w2 = await asyncio.open_connection("127.0.0.1", port)
+                w2.write(CLIENT_HELLO)
+                await w2.drain()
+                self.assertEqual(await r2.readexactly(len(SERVER_HELLO)), SERVER_HELLO)
+
+                await write_frame(
+                    w1,
+                    FRAME_TEXT,
+                    json.dumps(
+                        {
+                            "type": "join",
+                            "name": "TCP房主",
+                            "app_version": APP_VERSION,
+                            "protocol_version": PROTOCOL_VERSION,
+                            "platform": "pc",
+                        }
+                    ).encode("utf-8"),
+                )
+                ft, pl = await asyncio.wait_for(read_frame(r1), timeout=4.0)
+                self.assertEqual(ft, FRAME_TEXT)
+                self.assertEqual(json.loads(pl.decode("utf-8"))["type"], "welcome")
+
+                await write_frame(
+                    w2,
+                    FRAME_TEXT,
+                    json.dumps(
+                        {
+                            "type": "join",
+                            "name": "TCP朋友",
+                            "app_version": APP_VERSION,
+                            "protocol_version": PROTOCOL_VERSION,
+                            "platform": "android",
+                        }
+                    ).encode("utf-8"),
+                )
+                ft2, pl2 = await asyncio.wait_for(read_frame(r2), timeout=4.0)
+                self.assertEqual(ft2, FRAME_TEXT)
+                self.assertEqual(json.loads(pl2.decode("utf-8"))["type"], "welcome")
+
+                # 3. Bot numbering reuse: add 3 bots -> AI-1号, AI-2号, AI-3号; remove AI-2号; add bot -> AI-2号
+                for _ in range(3):
+                    await write_frame(w1, FRAME_TEXT, json.dumps({"type": "add_bot"}).encode("utf-8"))
+                    await asyncio.sleep(0.03)
+
+                latest_lobby = None
+                for _ in range(10):
+                    ft, pl = await asyncio.wait_for(read_frame(r1), timeout=3.0)
+                    if ft == FRAME_TEXT:
+                        msg = json.loads(pl.decode("utf-8"))
+                        if msg.get("type") == "state":
+                            latest_lobby = msg["lobby"]
+                            if len(latest_lobby["players"]) == 5:
+                                break
+                self.assertIsNotNone(latest_lobby)
+                bot_names = [p["name"] for p in latest_lobby["players"] if p["is_bot"]]
+                self.assertEqual(bot_names, ["AI-1号", "AI-2号", "AI-3号"])
+
+                bot2 = next(p for p in latest_lobby["players"] if p["name"] == "AI-2号")
+                await write_frame(
+                    w1,
+                    FRAME_TEXT,
+                    json.dumps({"type": "remove_bot", "player_id": bot2["player_id"]}).encode("utf-8"),
+                )
+                await asyncio.sleep(0.05)
+                await write_frame(w1, FRAME_TEXT, json.dumps({"type": "add_bot"}).encode("utf-8"))
+
+                for _ in range(10):
+                    ft, pl = await asyncio.wait_for(read_frame(r1), timeout=3.0)
+                    if ft == FRAME_TEXT:
+                        msg = json.loads(pl.decode("utf-8"))
+                        if msg.get("type") == "state":
+                            names = [p["name"] for p in msg["lobby"]["players"] if p["is_bot"]]
+                            if len(names) == 3 and "AI-2号" in names:
+                                latest_lobby = msg["lobby"]
+                                break
+                self.assertIn("AI-2号", [p["name"] for p in latest_lobby["players"] if p["is_bot"]])
+
+                # 4. Binary voice relay works over raw TCP
+                await write_frame(w1, FRAME_BINARY, b"\x01\xaa\xbb\xcc")
+                got_voice = False
+                for _ in range(10):
+                    ft, pl = await asyncio.wait_for(read_frame(r2), timeout=3.0)
+                    if ft == FRAME_BINARY:
+                        self.assertEqual(pl[:2], b"\x01\x00")
+                        self.assertEqual(pl[2:], b"\xaa\xbb\xcc")
+                        got_voice = True
+                        break
+                self.assertTrue(got_voice)
+            finally:
+                for w in (w1, w2):
+                    if w:
+                        w.close()
+                await asyncio.wait_for(srv.stop(), timeout=5.0)
+
+        await asyncio.wait_for(_run_raw_tcp(), timeout=15.0)
+
+    async def test_version_mismatch_rejection_and_pc_spectator_host_flow(self):
+        async def _run():
+            web_dir = Path(__file__).resolve().parent.parent / "web"
+            srv = RoomServer(web_dir=web_dir, port=0, host="127.0.0.1")
+            port = await srv.start()
+            ws_url = f"ws://127.0.0.1:{port}/ws"
+
+            try:
+                timeout = aiohttp.ClientTimeout(total=8)
+                async with aiohttp.ClientSession(timeout=timeout) as session:
+                    # 1. Version mismatch handshake rejection
+                    async with session.ws_connect(ws_url) as bad_ws:
+                        await bad_ws.send_str(
+                            json.dumps(
+                                {
+                                    "type": "join",
+                                    "name": "旧版本玩家",
+                                    "app_version": "0.0.1",
+                                    "protocol_version": PROTOCOL_VERSION,
+                                    "platform": "android",
+                                }
+                            )
+                        )
+                        reject = json.loads(await asyncio.wait_for(bad_ws.receive_str(), timeout=4.0))
+                        self.assertEqual(reject["type"], "version_mismatch")
+                        self.assertEqual(reject["code"], "VERSION_MISMATCH")
+                        self.assertEqual(reject["host_version"], APP_VERSION)
+                        self.assertEqual(reject["client_version"], "0.0.1")
+
+                    # 2. PC Spectator Host creates room without occupying 6 player slots
+                    async with session.ws_connect(ws_url) as host_ws, session.ws_connect(ws_url) as mob_ws:
+                        await host_ws.send_str(
+                            json.dumps(
+                                {
+                                    "type": "join",
+                                    "name": "PC旁观房主",
+                                    "app_version": APP_VERSION,
+                                    "protocol_version": PROTOCOL_VERSION,
+                                    "platform": "pc",
+                                    "spectator_host": True,
+                                    "as_spectator": True,
+                                }
+                            )
+                        )
+                        hw = json.loads(await asyncio.wait_for(host_ws.receive_str(), timeout=4.0))
+                        self.assertEqual(hw["type"], "welcome")
+                        self.assertTrue(hw["is_host"])
+                        self.assertTrue(hw["is_spectator"])
+
+                        # Android player joins battle seat #1
+                        await mob_ws.send_str(
+                            json.dumps(
+                                {
+                                    "type": "join",
+                                    "name": "手机主力",
+                                    "app_version": APP_VERSION,
+                                    "protocol_version": PROTOCOL_VERSION,
+                                    "platform": "android",
+                                    "as_spectator": False,
+                                }
+                            )
+                        )
+                        mw = json.loads(await asyncio.wait_for(mob_ws.receive_str(), timeout=4.0))
+                        self.assertEqual(mw["type"], "welcome")
+                        self.assertFalse(mw["is_host"])
+                        self.assertFalse(mw["is_spectator"])
+
+                        # Wait for state sync & verify PC host is in spectators, mobile is player 1/6
+                        await host_ws.send_str(json.dumps({"type": "fill_bots"}))
+                        await asyncio.sleep(0.1)
+                        await host_ws.send_str(json.dumps({"type": "start_game"}))
+
+                        host_game = None
+                        for _ in range(20):
+                            msg = await asyncio.wait_for(host_ws.receive(), timeout=3.0)
+                            if msg.type == aiohttp.WSMsgType.TEXT:
+                                parsed = json.loads(msg.data)
+                                if parsed.get("type") == "state" and parsed.get("game"):
+                                    host_game = parsed["game"]
+                                    break
+                        self.assertIsNotNone(host_game)
+                        self.assertTrue(host_game["is_spectator"])
+                        self.assertTrue(host_game["god_view"])
+                        self.assertEqual(len(host_game["players"]), 6)
+
+                        # 3. Spectator sending game_action must be rejected server-side
+                        await host_ws.send_str(
+                            json.dumps({"type": "game_action", "action": {"type": "end_turn"}})
+                        )
+                        err_msg = None
+                        for _ in range(10):
+                            msg = await asyncio.wait_for(host_ws.receive(), timeout=3.0)
+                            if msg.type == aiohttp.WSMsgType.TEXT:
+                                parsed = json.loads(msg.data)
+                                if parsed.get("type") == "error":
+                                    err_msg = parsed["message"]
+                                    break
+                        self.assertIsNotNone(err_msg)
+                        self.assertIn("旁观者", err_msg)
+
+                        # 4. Spectator follow seat switching updates state.game.follow_seat & exposes hand in god_view
+                        await host_ws.send_str(json.dumps({"type": "set_spectate_target", "seat": 2}))
+                        follow_game = None
+                        for _ in range(10):
+                            msg = await asyncio.wait_for(host_ws.receive(), timeout=3.0)
+                            if msg.type == aiohttp.WSMsgType.TEXT:
+                                parsed = json.loads(msg.data)
+                                if parsed.get("type") == "state" and parsed.get("game", {}).get("follow_seat") == 2:
+                                    follow_game = parsed["game"]
+                                    break
+                        self.assertIsNotNone(follow_game)
+                        seat2 = next(p for p in follow_game["players"] if p["seat"] == 2)
+                        self.assertEqual(len(seat2["hand"]), seat2["hand_count"])
+            finally:
+                await asyncio.wait_for(srv.stop(), timeout=5.0)
+
+        await asyncio.wait_for(_run(), timeout=15.0)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,5 @@
+Audio & Particle VFX assets curated from Kenney.nl (CC0 1.0 Universal - Public Domain):
+- RPG Audio: https://kenney.nl/assets/rpg-audio
+- Casino Audio: https://kenney.nl/assets/casino-audio
+- Impact Sounds: https://kenney.nl/assets/impact-sounds
+- Particle Pack: https://kenney.nl/assets/particle-pack

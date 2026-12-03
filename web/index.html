@@ -1,0 +1,403 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <title>KillMom · 六人暗战卡牌桌游</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <div id="toast-container"></div>
+
+  <!-- 1. Connect Screen -->
+  <section id="screen-connect" class="screen">
+    <div class="connect-shell">
+      <div class="connect-topbar">
+        <span id="app-version-pill" class="pill">版本 v1.0.0 · PC端</span>
+        <button id="btn-open-update" class="btn btn-sm">
+          检查更新
+          <span id="update-dot" class="update-dot hidden"></span>
+        </button>
+      </div>
+
+      <div class="game-title">
+        <h1>KillMom</h1>
+        <p>6人身份暗战 · 单端口直连联机 · 跨端同步 · 无需账号即刻开玩</p>
+      </div>
+
+      <div class="nick-row">
+        <label for="input-nickname">临时游戏昵称：</label>
+        <input id="input-nickname" type="text" maxlength="16" placeholder="输入你在本局的临时ID（例如：阿明）" value="玩家1" />
+      </div>
+
+      <div class="connect-grid" id="connect-grid">
+        <div class="connect-box" id="host-connect-box">
+          <h2>创建房间（当房主）</h2>
+          <p>在 PC 本机开启单端口联机服务。若使用<strong>樱花映射（Sakura FRP）</strong>，请创建 <strong>TCP 隧道</strong>，本地IP填 <code>127.0.0.1</code>、本地端口填下方端口即可。</p>
+          <div class="field-group">
+            <label for="input-host-port">房间监听端口（TCP）</label>
+            <input id="input-host-port" type="number" min="1024" max="65535" value="25678" />
+          </div>
+          <label class="checkbox-row" for="chk-spectator-host">
+            <input id="chk-spectator-host" type="checkbox" />
+            <span>作为旁观者开房（仅托管对局，不占6人参赛位）</span>
+          </label>
+          <button id="btn-create-room" class="btn btn-gold">创建房间并进入大厅</button>
+        </div>
+
+        <div class="connect-box" id="join-connect-box">
+          <h2>加入房间（连接好友）</h2>
+          <p id="join-box-desc">输入房主的局域网IP、RadminLAN IP 或 <strong>樱花映射节点地址:远程端口</strong>即可加入，采用纯二进制 TCP 协议直连（避免樱花映射 501 拦截）。</p>
+          <div class="field-group">
+            <label for="input-join-addr">房主地址（IP:端口 或 映射域名:端口）</label>
+            <input id="input-join-addr" type="text" placeholder="例如：frp-xxx.top:12345 或 127.0.0.1:25678" value="127.0.0.1:25678" />
+          </div>
+          <div class="field-group">
+            <label for="select-join-role">加入身份</label>
+            <select id="select-join-role">
+              <option value="player">作为参赛玩家加入（参与6人对局）</option>
+              <option value="spectator">作为旁观者加入（观战不占参赛位）</option>
+            </select>
+          </div>
+          <div style="display:flex; gap:8px;">
+            <button id="btn-probe-room" class="btn" style="flex:0 0 auto;">测试连通性</button>
+            <button id="btn-join-room" class="btn btn-success" style="flex:1;">加入好友房间</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 2. Lobby Screen -->
+  <section id="screen-lobby" class="screen hidden">
+    <header class="topbar">
+      <div class="topbar-left">
+        <strong style="font-size: 16px;">KillMom · 准备大厅</strong>
+        <span id="lobby-port-pill" class="pill">端口：25678</span>
+        <span id="lobby-ip-pill" class="pill">局域网IP：--</span>
+        <span id="lobby-role-pill" class="pill green">身份：参赛玩家</span>
+      </div>
+      <div class="topbar-actions">
+        <button id="btn-switch-role" class="btn btn-sm">切换为旁观</button>
+        <button id="btn-mic-test" class="btn btn-sm">按住测试麦克风</button>
+        <button id="btn-mute-sfx" class="btn btn-sm">音效：开</button>
+        <button id="btn-lobby-update" class="btn btn-sm">检查更新</button>
+        <button id="btn-leave-room" class="btn btn-sm btn-danger">离开房间</button>
+      </div>
+    </header>
+
+    <div class="lobby-main">
+      <div class="panel">
+        <h3>
+          <span>参赛席位（需凑齐6人开局）</span>
+          <span id="lobby-count-badge" class="pill">0 / 6</span>
+        </h3>
+        <div id="lobby-slot-list" class="slot-list"></div>
+
+        <div class="spectator-lobby-section">
+          <div class="spectator-lobby-head">
+            <span>旁观席位（观战/托管，不计胜负）</span>
+            <span id="lobby-spec-badge" class="pill blue">0 / 8</span>
+          </div>
+          <div id="lobby-spec-list" class="spec-list"></div>
+        </div>
+
+        <div class="lobby-actions">
+          <button id="btn-add-bot" class="btn btn-sm">+ 添加人机</button>
+          <button id="btn-fill-bots" class="btn btn-sm">一键人机补齐6人</button>
+          <button id="btn-remove-bot" class="btn btn-sm">- 移除人机</button>
+          <button id="btn-start-game" class="btn btn-gold" style="margin-left:auto;">开始游戏</button>
+        </div>
+      </div>
+
+      <div class="panel">
+        <h3>
+          <span>房间规则自定义（房主可调）</span>
+          <span id="settings-readonly-tip" class="pill hidden">仅房主可修改</span>
+        </h3>
+        <div class="settings-scroll" id="settings-form">
+          <div class="setting-item">
+            <label>初始生命值 (2~10)</label>
+            <input type="number" data-setting="initial_hp" min="2" max="10" value="4" />
+          </div>
+          <div class="setting-item">
+            <label>开局起始手牌数 (0~6)</label>
+            <input type="number" data-setting="initial_hand_size" min="0" max="6" value="2" />
+          </div>
+          <div class="setting-item">
+            <label>每回合摸牌数 (1~5)</label>
+            <input type="number" data-setting="draw_per_turn" min="1" max="5" value="2" />
+          </div>
+          <div class="setting-item">
+            <label>回合结束手牌上限 (2~12)</label>
+            <input type="number" data-setting="max_hand_size" min="2" max="12" value="5" />
+          </div>
+          <div class="setting-item">
+            <label>濒死持续轮数 (0=无限，1~10)</label>
+            <input type="number" data-setting="dying_rounds" min="0" max="10" value="1" />
+          </div>
+          <div class="setting-item">
+            <label>【桃】复活恢复血量 (1~初始满血)</label>
+            <input type="number" data-setting="revive_hp" min="1" max="10" value="1" />
+          </div>
+          <div class="setting-item">
+            <label>领主死亡公布身份最多次数 (0~5)</label>
+            <input type="number" data-setting="lord_reveal_max_uses" min="0" max="5" value="1" />
+          </div>
+          <div class="setting-item">
+            <label>忠臣自爆伤害 (1~10)</label>
+            <input type="number" data-setting="loyalist_damage" min="1" max="10" value="3" />
+          </div>
+          <div class="setting-item">
+            <label>旁观席位人数上限 (0~20)</label>
+            <input type="number" data-setting="max_spectators" min="0" max="20" value="8" />
+          </div>
+          <div class="setting-item">
+            <label>旁观者观战视角</label>
+            <select data-setting="spectator_god_view">
+              <option value="true">开启上帝视角（默认·可见全场身份）</option>
+              <option value="false">普通视角（仅可见已公开与跟随玩家）</option>
+            </select>
+          </div>
+          <div class="setting-item">
+            <label>旁观者局内语音权限</label>
+            <select data-setting="allow_spectator_voice">
+              <option value="false">局内禁麦防报点（默认）</option>
+              <option value="true">允许旁观者局内开麦</option>
+            </select>
+          </div>
+          <div class="setting-item">
+            <label>玩家死亡是否公开身份</label>
+            <select data-setting="reveal_on_death">
+              <option value="false">不公开（默认）</option>
+              <option value="true">彻底死亡时公开真实身份</option>
+            </select>
+          </div>
+          <div class="setting-item">
+            <label>技能释放时机</label>
+            <select data-setting="skills_anytime">
+              <option value="true">随时随地释放（默认）</option>
+              <option value="false">仅限自己出牌回合</option>
+            </select>
+          </div>
+          <div class="setting-item">
+            <label>开局偷看身份是否通知对方</label>
+            <select data-setting="notify_peeked">
+              <option value="true">通知被查看者（默认）</option>
+              <option value="false">秘密查看，不通知</option>
+            </select>
+          </div>
+          <div class="setting-item">
+            <label>杀手自爆伤害能否被【闪】躲避</label>
+            <select data-setting="killer_skill_dodgeable">
+              <option value="true">可以被【闪】躲避（默认）</option>
+              <option value="false">不可躲避</option>
+            </select>
+          </div>
+          <div class="setting-item">
+            <label>恶魔之子单挑输了能否被【桃】救</label>
+            <select data-setting="demon_duel_revivable">
+              <option value="false">不能被救，直接出局（默认）</option>
+              <option value="true">允许他人用【桃】复活</option>
+            </select>
+          </div>
+          <div class="setting-item">
+            <label>死亡/濒死后是否允许按 V 说话</label>
+            <select data-setting="allow_dead_voice">
+              <option value="true">允许说话（默认）</option>
+              <option value="false">自动闭麦防剧透</option>
+            </select>
+          </div>
+
+          <div class="setting-item full">
+            <label>牌堆张数比例设置（摸空自动洗弃牌堆）</label>
+            <div class="weights-grid">
+              <div><span>杀</span><input type="number" data-weight="strike" min="0" max="60" value="26" /></div>
+              <div><span>闪</span><input type="number" data-weight="dodge" min="0" max="60" value="14" /></div>
+              <div><span>斩</span><input type="number" data-weight="slash" min="0" max="60" value="8" /></div>
+              <div><span>桃</span><input type="number" data-weight="peach" min="0" max="60" value="12" /></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 3. 2D Tabletop Game Screen -->
+  <section id="screen-game" class="screen hidden">
+    <header class="game-header">
+      <div class="game-header-left">
+        <strong style="color:#fde68a;letter-spacing:1px;">KillMom</strong>
+        <strong id="game-turn-badge">第 0 回合</strong>
+        <span id="game-phase-badge" class="pill">准备中</span>
+        <span id="god-view-badge" class="pill green hidden">上帝视角（可见全场身份）</span>
+        <span id="spectator-mode-badge" class="pill blue hidden">旁观观战中</span>
+      </div>
+      <div class="game-header-right">
+        <button id="btn-toggle-joystick" class="btn btn-sm">虚拟摇杆：自动</button>
+        <button id="btn-touch-ptt" class="btn btn-sm btn-ptt">按住说话</button>
+        <span id="ptt-pill" class="pill pc-only-pill">按住 V 开麦说话</span>
+        <button id="btn-game-mute" class="btn btn-sm">音效：开</button>
+        <button id="btn-game-leave" class="btn btn-sm btn-danger">退出</button>
+      </div>
+    </header>
+
+    <div class="table-stage" id="table-stage">
+      <div class="table-ring"></div>
+      <canvas id="vfx-canvas"></canvas>
+      <div id="vfx-dom-layer" class="vfx-dom-layer"></div>
+      <div id="skill-cutin" class="skill-cutin hidden"></div>
+      <div id="self-death-overlay" class="self-death-overlay hidden"></div>
+
+      <!-- CSGO-Style Center Combat & Skill Feed -->
+      <div class="table-center">
+        <div class="center-stats">
+          <span id="pile-info">牌堆: 0 | 弃牌: 0</span>
+          <span id="top-discard-info">最近弃牌: 无</span>
+        </div>
+        <div id="gameover-center-bar" class="gameover-center-bar hidden"></div>
+        <div class="csgo-feed" id="csgo-feed"></div>
+      </div>
+
+      <!-- Guard HP Transfer Floating Bar (non-blocking after clicking seat box) -->
+      <div id="guard-amount-bar" class="guard-amount-bar hidden"></div>
+
+      <!-- Dedicated Right-Edge Draw Feed Box -->
+      <aside class="draw-log-panel" id="draw-log-panel">
+        <div class="draw-log-header">抽牌提示</div>
+        <div class="draw-feed-list" id="draw-feed"></div>
+      </aside>
+
+      <!-- Optional Card-by-Card Draw Reminder Popup -->
+      <div id="draw-popup" class="draw-popup hidden">
+        <div class="draw-popup-head">
+          <span class="draw-pulse-dot"></span>
+          <strong id="draw-popup-title">你的抽牌阶段 · 还可抽取 2 张</strong>
+        </div>
+        <div class="draw-popup-actions">
+          <button id="btn-draw-one" class="btn btn-gold">抽取 1 张牌</button>
+          <button id="btn-finish-draw" class="btn">不抽了，开始出牌</button>
+        </div>
+      </div>
+
+      <!-- Virtual Joystick for Android / Touch Input -->
+      <div id="virtual-joystick" class="virtual-joystick hidden">
+        <div class="vj-pad">
+          <div class="vj-ring"></div>
+          <div class="vj-knob" id="vj-knob"></div>
+        </div>
+        <button id="vj-confirm-btn" class="btn btn-sm btn-gold vj-confirm-btn">确认选中</button>
+        <div class="vj-hint">左右选牌/目标 · 上推确认</div>
+      </div>
+
+      <!-- 6 seats injected here -->
+      <div id="seats-layer"></div>
+    </div>
+
+    <!-- Player Bottom HUD -->
+    <div class="bottom-hud" id="player-bottom-hud">
+      <!-- Bottom-left: Own role + large HP hearts beneath role description -->
+      <div class="my-role-panel" id="my-role-panel"></div>
+
+      <!-- Hand cards: taller, vivid borders, zero scrollbars, horizontal wheel / touch scrolling -->
+      <div class="hand-zone">
+        <div id="hand-cards" class="hand-cards"></div>
+      </div>
+
+      <!-- Right of green line: Card description box (top) + Target prompt box (blue box, bottom) -->
+      <div class="hand-inspector">
+        <div id="card-desc-box" class="card-desc-box">
+          <div class="card-desc-title">卡牌说明</div>
+          <div class="card-desc-body">将鼠标悬停或触控点选手牌查看效果说明。</div>
+        </div>
+        <div id="target-prompt-box" class="target-prompt-box">
+          <span id="targeting-text">等待操作</span>
+          <button id="btn-cancel-target" class="btn btn-sm hidden">取消选择</button>
+        </div>
+      </div>
+
+      <div class="turn-controls">
+        <button id="btn-skill-use" class="btn btn-gold">发动身份技能</button>
+        <button id="btn-end-turn" class="btn">结束回合</button>
+        <button id="btn-confirm-discard" class="btn btn-danger hidden">确认弃牌</button>
+      </div>
+    </div>
+
+    <!-- Spectator Bottom HUD (replaces player controls when spectating or PC Spectator Host) -->
+    <div class="bottom-hud spectator-hud hidden" id="spectator-hud">
+      <div class="spec-summary-col" id="spec-summary-col"></div>
+      <div class="spec-follow-col">
+        <div class="spec-follow-head">观战视角切换（也可直接点击圆桌上任意玩家座位跟随）</div>
+        <div class="spec-follow-btns" id="spec-follow-btns"></div>
+      </div>
+      <div class="spec-hand-col" id="spec-hand-col"></div>
+    </div>
+  </section>
+
+  <!-- Interactive Game Prompt Modal -->
+  <div id="prompt-modal" class="modal-backdrop hidden">
+    <div class="modal-card" id="prompt-modal-content"></div>
+  </div>
+
+  <!-- Strong Version Mismatch Modal -->
+  <div id="version-mismatch-modal" class="modal-backdrop hidden">
+    <div class="modal-card">
+      <h3 style="color:#f87171;">版本不匹配 · 拒绝连接</h3>
+      <p id="vm-message">房主版本与你的客户端版本不一致，无法进入房间。</p>
+      <div class="vm-version-grid">
+        <div>
+          <span>房主版本</span>
+          <strong id="vm-host-ver">--</strong>
+        </div>
+        <div>
+          <span>你的版本</span>
+          <strong id="vm-client-ver">--</strong>
+        </div>
+      </div>
+      <div class="modal-actions">
+        <button id="btn-vm-close" class="btn">关闭</button>
+        <button id="btn-vm-update" class="btn btn-gold">前往检查并更新游戏</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- GitHub Releases Auto-Update Modal -->
+  <div id="update-modal" class="modal-backdrop hidden">
+    <div class="modal-card update-modal-card">
+      <h3>检查与自动更新（GitHub Releases）</h3>
+      <div id="upd-status-box" class="upd-status-box">
+        <div class="upd-ver-row">
+          <span>当前版本：<strong id="upd-cur-ver">v1.0.0</strong></span>
+          <span>最新版本：<strong id="upd-latest-ver">未检查</strong></span>
+        </div>
+        <div id="upd-message" class="upd-message">点击“立即检查”从 GitHub Releases 获取最新版本。</div>
+        <div id="upd-notes" class="upd-notes hidden"></div>
+      </div>
+
+      <div class="field-group" style="margin-bottom:12px;">
+        <label for="input-mirror-prefix">GitHub 加速镜像前缀（可选，例如 https://ghfast.top/）</label>
+        <div style="display:flex;gap:8px;">
+          <input id="input-mirror-prefix" type="text" placeholder="留空则直连 GitHub，国内网络建议填写镜像前缀" style="flex:1;" />
+          <button id="btn-save-mirror" class="btn btn-sm">保存镜像</button>
+        </div>
+      </div>
+
+      <div id="upd-progress-wrap" class="upd-progress-wrap hidden">
+        <div class="upd-progress-bar">
+          <div id="upd-progress-fill" class="upd-progress-fill" style="width:0%;"></div>
+        </div>
+        <div id="upd-progress-text" class="upd-progress-text">0%</div>
+      </div>
+
+      <div class="modal-actions">
+        <button id="btn-upd-close" class="btn">关闭</button>
+        <button id="btn-upd-check" class="btn">重新检查</button>
+        <button id="btn-upd-download" class="btn btn-gold hidden">下载并更新</button>
+        <button id="btn-upd-apply" class="btn btn-success hidden">立即安装并重启</button>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="/static/app.js"></script>
+</body>
+</html>

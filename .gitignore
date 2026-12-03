@@ -1,0 +1,26 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+
+# PyInstaller build artifacts & local runtime data
+build/
+dist/
+KillMom.spec
+*.log
+userdata/
+
+# Android build artifacts & synced web assets
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+android/app/src/main/assets/static/
+*.keystore
+*.jks
+
+# OS temporary files
+.DS_Store
+Thumbs.db
+desktop.ini
