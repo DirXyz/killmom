@@ -32,7 +32,10 @@
 
       <div class="connect-grid" id="connect-grid">
         <div class="connect-box" id="host-connect-box">
-          <h2>创建房间（当房主）</h2>
+          <h2>
+            <svg class="inline-ico" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="3" fill="#ffe066" stroke="#1e2540" stroke-width="2.4"/><path d="M8 20H16M12 16V20" stroke="#1e2540" stroke-width="2.4" stroke-linecap="round"/></svg>
+            创建房间（当房主）
+          </h2>
           <p>在 PC 本机开启单端口联机服务。若使用<strong>樱花映射（Sakura FRP）</strong>，请创建 <strong>TCP 隧道</strong>，本地IP填 <code>127.0.0.1</code>、本地端口填下方端口即可。</p>
           <div class="field-group">
             <label for="input-host-port">房间监听端口（TCP）</label>
@@ -46,7 +49,10 @@
         </div>
 
         <div class="connect-box" id="join-connect-box">
-          <h2>加入房间（连接好友）</h2>
+          <h2>
+            <svg class="inline-ico" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" fill="#5bf094" stroke="#1e2540" stroke-width="2.4"/><path d="M10 8L15 12L10 16Z" fill="#1e2540"/></svg>
+            加入房间（连接好友）
+          </h2>
           <p id="join-box-desc">输入房主的局域网IP、RadminLAN IP 或 <strong>樱花映射节点地址:远程端口</strong>即可加入，采用纯二进制 TCP 协议直连（避免樱花映射 501 拦截）。</p>
           <div class="field-group">
             <label for="input-join-addr">房主地址（IP:端口 或 映射域名:端口）</label>
@@ -227,7 +233,7 @@
   <section id="screen-game" class="screen hidden">
     <header class="game-header">
       <div class="game-header-left">
-        <strong style="color:#fde68a;letter-spacing:1px;">KillMom</strong>
+        <strong style="color:#1e2540;letter-spacing:1px;font-weight:900;">KillMom</strong>
         <strong id="game-turn-badge">第 0 回合</strong>
         <span id="game-phase-badge" class="pill">准备中</span>
         <span id="god-view-badge" class="pill green hidden">上帝视角（可见全场身份）</span>

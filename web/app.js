@@ -271,7 +271,7 @@ function getSeatStagePos(seat) {
 
 function ensureVfx() {
   if (!vfx) {
-    vfx = new VFXCanvas($("vfx-canvas"), getSeatStagePos);
+    vfx = new VFXCanvas($("vfx-canvas"), getSeatStagePos, { isAndroid: platformInfo.isAndroid });
   }
 }
 
@@ -300,6 +300,8 @@ bindLifecycle({
 
 async function bootstrapApp() {
   await initPlatformInfo();
+  document.body.classList.toggle("platform-android", platformInfo.isAndroid);
+  document.body.classList.toggle("platform-pc", !platformInfo.isAndroid);
   connectLocalHeartbeat();
 
   const verText = `版本 v${platformInfo.appVersion} · ${platformInfo.isAndroid ? "Android端" : "PC端"}`;
@@ -602,9 +604,27 @@ function handleServerMessage(msg) {
 
 function triggerShake() {
   const stage = $("table-stage");
+  if (!stage) return;
   stage.classList.remove("table-shake");
   void stage.offsetWidth;
   stage.classList.add("table-shake");
+}
+
+function triggerCameraPunch(heavy = false) {
+  const stage = $("table-stage");
+  if (!stage) return;
+  stage.classList.remove("camera-punch", "table-shake");
+  void stage.offsetWidth;
+  stage.classList.add(heavy ? "camera-punch" : "table-shake");
+}
+
+function triggerSeatJuice(seat, juiceClass = "juice-bounce") {
+  if (!seat) return;
+  const pod = document.querySelector(`[data-seat-pod="${seat}"]`);
+  if (!pod) return;
+  pod.classList.remove("juice-bounce", "hit-flash");
+  void pod.offsetWidth;
+  pod.classList.add(juiceClass);
 }
 
 function spawnFloatText(seat, text, color) {
@@ -709,14 +729,14 @@ function spawnDrawAnimation(seat, cardType) {
 
   if (showFace) {
     const cm = CARD_META[cardType];
-    el.style.borderColor = cm?.color || "#fbbf24";
+    el.style.borderColor = "#1e2540";
     el.innerHTML = `
-      <span style="font-size:14px;font-weight:800;color:${cm?.color || "#fff"};">${cm?.name || ""}</span>
+      <span style="font-size:14px;font-weight:900;color:${cm?.color || "#1e2540"};">${cm?.name || ""}</span>
       ${getCardSvg(cardType)}
-      <span style="font-size:10px;color:#fde68a;">入手牌</span>
+      <span style="font-size:10px;font-weight:800;color:#5a678a;">入手牌</span>
     `;
   } else {
-    el.innerHTML = `<span style="font-size:12px;font-weight:800;color:#fde68a;">KillMom</span>`;
+    el.innerHTML = `<span style="font-size:12px;font-weight:900;color:#ffe066;">KillMom</span>`;
   }
   layer.appendChild(el);
 
@@ -731,7 +751,7 @@ function spawnDrawAnimation(seat, cardType) {
   setTimeout(() => el.remove(), holdMs + 560);
 }
 
-function showCutIn(iconHtml, title, sub, borderColor = "#fbbf24") {
+function showCutIn(iconHtml, title, sub, borderColor = "#ffc312") {
   const el = $("skill-cutin");
   if (!el) return;
   if (state.cutinTimer) {
@@ -739,13 +759,13 @@ function showCutIn(iconHtml, title, sub, borderColor = "#fbbf24") {
     state.cutinTimer = null;
   }
   el.classList.remove("hidden");
-  el.style.borderTopColor = borderColor;
+  el.style.borderTopColor = "#1e2540";
   el.style.borderBottomColor = borderColor;
   el.innerHTML = `
     ${iconHtml}
     <div>
-      <div style="font-size:16px;font-weight:800;color:#fff;letter-spacing:1px;">${esc(title)}</div>
-      <div style="font-size:12px;color:#fde68a;">${esc(sub)}</div>
+      <div style="font-size:16px;font-weight:900;color:#1e2540;letter-spacing:1px;">${esc(title)}</div>
+      <div style="font-size:12px;font-weight:800;color:#5a678a;">${esc(sub)}</div>
     </div>
   `;
   el.style.animation = "none";
@@ -772,42 +792,57 @@ function processNewEvents(events) {
 
     if (evt.type === "card_drawn") {
       spawnDrawAnimation(evt.seat, evt.card_type);
+      triggerSeatJuice(evt.seat, "juice-bounce");
     } else if (evt.type === "card_strike") {
       spawnSeatPlayedCard(evt.source_seat, "strike");
+      triggerSeatJuice(evt.source_seat, "juice-bounce");
     } else if (evt.type === "card_slash") {
       spawnSeatPlayedCard(evt.source_seat, "slash");
-      triggerShake();
-      showCutIn(getCardSvg("slash"), "破防强袭 · 斩", `${seatName(evt.source_seat)} → ${seatName(evt.target_seat)}`, "#ffb703");
+      triggerSeatJuice(evt.source_seat, "juice-bounce");
+      triggerCameraPunch(true);
+      showCutIn(getCardSvg("slash"), "破防强袭 · 斩", `${seatName(evt.source_seat)} → ${seatName(evt.target_seat)}`, "#ffb800");
     } else if (evt.type === "card_dodge") {
       spawnSeatPlayedCard(evt.seat, "dodge");
-      spawnFloatText(evt.seat, "闪避!", "#00d2ff");
+      triggerSeatJuice(evt.seat, "juice-bounce");
+      spawnFloatText(evt.seat, "闪避!", "#26b7ff");
     } else if (evt.type === "card_peach") {
       spawnSeatPlayedCard(evt.source_seat, "peach");
+      triggerSeatJuice(evt.source_seat, "juice-bounce");
+      triggerSeatJuice(evt.target_seat, "juice-bounce");
       const label = evt.mode === "revive" ? "复活!" : "+1♥";
-      spawnFloatText(evt.target_seat, label, "#ff4da6");
+      spawnFloatText(evt.target_seat, label, "#ff5ca8");
     } else if (evt.type === "damage") {
-      triggerShake();
-      spawnFloatText(evt.target_seat, `-${evt.amount}♥`, "#ff3b5c");
+      triggerCameraPunch(false);
+      triggerSeatJuice(evt.target_seat, "hit-flash");
+      spawnFloatText(evt.target_seat, `-${evt.amount}♥`, "#ff4757");
     } else if (evt.type === "player_dead") {
-      triggerShake();
+      triggerCameraPunch(true);
+      triggerSeatJuice(evt.seat, "hit-flash");
       sound.playEvent("card_slash");
       spawnSeatDeathSlash(evt.seat);
       if (!isSpectator && evt.seat === g?.my_seat) {
         triggerSelfDeathOverlay();
       }
     } else if (evt.type === "skill_guard") {
-      spawnFloatText(evt.target_seat, `+${evt.amount}♥`, "#34d399");
-      showCutIn(getRoleSvg("guard"), "守卫 · 生命转移", `${seatName(evt.source_seat)} 为 ${seatName(evt.target_seat)} 转移 ${evt.amount} 血`, "#38bdf8");
+      triggerSeatJuice(evt.source_seat, "juice-bounce");
+      triggerSeatJuice(evt.target_seat, "juice-bounce");
+      spawnFloatText(evt.target_seat, `+${evt.amount}♥`, "#2ed573");
+      showCutIn(getRoleSvg("guard"), "守卫 · 生命转移", `${seatName(evt.source_seat)} 为 ${seatName(evt.target_seat)} 转移 ${evt.amount} 血`, "#1e90ff");
     } else if (evt.type === "skill_loyalist") {
-      triggerShake();
-      showCutIn(getRoleSvg("loyalist"), "忠臣 · 忠烈自爆", `${seatName(evt.source_seat)} 引爆自身重创邻座`, "#fbbf24");
+      triggerCameraPunch(true);
+      triggerSeatJuice(evt.source_seat, "hit-flash");
+      showCutIn(getRoleSvg("loyalist"), "忠臣 · 忠烈自爆", `${seatName(evt.source_seat)} 引爆自身重创邻座`, "#ffc312");
     } else if (evt.type === "skill_killer") {
-      triggerShake();
-      showCutIn(getRoleSvg("killer"), "杀手 · 自爆暗杀", `${seatName(evt.source_seat)} 突袭 ${seatName(evt.target_seat)}`, "#f87171");
+      triggerCameraPunch(true);
+      triggerSeatJuice(evt.source_seat, "juice-bounce");
+      showCutIn(getRoleSvg("killer"), "杀手 · 自爆暗杀", `${seatName(evt.source_seat)} 突袭 ${seatName(evt.target_seat)}`, "#ff4757");
     } else if (evt.type === "lord_triggered") {
-      showCutIn(getRoleSvg("lord"), "领主 · 临终敕令", `${seatName(evt.seat)} 即将公布一名玩家身份`, "#fb7185");
+      triggerSeatJuice(evt.seat, "juice-bounce");
+      showCutIn(getRoleSvg("lord"), "领主 · 临终敕令", `${seatName(evt.seat)} 即将公布一名玩家身份`, "#ff6b81");
     } else if (evt.type === "skill_demon") {
-      showCutIn(getRoleSvg("demon"), "恶魔之子 · 生死单挑", `${seatName(evt.source_seat)} 挑战 ${seatName(evt.target_seat)}`, "#c084fc");
+      triggerCameraPunch(false);
+      triggerSeatJuice(evt.source_seat, "juice-bounce");
+      showCutIn(getRoleSvg("demon"), "恶魔之子 · 生死单挑", `${seatName(evt.source_seat)} 挑战 ${seatName(evt.target_seat)}`, "#9c51ff");
     }
   }
 }
@@ -908,7 +943,7 @@ function renderLobby() {
     row.className = `lobby-slot ${p ? "" : "empty"}`;
     row.dataset.lobbySlot = String(i);
     if (!p) {
-      row.innerHTML = `<span>空位 #${i + 1}</span><span style="color:var(--text-muted);font-size:12px;">等待玩家或添加人机</span>`;
+      row.innerHTML = `<span>空位 #${i + 1}</span><span style="color:var(--ink-muted);font-size:12px;">等待玩家或添加人机</span>`;
     } else {
       const tags = [];
       if (p.is_host) tags.push('<span class="pill">房主</span>');
@@ -932,7 +967,7 @@ function renderLobby() {
 
   const specListEl = $("lobby-spec-list");
   if (specs.length === 0) {
-    specListEl.innerHTML = `<span style="font-size:12px;color:var(--text-muted);">暂无旁观者</span>`;
+    specListEl.innerHTML = `<span style="font-size:12px;color:var(--ink-muted);">暂无旁观者</span>`;
   } else {
     specListEl.innerHTML = specs
       .map((sp, sIdx) => {
@@ -1164,7 +1199,7 @@ function renderCsgoFeed(feedItems) {
     feedEl.scrollHeight - feedEl.scrollTop - feedEl.clientHeight < 36;
 
   if (!feedItems || feedItems.length === 0) {
-    feedEl.innerHTML = `<div style="color:var(--text-muted);font-size:12px;text-align:center;padding:24px 0;">等待开局交互播报…</div>`;
+    feedEl.innerHTML = `<div style="color:var(--ink-muted);font-size:12px;text-align:center;padding:24px 0;">等待开局交互播报…</div>`;
     state.lastFeedCount = 0;
     return;
   }
@@ -1202,7 +1237,7 @@ function renderDrawFeed(drawItems) {
   if (!el) return;
   const wasNearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 30;
   if (!drawItems || drawItems.length === 0) {
-    el.innerHTML = `<div style="color:var(--text-muted);font-size:11px;text-align:center;padding:18px 0;">暂无抽牌记录</div>`;
+    el.innerHTML = `<div style="color:var(--ink-muted);font-size:11px;text-align:center;padding:18px 0;">暂无抽牌记录</div>`;
     state.lastDrawFeedCount = 0;
     return;
   }
@@ -1211,8 +1246,8 @@ function renderDrawFeed(drawItems) {
       const cls = d.kind === "skip_draw" ? "draw-feed-item skip" : "draw-feed-item";
       return `
         <div class="${cls}">
-          <div style="font-weight:700;color:#f8fafc;">${d.actor_seat}号 ${esc(d.actor_name)}</div>
-          <div style="display:flex;justify-content:space-between;color:${d.kind === "skip_draw" ? "#94a3b8" : "#7dd3fc"};">
+          <div style="font-weight:900;color:#1e2540;">${d.actor_seat}号 ${esc(d.actor_name)}</div>
+          <div style="display:flex;justify-content:space-between;color:${d.kind === "skip_draw" ? "#5a678a" : "#0f62bd"};">
             <span>${esc(d.badge)}</span>
             <span>${esc(d.detail)}</span>
           </div>
@@ -1366,7 +1401,7 @@ function renderGame() {
         : "";
 
     const heartsHtml = isSelfSeat
-      ? `<span style="color:#94a3b8;font-size:11px;">我的座位</span>`
+      ? `<span style="color:#5a678a;font-size:11px;font-weight:800;">我的座位</span>`
       : `<div class="hp-hearts" title="生命 ${p.hp}/${p.max_hp}">${renderHearts(p.hp, p.max_hp, true)}</div>`;
 
     pod.innerHTML = `
@@ -1382,7 +1417,7 @@ function renderGame() {
       </div>
       <div class="seat-meta">
         ${heartsHtml}
-        <span style="color:var(--text-muted);font-size:11px;">${statusText}</span>
+        <span style="color:var(--ink-muted);font-size:11px;font-weight:800;">${statusText}</span>
       </div>
       ${peekNote}
     `;
@@ -1415,10 +1450,10 @@ function renderSpectatorHud(g) {
     : "本局旁观者默认局内禁麦防剧透";
 
   $("spec-summary-col").innerHTML = `
-    <div style="font-size:15px;font-weight:800;color:#7dd3fc;">
+    <div style="font-size:15px;font-weight:900;color:#0e4a8a;">
       ${you.is_host ? "PC 旁观房主模式" : "自由观战席位"}
     </div>
-    <div style="font-size:12px;color:#cbd5e1;line-height:1.45;">
+    <div style="font-size:12px;color:#334155;font-weight:700;line-height:1.45;">
       当前视角：<strong>${followed ? `跟随 ${followed.seat}号 ${esc(followed.name)}` : "自由上帝视角（全局）"}</strong><br/>
       模式：${g.god_view ? "上帝视角（可见全场身份）" : "普通视角"} · ${voiceHint}
     </div>
@@ -1446,8 +1481,8 @@ function renderSpectatorHud(g) {
   const handCol = $("spec-hand-col");
   if (!followed) {
     handCol.innerHTML = `
-      <div style="font-size:12px;font-weight:700;color:#fde68a;">未锁定跟随玩家</div>
-      <div style="font-size:12px;color:var(--text-muted);line-height:1.45;">
+      <div style="font-size:12px;font-weight:900;color:#b45309;">未锁定跟随玩家</div>
+      <div style="font-size:12px;color:var(--ink-muted);font-weight:700;line-height:1.45;">
         点击左侧任意座位按钮或桌面玩家框即可切换视角；上帝视角下跟随玩家可查看其真实手牌。
       </div>
     `;
@@ -1458,16 +1493,16 @@ function renderSpectatorHud(g) {
         ? followed.hand
             .map((c) => {
               const cm = CARD_META[c.type];
-              return `<span class="pill" style="border-color:${cm?.color || "#fbbf24"};color:${cm?.color || "#fff"};">${cm?.name || c.type}</span>`;
+              return `<span class="pill" style="background:#ffffff;border-color:#1e2540;color:${cm?.color || "#1e2540"};">${cm?.name || c.type}</span>`;
             })
             .join("")
-        : `<span style="font-size:12px;color:var(--text-muted);">${g.god_view ? "空手牌" : "非上帝视角隐藏手牌（共 " + followed.hand_count + " 张）"}</span>`;
+        : `<span style="font-size:12px;color:var(--ink-muted);">${g.god_view ? "空手牌" : "非上帝视角隐藏手牌（共 " + followed.hand_count + " 张）"}</span>`;
 
     handCol.innerHTML = `
-      <div style="font-size:13px;font-weight:800;color:${roleMeta?.color || "#fde68a"};">
+      <div style="font-size:13px;font-weight:900;color:${roleMeta?.color || "#1e2540"};">
         跟随：${followed.seat}号 ${esc(followed.name)} · ${roleMeta ? roleMeta.name : "未知身份"}
       </div>
-      <div style="font-size:12px;color:#cbd5e1;">生命 ${followed.hp}/${followed.max_hp} · 手牌 (${followed.hand_count})</div>
+      <div style="font-size:12px;color:#334155;font-weight:800;">生命 ${followed.hp}/${followed.max_hp} · 手牌 (${followed.hand_count})</div>
       <div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:2px;">${cardsHtml}</div>
     `;
   }
@@ -1482,8 +1517,8 @@ function renderBottomHud(me) {
     <div class="my-role-head">
       <div class="seat-avatar">${getRoleSvg(me.role)}</div>
       <div>
-        <div style="font-weight:800;font-size:16px;color:${meta.color || "#fff"};">${meta.name || "未知"}</div>
-        <div style="font-size:12px;color:#cbd5e1;">${meta.factionName || ""} · ${me.seat}号位</div>
+        <div style="font-weight:900;font-size:16px;color:${meta.color || "#1e2540"};">${meta.name || "未知"}</div>
+        <div style="font-size:12px;font-weight:800;color:#5a678a;">${meta.factionName || ""} · ${me.seat}号位</div>
       </div>
     </div>
     <div class="my-role-desc">${esc(meta.desc || "")}</div>
@@ -1564,10 +1599,10 @@ function renderBottomHud(me) {
     cardEl.innerHTML = `
       <div class="card-title-row">
         <span style="color:${cm.color};">${cm.name}</span>
-        <span style="font-size:11px;color:${cm.accent};">${cm.badge}</span>
+        <span style="font-size:11px;font-weight:900;color:#5a678a;">${cm.badge}</span>
       </div>
       ${getCardSvg(card.type)}
-      <div style="font-size:11px;color:#94a3b8;">${usable ? "点击使用" : "当前不可用"}</div>
+      <div style="font-size:11px;font-weight:800;color:#5a678a;">${usable ? "点击使用" : "当前不可用"}</div>
     `;
     cardEl.addEventListener("mouseenter", () => {
       state.hoveredCardType = card.type;
@@ -1723,7 +1758,7 @@ function renderGameOverCenterBar(g) {
   bar.classList.remove("hidden");
   const actionHtml = state.you?.is_host
     ? `<button id="btn-center-restart" class="btn btn-sm btn-gold">返回大厅再来一局</button>`
-    : `<span style="color:#fde68a;font-size:11px;">等待房主返回大厅…</span>`;
+    : `<span style="color:#422006;font-weight:800;font-size:11px;">等待房主返回大厅…</span>`;
   bar.innerHTML = `
     <div class="gameover-center-head">
       <div class="gameover-center-title">${esc(g.winner_name)}获胜！</div>
@@ -1766,7 +1801,7 @@ function renderGuardAmountBar(me, g) {
     btns.push(`<button class="${cls}" data-guard-amt="${amt}">${label}</button>`);
   }
   bar.innerHTML = `
-    <div style="font-size:13px;font-weight:700;color:#bae6fd;">
+    <div style="font-size:13px;font-weight:900;color:#0e4a8a;">
       向 ${target.seat}号 ${esc(target.name)} 转移生命值（使用后暴露身份）
     </div>
     <div class="guard-amount-btns">
@@ -1868,7 +1903,7 @@ function renderPromptModal(me) {
     const opp = g.players.find((x) => x.seat === oppSeat);
     const chosen = p.own_choice;
     const tieText = p.last_tie
-      ? `<span style="color:#fde047;">上一轮双方平局！请重新出拳！</span><br/>`
+      ? `<span style="color:#c41d30;font-weight:900;">上一轮双方平局！请重新出拳！</span><br/>`
       : "";
 
     box.innerHTML = `
@@ -1879,7 +1914,7 @@ function renderPromptModal(me) {
         <button class="rps-btn ${chosen === "scissors" ? "chosen" : ""}" data-rps="scissors" ${chosen ? "disabled" : ""}>✌️ 剪刀</button>
         <button class="rps-btn ${chosen === "paper" ? "chosen" : ""}" data-rps="paper" ${chosen ? "disabled" : ""}>✋ 布</button>
       </div>
-      <div style="text-align:center;font-size:13px;color:var(--text-muted);">
+      <div style="text-align:center;font-size:13px;font-weight:800;color:var(--ink-muted);">
         ${chosen ? "已出拳，等待对方选择…" : "请立即选择你的出拳"}
       </div>
     `;
