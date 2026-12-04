@@ -580,8 +580,8 @@ input, select, button {
 }
 .weights-grid {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  gap: 8px;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 7px;
 }
 .weights-grid div {
   display: flex;
@@ -1290,8 +1290,19 @@ input, select, button {
   border: 1.5px solid var(--outline);
 }
 .mini-tag.seal { background: #1e2540; color: #ff7684; }
+.mini-tag.seal-pending { background: #fff1f2; color: #be123c; }
 .mini-tag.duel { background: #dbeafe; color: #0e4a8a; }
 .mini-tag.wine { background: #f3e8ff; color: #6423ba; }
+.mini-tag.immortal { background: #312e81; color: #a5b4fc; }
+.mini-tag.anti-heal { background: #ffedd5; color: #c2410c; }
+.mini-tag.miracle { background: #d1fae5; color: #047857; }
+.mini-tag.poison { background: #fae8ff; color: #7e22ce; }
+.mini-tag.chaos { background: #fdf4ff; color: #a21caf; }
+.mini-tag.cd { background: #e2e8f0; color: #334155; }
+
+.seat-pod.immortal-undead {
+  box-shadow: 0 0 0 3px #818cf8, 0 7px 0 #312e81;
+}
 
 .seat-pod.active-turn {
   box-shadow: 0 0 0 4px var(--gold), 0 7px 0 var(--outline), 0 16px 24px rgba(30, 37, 64, 0.42);
@@ -1584,6 +1595,35 @@ input, select, button {
 .game-card.card-arrow_barrage {
   background: linear-gradient(180deg, #f0f9ff 0%, #bae6fd 100%);
   box-shadow: 0 5px 0 #0369a1, 0 8px 14px rgba(56, 189, 248, 0.28);
+}
+.game-card.card-nullify,
+.game-card.card-purify {
+  background: linear-gradient(180deg, #ecfeff 0%, #a5f3fc 100%);
+  box-shadow: 0 5px 0 #0e7490, 0 8px 14px rgba(34, 211, 238, 0.25);
+}
+.game-card.card-ex_nihilo,
+.game-card.card-borrow_arrows {
+  background: linear-gradient(180deg, #eff6ff 0%, #bfdbfe 100%);
+  box-shadow: 0 5px 0 #1d4ed8, 0 8px 14px rgba(96, 165, 250, 0.25);
+}
+.game-card.card-swap_hand,
+.game-card.card-poison,
+.game-card.card-chaos {
+  background: linear-gradient(180deg, #faf5ff 0%, #e9d5ff 100%);
+  box-shadow: 0 5px 0 #6b21a8, 0 8px 14px rgba(192, 132, 252, 0.26);
+}
+.game-card.card-imperial_edict {
+  background: linear-gradient(180deg, #fffbeb 0%, #fde68a 100%);
+  box-shadow: 0 5px 0 #b45309, 0 8px 14px rgba(251, 191, 36, 0.28);
+}
+.game-card.card-miracle_heal,
+.game-card.card-peach_garden {
+  background: linear-gradient(180deg, #ecfdf5 0%, #a7f3d0 100%);
+  box-shadow: 0 5px 0 #047857, 0 8px 14px rgba(52, 211, 153, 0.25);
+}
+.game-card.card-anti_heal {
+  background: linear-gradient(180deg, #fff7ed 0%, #fed7aa 100%);
+  box-shadow: 0 5px 0 #c2410c, 0 8px 14px rgba(249, 115, 22, 0.26);
 }
 .guess-role-grid {
   display: grid;

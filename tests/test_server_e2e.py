@@ -168,7 +168,7 @@ class TestRoomServerE2E(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(ft2, FRAME_TEXT)
                 self.assertEqual(json.loads(pl2.decode("utf-8"))["type"], "welcome")
 
-                # 3. Bot numbering reuse: add 3 bots -> AI-1号, AI-2号, AI-3号; remove AI-2号; add bot -> AI-2号
+                # 3. Zodiac bot naming reuse: add 3 bots -> 小鼠, 小牛, 小虎; remove 小牛; add bot -> 小牛
                 for _ in range(3):
                     await write_frame(w1, FRAME_TEXT, json.dumps({"type": "add_bot"}).encode("utf-8"))
                     await asyncio.sleep(0.03)
@@ -184,9 +184,9 @@ class TestRoomServerE2E(unittest.IsolatedAsyncioTestCase):
                                 break
                 self.assertIsNotNone(latest_lobby)
                 bot_names = [p["name"] for p in latest_lobby["players"] if p["is_bot"]]
-                self.assertEqual(bot_names, ["AI-1号", "AI-2号", "AI-3号"])
+                self.assertEqual(bot_names, ["小鼠", "小牛", "小虎"])
 
-                bot2 = next(p for p in latest_lobby["players"] if p["name"] == "AI-2号")
+                bot2 = next(p for p in latest_lobby["players"] if p["name"] == "小牛")
                 await write_frame(
                     w1,
                     FRAME_TEXT,
@@ -201,10 +201,22 @@ class TestRoomServerE2E(unittest.IsolatedAsyncioTestCase):
                         msg = json.loads(pl.decode("utf-8"))
                         if msg.get("type") == "state":
                             names = [p["name"] for p in msg["lobby"]["players"] if p["is_bot"]]
-                            if len(names) == 3 and "AI-2号" in names:
+                            if len(names) == 3 and "小牛" in names:
                                 latest_lobby = msg["lobby"]
                                 break
-                self.assertIn("AI-2号", [p["name"] for p in latest_lobby["players"] if p["is_bot"]])
+                self.assertIn("小牛", [p["name"] for p in latest_lobby["players"] if p["is_bot"]])
+
+                # Verify >12 bots prefix expansion -> 小小鼠
+                srv.settings.player_count = 15
+                while len(srv.slots) < 15:
+                    srv.slots.append(
+                        type(srv.slots[0])(
+                            player_id=f"extra_{len(srv.slots)}",
+                            name=srv._next_bot_name(),
+                            is_bot=True,
+                        )
+                    )
+                self.assertIn("小小鼠", [s.name for s in srv.slots])
 
                 # 4. Binary voice relay works over raw TCP
                 await write_frame(w1, FRAME_BINARY, b"\x01\xaa\xbb\xcc")

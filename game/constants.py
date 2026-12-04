@@ -1,4 +1,4 @@
-"""Core constants, 13 role definitions, 8 card types, and configurable room settings."""
+"""Core constants, 17 role definitions, 21 card types, and configurable room settings."""
 
 from dataclasses import dataclass, field
 from typing import Any, Dict, List
@@ -82,7 +82,7 @@ ROLES: Dict[str, Dict[str, str]] = {
         "faction": "killer",
         "faction_name": "杀手阵营",
         "skill_name": "威压封锁",
-        "description": "整局限1次，使用后暴露身份并封锁一名存活玩家：使其在自己下个完整回合结束前无法抽牌、出牌，且无法打出【闪】或濒死自救。",
+        "description": "整局限1次，使用后暴露身份并封锁一名存活玩家：若目标尚未结束当前行动或不在其回合，立即禁闪禁自救禁技能并持续至其下回合结束；若目标本回合已行动，则推迟到其下个回合全程生效。",
     },
     "undead": {
         "id": "undead",
@@ -90,7 +90,7 @@ ROLES: Dict[str, Dict[str, str]] = {
         "faction": "killer",
         "faction_name": "杀手阵营",
         "skill_name": "亡灵不灭",
-        "description": "被动技能：进入濒死不会自然超时出局，仅能被【斩】杀死（且亡灵濒死时仍可用【闪】躲避【斩】，技能无法杀死濒死亡灵）；被【桃】复活后最大生命值调整为房主设定上限。",
+        "description": "被动技能：进入濒死不会自然超时出局，仅能被【斩】杀死（且亡灵濒死时仍可用【闪】躲避【斩】，技能无法杀死濒死亡灵）；1轮内复活保持原上限并按复活血量恢复，超过1轮将暴露身份并显示【不灭】，此后复活上限缩减并直接回满。",
     },
     "reaper": {
         "id": "reaper",
@@ -99,6 +99,22 @@ ROLES: Dict[str, Dict[str, str]] = {
         "faction_name": "杀手阵营",
         "skill_name": "灵魂收割",
         "description": "整局限1次，使用后暴露身份，直接收割一名当前仅剩1滴血的存活玩家使其强制死亡出局（对亡灵则令其进入濒死态）。",
+    },
+    "cactus": {
+        "id": "cactus",
+        "name": "仙人掌",
+        "faction": "killer",
+        "faction_name": "杀手阵营",
+        "skill_name": "尖刺反伤",
+        "description": "受到非锁定/裁决类伤害（如杀、斩、杀手/忠臣技能、群体锦囊）时，可暴露身份无效本次伤害并对出牌者造成1点不可闪避伤害；每过2个自己回合重置冷却。",
+    },
+    "madman": {
+        "id": "madman",
+        "name": "疯子",
+        "faction": "killer",
+        "faction_name": "杀手阵营",
+        "skill_name": "疯狂抽牌",
+        "description": "使用后暴露身份，扣除自身1点生命值并随机抽取2张牌（1血时也可发动并进入濒死自救）；有1回合间隔冷却。",
     },
     "demon": {
         "id": "demon",
@@ -122,7 +138,7 @@ ROLES: Dict[str, Dict[str, str]] = {
         "faction": "trickster",
         "faction_name": "欺诈阵营",
         "skill_name": "身份伪装",
-        "description": "独立第三阵营，仅剩自己存活时独自获胜；开局被他人查看身份时，会伪装成与查看者同一阵营的随机身份。",
+        "description": "独立第三阵营，仅剩自己存活时独自获胜；开局被他人查看身份时，会伪装成与查看者同阵营的非查看者本人随机身份。",
     },
 }
 
@@ -142,13 +158,15 @@ ALL_ROLE_ORDER = [
     "lord",
     "undead",
     "reaper",
+    "cactus",
+    "madman",
     "demon",
     "bounty",
     "trickster",
 ]
 
 MOM_POOL_ROLES = ["mom", "guard", "loyalist", "cowboy", "knight", "doctor", "detective"]
-KILLER_POOL_ROLES = ["killer", "assassin", "lord", "undead", "reaper"]
+KILLER_POOL_ROLES = ["killer", "assassin", "lord", "undead", "reaper", "cactus", "madman"]
 THIRD_FACTION_ROLES = ["demon", "bounty", "trickster"]
 INDEPENDENT_WIN_FACTIONS = {"demon", "trickster", "bounty_solo", "third"}
 
@@ -185,12 +203,12 @@ CARDS: Dict[str, Dict[str, str]] = {
     "wine": {
         "id": "wine",
         "name": "酒",
-        "description": "出牌阶段饮用，使下一次攻击伤害+1（可保留至下回合，不可叠加）；或濒死瞬间仅用于自己自救回1血。",
+        "description": "出牌阶段饮用，仅强化下一次【杀】（或诸葛连弩首张【杀】），使其伤害+1且须打出2张【闪】方可躲避（可保留至下回合，不强化斩或技能）；或濒死瞬间仅用于自己自救回1血。",
     },
     "crossbow": {
         "id": "crossbow",
         "name": "诸葛连弩",
-        "description": "消耗手中 1 至（目标最大血量-1）张【杀】，本回合消耗攻击次数同时向同一目标连续打出多张【杀】（目标可逐张用【闪】抵消）。",
+        "description": "消耗手中 1 至（目标最大血量-1）张【杀】，本回合消耗攻击次数同时向同一目标连续打出多张【杀】（若有酒则首张【杀】伤害+1且需2【闪】）。",
     },
     "steal": {
         "id": "steal",
@@ -212,6 +230,61 @@ CARDS: Dict[str, Dict[str, str]] = {
         "name": "万箭齐发",
         "description": "顺时针依次对除你外所有存活玩家结算：每名玩家须打出一张【闪】，否则受到1点伤害（不消耗攻击次数，不吃【酒】加成）。",
     },
+    "nullify": {
+        "id": "nullify",
+        "name": "无懈可击",
+        "description": "受到其他玩家的非裁决类伤害卡牌（杀、斩、连弩、南蛮、万箭）或常规伤害技能时打出，直接无视本次伤害。",
+    },
+    "ex_nihilo": {
+        "id": "ex_nihilo",
+        "name": "无中生有",
+        "description": "出牌阶段使用，立即从牌堆随机抽取2张牌。",
+    },
+    "swap_hand": {
+        "id": "swap_hand",
+        "name": "偷梁换柱",
+        "description": "出牌阶段选择任意一名存活或濒死玩家，与对方互相交换全部手牌。",
+    },
+    "imperial_edict": {
+        "id": "imperial_edict",
+        "name": "天子敕令",
+        "description": "二选一群体指令：让除自己外所有存活玩家禁疗1个有效回合；或让场上所有存活玩家（包括自己）各摸1张牌。",
+    },
+    "borrow_arrows": {
+        "id": "borrow_arrows",
+        "name": "草船借箭",
+        "description": "当他人打出【南蛮入侵】或【万箭齐发】时打出：先免疫本次群体伤害，并在结算后获得其他玩家打出的对应【杀】或【闪】（最多2张）。",
+    },
+    "miracle_heal": {
+        "id": "miracle_heal",
+        "name": "妙手回春",
+        "description": "选择一名存活或濒死玩家（含自己），使任何人下次对其使用【桃】时额外回复1点生命（解毒时也能回1血，不溢出上限）。",
+    },
+    "purify": {
+        "id": "purify",
+        "name": "净化",
+        "description": "消除自身全部卡牌负面状态（禁疗、毒药、混沌等；若房主开启，亦可解除领主封锁、牛仔锁定与骑士决斗）。",
+    },
+    "anti_heal": {
+        "id": "anti_heal",
+        "name": "禁疗",
+        "description": "选择一名存活玩家，使其在接下来1个有效回合内无法以任何卡牌或技能增加生命值（含濒死自救与被桃）。",
+    },
+    "poison": {
+        "id": "poison",
+        "name": "毒药",
+        "description": "秘密向一名存活玩家撒毒（不公布且目标起初不知情）：第2次自己回合结束时毒发-1血并显露中毒，之后每回合开始-1血；可用【桃】解毒（本次桃不回血）。",
+    },
+    "peach_garden": {
+        "id": "peach_garden",
+        "name": "桃园结义",
+        "description": "出牌阶段使用，为自己及左右相邻的存活玩家各回复1点生命（不会溢出上限）。",
+    },
+    "chaos": {
+        "id": "chaos",
+        "name": "混沌",
+        "description": "秘密使一名存活玩家陷入混沌（不公布且目标不知情）：出牌目标全随机（可能误伤自己）、出闪仅30%成功、濒死仅50%自救，任意触发1次后解除。",
+    },
 }
 
 CARD_TYPES = [
@@ -225,6 +298,17 @@ CARD_TYPES = [
     "dismantle",
     "savage_assault",
     "arrow_barrage",
+    "nullify",
+    "ex_nihilo",
+    "swap_hand",
+    "imperial_edict",
+    "borrow_arrows",
+    "miracle_heal",
+    "purify",
+    "anti_heal",
+    "poison",
+    "peach_garden",
+    "chaos",
 ]
 RPS_CHOICES = ["rock", "paper", "scissors"]
 
@@ -262,6 +346,17 @@ DEFAULT_DECK_WEIGHTS = {
     "dismantle": 6,
     "savage_assault": 4,
     "arrow_barrage": 4,
+    "nullify": 6,
+    "ex_nihilo": 6,
+    "swap_hand": 4,
+    "imperial_edict": 4,
+    "borrow_arrows": 4,
+    "miracle_heal": 4,
+    "purify": 6,
+    "anti_heal": 5,
+    "poison": 5,
+    "peach_garden": 4,
+    "chaos": 5,
 }
 
 
@@ -274,12 +369,12 @@ class RoomSettings:
     deck_weights: Dict[str, int] = field(default_factory=lambda: dict(DEFAULT_DECK_WEIGHTS))
     notify_peeked: bool = True
     skills_anytime: bool = True
-    killer_skill_dodgeable: bool = True
+    killer_skill_dodgeable: bool = False
     lord_reveal_max_uses: int = 1
     demon_duel_revivable: bool = False
     dying_rounds: int = 1
     revive_hp: int = 1
-    allow_dead_voice: bool = True
+    allow_dead_voice: bool = False
     loyalist_damage: int | None = None
     reveal_on_death: bool = False
     max_spectators: int = 8
@@ -289,9 +384,10 @@ class RoomSettings:
     role_pool_mode: str = "random"  # "random" | "custom"
     enabled_roles: List[str] = field(default_factory=lambda: list(ALL_ROLE_ORDER))
     undead_revive_max_hp: int = 2
+    purify_cleans_skills: bool = False
 
     def __post_init__(self) -> None:
-        self.player_count = max(4, min(13, int(self.player_count)))
+        self.player_count = max(4, min(15, int(self.player_count)))
         if self.role_pool_mode not in ("random", "custom"):
             self.role_pool_mode = "random"
         clean_roles = [r for r in self.enabled_roles if r in ROLES]
@@ -327,7 +423,7 @@ class RoomSettings:
             data.get("loyalist_damage"), max(1, initial_hp - 1), 1, 10
         )
         max_spectators = _clamp_int(data.get("max_spectators"), 8, 0, 20)
-        player_count = _clamp_int(data.get("player_count"), 6, 4, 13)
+        player_count = _clamp_int(data.get("player_count"), 6, 4, 15)
         undead_revive_max_hp = _clamp_int(data.get("undead_revive_max_hp"), 2, 1, 10)
 
         raw_mode = str(data.get("role_pool_mode", "random")).strip().lower()
@@ -355,12 +451,12 @@ class RoomSettings:
             deck_weights=weights,
             notify_peeked=_to_bool(data.get("notify_peeked"), True),
             skills_anytime=_to_bool(data.get("skills_anytime"), True),
-            killer_skill_dodgeable=_to_bool(data.get("killer_skill_dodgeable"), True),
+            killer_skill_dodgeable=_to_bool(data.get("killer_skill_dodgeable"), False),
             lord_reveal_max_uses=lord_reveal_max_uses,
             demon_duel_revivable=_to_bool(data.get("demon_duel_revivable"), False),
             dying_rounds=dying_rounds,
             revive_hp=revive_hp,
-            allow_dead_voice=_to_bool(data.get("allow_dead_voice"), True),
+            allow_dead_voice=_to_bool(data.get("allow_dead_voice"), False),
             loyalist_damage=loyalist_damage,
             reveal_on_death=_to_bool(data.get("reveal_on_death"), False),
             max_spectators=max_spectators,
@@ -370,6 +466,7 @@ class RoomSettings:
             role_pool_mode=role_pool_mode,
             enabled_roles=enabled_roles,
             undead_revive_max_hp=undead_revive_max_hp,
+            purify_cleans_skills=_to_bool(data.get("purify_cleans_skills"), False),
         )
 
     def to_dict(self) -> Dict[str, Any]:
@@ -396,4 +493,5 @@ class RoomSettings:
             "role_pool_mode": self.role_pool_mode,
             "enabled_roles": list(self.enabled_roles),
             "undead_revive_max_hp": self.undead_revive_max_hp,
+            "purify_cleans_skills": self.purify_cleans_skills,
         }

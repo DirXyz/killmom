@@ -93,6 +93,7 @@ const state = {
   crossbowState: null,
   assassinTargetSeat: null,
   loyalistConfirmOpen: false,
+  imperialEdictCardId: null,
   cutinTimer: null,
   selfDeathTimer: null,
   joyCardIndex: 0,
@@ -1043,8 +1044,76 @@ function processNewEvents(events) {
       spawnSeatPlayedCard(evt.source_seat, "peach");
       triggerSeatJuice(evt.source_seat, "juice-bounce");
       triggerSeatJuice(evt.target_seat, "juice-bounce");
-      const label = evt.mode === "revive" ? "复活!" : "+1♥";
+      const label = evt.mode === "revive" ? "复活!" : evt.mode === "cure" ? "解毒!" : "+1♥";
       spawnFloatText(evt.target_seat, label, "#ff5ca8");
+    } else if (evt.type === "card_nullify") {
+      spawnSeatPlayedCard(evt.seat, "nullify");
+      triggerSeatJuice(evt.seat, "juice-bounce");
+      spawnFloatText(evt.seat, "无懈可击!", "#0e7490");
+    } else if (evt.type === "card_ex_nihilo") {
+      spawnSeatPlayedCard(evt.source_seat, "ex_nihilo");
+      triggerSeatJuice(evt.source_seat, "juice-bounce");
+      spawnFloatText(evt.source_seat, `+${evt.count || 2}牌`, "#1d4ed8");
+    } else if (evt.type === "card_swap_hand") {
+      spawnSeatPlayedCard(evt.source_seat, "swap_hand");
+      triggerSeatJuice(evt.source_seat, "juice-bounce");
+      triggerSeatJuice(evt.target_seat, "juice-bounce");
+      spawnFloatText(evt.target_seat, "手牌互换!", "#7c3aed");
+    } else if (evt.type === "card_imperial_edict") {
+      spawnSeatPlayedCard(evt.source_seat, "imperial_edict");
+      triggerCameraPunch(true);
+      const sub = evt.mode === "draw_all" ? "全场各摸 1 张牌！" : "其余玩家禁疗 1 回合！";
+      showCutIn(getCardSvg("imperial_edict"), "锦囊 · 天子敕令", `${seatName(evt.source_seat)}：${sub}`, "#fbbf24");
+    } else if (evt.type === "card_borrow_arrows") {
+      spawnSeatPlayedCard(evt.seat, "borrow_arrows");
+      triggerSeatJuice(evt.seat, "juice-bounce");
+      spawnFloatText(evt.seat, "草船借箭!", "#0284c7");
+    } else if (evt.type === "borrow_arrows_gain") {
+      triggerSeatJuice(evt.seat, "juice-bounce");
+      spawnFloatText(evt.seat, `借箭 +${evt.count}`, "#0284c7");
+    } else if (evt.type === "card_miracle_heal") {
+      spawnSeatPlayedCard(evt.source_seat, "miracle_heal");
+      triggerSeatJuice(evt.target_seat, "juice-bounce");
+      spawnFloatText(evt.target_seat, "妙手回春!", "#059669");
+    } else if (evt.type === "card_purify") {
+      spawnSeatPlayedCard(evt.seat, "purify");
+      triggerSeatJuice(evt.seat, "juice-bounce");
+      spawnFloatText(evt.seat, "净化!", "#0d9488");
+    } else if (evt.type === "card_anti_heal") {
+      spawnSeatPlayedCard(evt.source_seat, "anti_heal");
+      triggerSeatJuice(evt.target_seat, "hit-flash");
+      spawnFloatText(evt.target_seat, "禁疗!", "#c2410c");
+    } else if (evt.type === "card_poison") {
+      spawnSeatPlayedCard(evt.source_seat, "poison");
+      triggerSeatJuice(evt.source_seat, "juice-bounce");
+    } else if (evt.type === "poison_damage") {
+      triggerCameraPunch(false);
+      triggerSeatJuice(evt.target_seat, "hit-flash");
+      spawnFloatText(evt.target_seat, evt.first_reveal ? "毒发显形 -1♥" : "毒发 -1♥", "#7e22ce");
+    } else if (evt.type === "card_peach_garden") {
+      spawnSeatPlayedCard(evt.source_seat, "peach_garden");
+      triggerSeatJuice(evt.source_seat, "juice-bounce");
+      (evt.healed_seats || []).forEach((s) => {
+        triggerSeatJuice(s, "juice-bounce");
+        spawnFloatText(s, "+1♥", "#15803d");
+      });
+    } else if (evt.type === "card_chaos") {
+      spawnSeatPlayedCard(evt.source_seat, "chaos");
+      triggerSeatJuice(evt.source_seat, "juice-bounce");
+    } else if (evt.type === "chaos_triggered") {
+      triggerSeatJuice(evt.seat, "hit-flash");
+      spawnFloatText(evt.seat, "混沌!", "#a21caf");
+    } else if (evt.type === "skill_cactus") {
+      triggerCameraPunch(true);
+      triggerSeatJuice(evt.source_seat, "juice-bounce");
+      showCutIn(getRoleSvg("cactus"), "仙人掌 · 尖刺反伤", `${seatName(evt.source_seat)} 免伤并反伤 1 血`, "#22c55e");
+    } else if (evt.type === "skill_madman") {
+      triggerSeatJuice(evt.seat, "juice-bounce");
+      spawnFloatText(evt.seat, "-1♥ +2牌", "#b91c1c");
+      showCutIn(getRoleSvg("madman"), "疯子 · 疯狂抽牌", `${seatName(evt.seat)} 自扣 1 血连抽 2 牌`, "#fb7185");
+    } else if (evt.type === "undead_immortal") {
+      triggerSeatJuice(evt.seat, "juice-bounce");
+      showCutIn(getRoleSvg("undead"), "亡灵 · 不灭显现", `${seatName(evt.seat)} 濒死超1轮暴露身份！`, "#6366f1");
     } else if (evt.type === "card_wine") {
       spawnSeatPlayedCard(evt.seat || evt.source_seat, "wine");
       triggerSeatJuice(evt.seat || evt.source_seat, "juice-bounce");
@@ -1598,7 +1667,19 @@ $("btn-remove-bot").addEventListener("click", () => sendWs({ type: "remove_bot" 
 $("btn-start-game").addEventListener("click", () => sendWs({ type: "start_game" }));
 
 $("btn-leave-room").addEventListener("click", leaveRoom);
-$("btn-game-leave").addEventListener("click", leaveRoom);
+$("btn-game-leave").addEventListener("click", () => {
+  if (state.you?.is_host && state.game) {
+    state.targetMode = null;
+    state.guardTargetSeat = null;
+    state.crossbowState = null;
+    state.assassinTargetSeat = null;
+    state.loyalistConfirmOpen = false;
+    state.imperialEdictCardId = null;
+    sendWs({ type: "restart_lobby" });
+  } else {
+    leaveRoom();
+  }
+});
 
 async function leaveRoom() {
   if (state.transport) {
@@ -1697,7 +1778,10 @@ function isSeatTargetable(p) {
 
   const kind = state.targetMode.kind;
   if (kind === "card_peach_any") {
-    return p.status === "dying" || (p.status === "alive" && p.hp < p.max_hp);
+    return (
+      (p.status === "dying" && p.anti_heal_turns === 0) ||
+      (p.status === "alive" && p.hp < p.max_hp && (p.anti_heal_turns === 0 || p.poison_visible))
+    );
   }
   if (kind === "card_slash") {
     return p.seat !== g.my_seat && (p.status === "alive" || (p.status === "dying" && p.role === "undead"));
@@ -1705,8 +1789,17 @@ function isSeatTargetable(p) {
   if (kind === "card_steal" || kind === "card_dismantle") {
     return p.seat !== g.my_seat && (p.status === "alive" || p.status === "dying") && p.hand_count > 0;
   }
+  if (kind === "card_swap_hand") {
+    return p.seat !== g.my_seat && (p.status === "alive" || p.status === "dying");
+  }
+  if (kind === "card_miracle_heal") {
+    return p.status === "alive" || p.status === "dying";
+  }
   if (kind === "skill_doctor") {
-    return p.seat !== g.my_seat && (p.status === "dead" || p.status === "dying");
+    return p.seat !== g.my_seat && (p.status === "dead" || p.status === "dying") && p.anti_heal_turns === 0;
+  }
+  if (kind === "skill_guard_target") {
+    return p.seat !== g.my_seat && p.status === "alive" && p.anti_heal_turns === 0;
   }
   if (kind === "skill_detective") {
     return p.seat !== g.my_seat && (p.status === "alive" || p.status === "dying") && !p.revealed;
@@ -1757,6 +1850,16 @@ function handleSeatClick(seat) {
     sendGameAction({ type: "play_steal", card_id: tm.cardId, target_seat: seat });
   } else if (tm.kind === "card_dismantle") {
     sendGameAction({ type: "play_dismantle", card_id: tm.cardId, target_seat: seat });
+  } else if (tm.kind === "card_swap_hand") {
+    sendGameAction({ type: "play_swap_hand", card_id: tm.cardId, target_seat: seat });
+  } else if (tm.kind === "card_miracle_heal") {
+    sendGameAction({ type: "play_miracle_heal", card_id: tm.cardId, target_seat: seat });
+  } else if (tm.kind === "card_anti_heal") {
+    sendGameAction({ type: "play_anti_heal", card_id: tm.cardId, target_seat: seat });
+  } else if (tm.kind === "card_poison") {
+    sendGameAction({ type: "play_poison", card_id: tm.cardId, target_seat: seat });
+  } else if (tm.kind === "card_chaos") {
+    sendGameAction({ type: "play_chaos", card_id: tm.cardId, target_seat: seat });
   } else if (tm.kind === "card_peach_any") {
     const target = g.players.find((x) => x.seat === seat);
     if (target && target.status === "dying") {
@@ -1878,7 +1981,14 @@ function renderCardDescBox(cardType) {
 
 function isCardUsable(card, me, g, isMyAction, isMyDiscard) {
   if (isMyDiscard) return true;
-  if (!isMyAction || me.sealed_active || me.cowboy_target_seat) return false;
+  if (!isMyAction) return false;
+  if (card.type === "purify") {
+    if (me.sealed_active || me.cowboy_target_seat) {
+      return Boolean(g.settings.purify_cleans_skills);
+    }
+    return true;
+  }
+  if (me.sealed_active || me.cowboy_target_seat) return false;
 
   const allowedOthers = g.players.filter(
     (p) => p.seat !== me.seat && (!me.dueling_knight_seat || p.seat === me.dueling_knight_seat)
@@ -1902,7 +2012,10 @@ function isCardUsable(card, me, g, isMyAction, isMyDiscard) {
       if (me.dueling_knight_seat && p.seat !== me.seat && p.seat !== me.dueling_knight_seat) {
         return false;
       }
-      return p.status === "dying" || (p.status === "alive" && p.hp < p.max_hp);
+      return (
+        (p.status === "dying" && p.anti_heal_turns === 0) ||
+        (p.status === "alive" && p.hp < p.max_hp && (p.anti_heal_turns === 0 || p.poison_visible))
+      );
     });
   }
   if (card.type === "wine") {
@@ -1913,7 +2026,27 @@ function isCardUsable(card, me, g, isMyAction, isMyDiscard) {
       (p) => (p.status === "alive" || p.status === "dying") && p.hand_count > 0
     );
   }
-  if (card.type === "savage_assault" || card.type === "arrow_barrage") {
+  if (card.type === "swap_hand") {
+    return allowedOthers.some((p) => p.status === "alive" || p.status === "dying");
+  }
+  if (card.type === "miracle_heal") {
+    return g.players.some((p) => {
+      if (me.dueling_knight_seat && p.seat !== me.seat && p.seat !== me.dueling_knight_seat) {
+        return false;
+      }
+      return p.status === "alive" || p.status === "dying";
+    });
+  }
+  if (card.type === "anti_heal" || card.type === "poison" || card.type === "chaos") {
+    return allowedOthers.some((p) => p.status === "alive");
+  }
+  if (card.type === "ex_nihilo") {
+    return true;
+  }
+  if (card.type === "imperial_edict" || card.type === "savage_assault" || card.type === "arrow_barrage") {
+    return !me.dueling_knight_seat;
+  }
+  if (card.type === "peach_garden") {
     return !me.dueling_knight_seat;
   }
   return false;
@@ -1947,6 +2080,9 @@ function renderGame() {
   $("spectator-mode-badge").textContent = state.you?.is_host
     ? "PC 旁观房主托管中"
     : "旁观观战中";
+  if ($("btn-game-leave")) {
+    $("btn-game-leave").textContent = state.you?.is_host ? "返回大厅" : "离开房间";
+  }
 
   $("pile-info").textContent = `牌堆: ${g.draw_pile_count} | 弃牌: ${g.discard_pile_count}`;
   $("top-discard-info").textContent = g.top_discard
@@ -2010,6 +2146,7 @@ function renderGame() {
       knownFactionClass,
       g.phase === "playing" && g.current_seat === p.seat ? "active-turn" : "",
       p.status === "dying" ? "dying" : "",
+      p.undead_immortal ? "immortal-undead" : "",
       p.status === "dead" ? "dead" : "",
       targetable ? "targetable" : "",
       isFollowedSeat ? "following" : "",
@@ -2048,9 +2185,21 @@ function renderGame() {
 
     const chips = [];
     if (p.sealed_active) chips.push(`<span class="mini-tag seal">领主封锁</span>`);
+    if (p.sealed_pending) chips.push(`<span class="mini-tag seal-pending">封锁待发</span>`);
+    if (p.undead_immortal) chips.push(`<span class="mini-tag immortal">不灭</span>`);
+    if (p.anti_heal_turns > 0) chips.push(`<span class="mini-tag anti-heal">禁疗</span>`);
+    if (p.miracle_heal_buff) chips.push(`<span class="mini-tag miracle">妙手回春</span>`);
+    if (p.poison_visible) chips.push(`<span class="mini-tag poison">中毒</span>`);
+    if (p.chaos_visible) chips.push(`<span class="mini-tag chaos">混沌</span>`);
     if (p.dueling_knight_seat) chips.push(`<span class="mini-tag duel">决斗#${p.dueling_knight_seat}</span>`);
     if (p.wine_buff) chips.push(`<span class="mini-tag wine">酒+1伤</span>`);
     if (p.cowboy_target_seat) chips.push(`<span class="mini-tag wine">蓄力:${p.cowboy_charge}</span>`);
+    if (p.cactus_cooldown > 0 && (isSelfSeat || p.revealed || g.god_view)) {
+      chips.push(`<span class="mini-tag cd">反伤CD:${p.cactus_cooldown}</span>`);
+    }
+    if (p.madman_cooldown > 0 && (isSelfSeat || p.revealed || g.god_view)) {
+      chips.push(`<span class="mini-tag cd">狂抽CD:${p.madman_cooldown}</span>`);
+    }
     const chipsHtml = chips.length > 0 ? `<div class="status-chips-row">${chips.join("")}</div>` : "";
 
     const tumbleweedHtml = p.cowboy_target_seat
@@ -2214,7 +2363,12 @@ function renderBottomHud(me) {
       card_crossbow: "架起【诸葛连弩】，点个倒霉蛋！",
       card_steal: "手痒了！点一个有牌的人顺一张",
       card_dismantle: "拆家咯！点一个有牌的人拆一张",
-      card_peach_any: "点残血队友喂【桃】，或者拉起濒死队友",
+      card_swap_hand: "偷梁换柱！点一个玩家互换手牌",
+      card_miracle_heal: "妙手回春！点一名玩家挂上回春",
+      card_anti_heal: "禁疗！点一名玩家封住回血",
+      card_poison: "暗中撒毒！悄悄点一名玩家下毒",
+      card_chaos: "施放混沌！悄悄点一名玩家扰乱",
+      card_peach_any: "点残血/中毒玩家喂【桃】，或拉起濒死队友",
       skill_guard_target: "挑个队友分他点血！",
       skill_cowboy_lock: "午时已到！点你想瞄准的家伙",
       skill_knight: "拔剑吧！点一个人跟你单挑决斗",
@@ -2316,8 +2470,12 @@ function renderBottomHud(me) {
   if (me.role === "mom") {
     skillBtn.textContent = "无主动技能";
     skillBtn.disabled = true;
-  } else if (["undead", "bounty", "trickster"].includes(me.role)) {
-    skillBtn.textContent = `被动：${meta.skillName || "特性"}`;
+  } else if (["undead", "bounty", "trickster", "cactus"].includes(me.role)) {
+    const cdText = me.role === "cactus" && me.cactus_cooldown > 0 ? ` (冷却:${me.cactus_cooldown})` : "";
+    skillBtn.textContent = `被动：${meta.skillName || "特性"}${cdText}`;
+    skillBtn.disabled = true;
+  } else if (me.role === "madman" && me.madman_cooldown > 0) {
+    skillBtn.textContent = `疯狂抽牌 冷却(${me.madman_cooldown})`;
     skillBtn.disabled = true;
   } else if (me.role === "cowboy" && me.cowboy_target_seat) {
     skillBtn.textContent = `开枪！午时已到 (${me.cowboy_charge}伤)`;
@@ -2357,8 +2515,9 @@ function canClickRoleSkill(me, g) {
   if (me.role === "cowboy" && me.cowboy_target_seat) {
     return true; // Cowboy can fire anytime once locked
   }
-  const activeRoles = ["guard", "loyalist", "cowboy", "knight", "doctor", "detective", "killer", "assassin", "lord", "reaper", "demon"];
+  const activeRoles = ["guard", "loyalist", "cowboy", "knight", "doctor", "detective", "killer", "assassin", "lord", "reaper", "madman", "demon"];
   if (!activeRoles.includes(me.role)) return false;
+  if (me.role === "madman" && me.madman_cooldown > 0) return false;
   if (me.role === "cowboy" && me.cowboy_skill_used) return false;
   if (me.role === "knight" && me.knight_skill_used) return false;
   if (me.role === "doctor" && me.doctor_skill_used) return false;
@@ -2393,6 +2552,23 @@ function onCardClick(card, isMyDiscard) {
     sendGameAction({ type: "play_wine", card_id: card.id });
     return;
   }
+  if (card.type === "ex_nihilo") {
+    sendGameAction({ type: "play_ex_nihilo", card_id: card.id });
+    return;
+  }
+  if (card.type === "purify") {
+    sendGameAction({ type: "play_purify", card_id: card.id });
+    return;
+  }
+  if (card.type === "peach_garden") {
+    sendGameAction({ type: "play_peach_garden", card_id: card.id });
+    return;
+  }
+  if (card.type === "imperial_edict") {
+    state.imperialEdictCardId = card.id;
+    renderPromptModal(me);
+    return;
+  }
   if (card.type === "savage_assault") {
     sendGameAction({ type: "play_savage_assault", card_id: card.id });
     return;
@@ -2418,12 +2594,30 @@ function onCardClick(card, isMyDiscard) {
   } else if (card.type === "dismantle") {
     state.targetMode = { kind: "card_dismantle", cardId: card.id };
     renderGame();
+  } else if (card.type === "swap_hand") {
+    state.targetMode = { kind: "card_swap_hand", cardId: card.id };
+    renderGame();
+  } else if (card.type === "miracle_heal") {
+    state.targetMode = { kind: "card_miracle_heal", cardId: card.id };
+    renderGame();
+  } else if (card.type === "anti_heal") {
+    state.targetMode = { kind: "card_anti_heal", cardId: card.id };
+    renderGame();
+  } else if (card.type === "poison") {
+    state.targetMode = { kind: "card_poison", cardId: card.id };
+    renderGame();
+  } else if (card.type === "chaos") {
+    state.targetMode = { kind: "card_chaos", cardId: card.id };
+    renderGame();
   } else if (card.type === "peach") {
     const validTargets = g.players.filter((p) => {
       if (me.dueling_knight_seat && p.seat !== me.seat && p.seat !== me.dueling_knight_seat) {
         return false;
       }
-      return p.status === "dying" || (p.status === "alive" && p.hp < p.max_hp);
+      return (
+        (p.status === "dying" && p.anti_heal_turns === 0) ||
+        (p.status === "alive" && p.hp < p.max_hp && (p.anti_heal_turns === 0 || p.poison_visible))
+      );
     });
     if (validTargets.length === 1 && validTargets[0].seat === me.seat) {
       sendGameAction({ type: "play_peach_heal", card_id: card.id, target_seat: me.seat });
@@ -2503,6 +2697,8 @@ $("btn-skill-use").addEventListener("click", () => {
   } else if (me.role === "killer") {
     state.targetMode = { kind: "skill_killer" };
     renderGame();
+  } else if (me.role === "madman") {
+    sendGameAction({ type: "skill_madman" });
   } else if (me.role === "demon") {
     state.targetMode = { kind: "skill_demon" };
     renderGame();
@@ -2724,9 +2920,89 @@ function renderPromptModal(me) {
     return;
   }
 
+  if (state.imperialEdictCardId) {
+    const cid = state.imperialEdictCardId;
+    if (!(me.hand || []).some((c) => c.id === cid)) {
+      state.imperialEdictCardId = null;
+      modal.classList.add("hidden");
+      return;
+    }
+    modal.classList.remove("hidden");
+    box.innerHTML = `
+      <h3>锦囊 · 天子敕令（二选一）</h3>
+      <p>作为执掌天子敕令的玩家，请选择本轮要颁布的全场敕令：</p>
+      <div class="modal-actions">
+        <button id="m-edict-anti" class="btn btn-danger">其余全员禁疗 1 回合</button>
+        <button id="m-edict-draw" class="btn btn-success">所有人（含自己）摸 1 牌</button>
+        <button id="m-edict-cancel" class="btn">先不出了</button>
+      </div>
+    `;
+    $("m-edict-anti").onclick = () => {
+      state.imperialEdictCardId = null;
+      modal.classList.add("hidden");
+      sendGameAction({ type: "play_imperial_edict", card_id: cid, mode: "anti_heal_others" });
+    };
+    $("m-edict-draw").onclick = () => {
+      state.imperialEdictCardId = null;
+      modal.classList.add("hidden");
+      sendGameAction({ type: "play_imperial_edict", card_id: cid, mode: "draw_all" });
+    };
+    $("m-edict-cancel").onclick = () => {
+      state.imperialEdictCardId = null;
+      modal.classList.add("hidden");
+    };
+    return;
+  }
+
   const p = g.active_prompt;
   if (!p) {
     modal.classList.add("hidden");
+    return;
+  }
+
+  if (p.type === "borrow_arrows" && p.target_seat === me.seat) {
+    modal.classList.remove("hidden");
+    const aoeName = CARD_META[p.aoe_type]?.name || "群体锦囊";
+    const needName = CARD_META[p.card_needed]?.name || "杀";
+    box.innerHTML = `
+      <h3>草船借箭好时机！</h3>
+      <p>${p.source_seat}号打出了【${aoeName}】！是否打出【草船借箭】先免疫本次伤害，并在结算后收集别人打出的【${needName}】（最多2张）？</p>
+      <div class="modal-actions">
+        <button id="m-borrow-no" class="btn">先留着</button>
+        <button id="m-borrow-yes" class="btn btn-success">打出【草船借箭】！</button>
+      </div>
+    `;
+    $("m-borrow-no").onclick = () => sendGameAction({ type: "respond_borrow_arrows", use_card: false });
+    $("m-borrow-yes").onclick = () => sendGameAction({ type: "respond_borrow_arrows", use_card: true });
+    return;
+  }
+
+  if (p.type === "damage_react" && p.target_seat === me.seat) {
+    modal.classList.remove("hidden");
+    const srcText = p.source_seat ? `${p.source_seat}号` : "未知来源";
+    const maxHpNote = p.reduce_max_hp ? `并扣除 ${p.reduce_max_hp} 点上限` : "";
+    const nullBtn = p.can_nullify
+      ? `<button id="m-dr-nullify" class="btn btn-success">打出【无懈可击】</button>`
+      : "";
+    const cacBtn = p.can_cactus
+      ? `<button id="m-dr-cactus" class="btn btn-gold">仙人掌·尖刺反伤</button>`
+      : "";
+    box.innerHTML = `
+      <h3>不可闪避的伤害来袭！</h3>
+      <p>${srcText}对你造成 ${p.amount || 1} 点伤害${maxHpNote}，是否触发免伤响应？</p>
+      <div class="modal-actions">
+        <button id="m-dr-no" class="btn btn-danger">硬扛下来</button>
+        ${nullBtn}
+        ${cacBtn}
+      </div>
+    `;
+    $("m-dr-no").onclick = () => sendGameAction({ type: "respond_damage_react", response_mode: "pass" });
+    if (p.can_nullify) {
+      $("m-dr-nullify").onclick = () => sendGameAction({ type: "respond_damage_react", response_mode: "nullify" });
+    }
+    if (p.can_cactus) {
+      $("m-dr-cactus").onclick = () => sendGameAction({ type: "respond_damage_react", response_mode: "cactus" });
+    }
     return;
   }
 
@@ -2734,35 +3010,76 @@ function renderPromptModal(me) {
     modal.classList.remove("hidden");
     const aoeName = CARD_META[p.aoe_type]?.name || "群体锦囊";
     const needName = CARD_META[p.card_needed]?.name || "杀";
+    const cardBtn = p.can_card
+      ? `<button id="m-aoe-yes" class="btn btn-success">打出【${needName}】挡住</button>`
+      : "";
+    const nullBtn = p.can_nullify
+      ? `<button id="m-aoe-nullify" class="btn btn-blue">打出【无懈可击】</button>`
+      : "";
+    const cacBtn = p.can_cactus
+      ? `<button id="m-aoe-cactus" class="btn btn-gold">仙人掌·尖刺反伤</button>`
+      : "";
     box.innerHTML = `
       <h3>${aoeName} 来袭！</h3>
-      <p>${p.source_seat}号打出了【${aoeName}】，快打出 1 张【${needName}】挡住，不然要掉 1 血！</p>
+      <p>${p.source_seat}号打出了【${aoeName}】，快抵御以免掉 1 血！</p>
       <div class="modal-actions">
         <button id="m-aoe-no" class="btn btn-danger">硬扛（-1血）</button>
-        <button id="m-aoe-yes" class="btn btn-success">打出【${needName}】挡住</button>
+        ${cardBtn}
+        ${nullBtn}
+        ${cacBtn}
       </div>
     `;
-    $("m-aoe-no").onclick = () => sendGameAction({ type: "respond_aoe", use_card: false });
-    $("m-aoe-yes").onclick = () => sendGameAction({ type: "respond_aoe", use_card: true });
+    $("m-aoe-no").onclick = () => sendGameAction({ type: "respond_aoe", response_mode: "pass" });
+    if (p.can_card) {
+      $("m-aoe-yes").onclick = () => sendGameAction({ type: "respond_aoe", response_mode: "card" });
+    }
+    if (p.can_nullify) {
+      $("m-aoe-nullify").onclick = () => sendGameAction({ type: "respond_aoe", response_mode: "nullify" });
+    }
+    if (p.can_cactus) {
+      $("m-aoe-cactus").onclick = () => sendGameAction({ type: "respond_aoe", response_mode: "cactus" });
+    }
     return;
   }
 
   if (p.type === "dodge" && p.target_seat === me.seat) {
     modal.classList.remove("hidden");
+    const reqDodges = Number(p.dodges_required || 1);
     const attackLabel =
       p.kind === "undead_slash"
         ? "你正处于亡灵濒死状态，对面一【斩】砍过来了！甩一张【闪】躲开？"
-        : `${p.source_seat}号朝你招呼过来了，要不要甩张【闪】躲掉这 ${p.amount || 1} 点伤害？`;
+        : reqDodges > 1
+          ? `${p.source_seat}号朝你招呼了一发带【酒】强化【杀】（${p.amount || 2}伤），需同时甩出 ${reqDodges} 张【闪】才躲得掉！`
+          : `${p.source_seat}号朝你招呼过来了，要不要防御这 ${p.amount || 1} 点伤害？`;
+    const dodgeBtn = p.can_dodge !== false
+      ? `<button id="m-dodge-yes" class="btn btn-success">甩 ${reqDodges > 1 ? reqDodges + " 张" : "一张"}【闪】！</button>`
+      : "";
+    const nullBtn = p.can_nullify
+      ? `<button id="m-dodge-nullify" class="btn btn-blue">打出【无懈可击】</button>`
+      : "";
+    const cacBtn = p.can_cactus
+      ? `<button id="m-dodge-cactus" class="btn btn-gold">仙人掌·尖刺反伤</button>`
+      : "";
     box.innerHTML = `
       <h3>有人动手啦！</h3>
       <p>${attackLabel}</p>
       <div class="modal-actions">
         <button id="m-dodge-no" class="btn btn-danger">硬扛下来</button>
-        <button id="m-dodge-yes" class="btn btn-success">甩一张【闪】！</button>
+        ${dodgeBtn}
+        ${nullBtn}
+        ${cacBtn}
       </div>
     `;
-    $("m-dodge-no").onclick = () => sendGameAction({ type: "respond_dodge", use_dodge: false });
-    $("m-dodge-yes").onclick = () => sendGameAction({ type: "respond_dodge", use_dodge: true });
+    $("m-dodge-no").onclick = () => sendGameAction({ type: "respond_dodge", response_mode: "pass" });
+    if (p.can_dodge !== false) {
+      $("m-dodge-yes").onclick = () => sendGameAction({ type: "respond_dodge", response_mode: "dodge" });
+    }
+    if (p.can_nullify) {
+      $("m-dodge-nullify").onclick = () => sendGameAction({ type: "respond_dodge", response_mode: "nullify" });
+    }
+    if (p.can_cactus) {
+      $("m-dodge-cactus").onclick = () => sendGameAction({ type: "respond_dodge", response_mode: "cactus" });
+    }
     return;
   }
 

@@ -289,13 +289,15 @@ class TestGameEngineRules(unittest.TestCase):
             if p.seat != eng.current_seat and p.role == "guard":
                 with self.assertRaises(GameError):
                     eng.perform_action(p.player_id, {"type": "skill_guard", "target_seat": eng.current_seat, "amount": 1})
-                # Alive view hides others' roles
+                # Alive or dead in-game player no longer gets god_view (spectator still does)
                 v_alive = eng.get_state_for(p.player_id)
                 self.assertFalse(v_alive["god_view"])
                 p.status = "dead"
                 v_dead = eng.get_state_for(p.player_id)
-                self.assertTrue(v_dead["god_view"])
-                self.assertTrue(all(pl["role"] is not None for pl in v_dead["players"]))
+                self.assertFalse(v_dead["god_view"])
+                v_spec = eng.get_state_for_spectator(god_view=True)
+                self.assertTrue(v_spec["god_view"])
+                self.assertTrue(all(pl["role"] is not None for pl in v_spec["players"]))
                 break
 
     def test_optional_draw_privacy_and_csgo_feed(self):
@@ -563,17 +565,34 @@ class TestGameEngineRules(unittest.TestCase):
         undead.hand = [{"id": "d_und", "type": "dodge"}]
 
         # Drop Undead to 0 -> enters dying with infinite dying_rounds_left (0)
+        undead.revealed = False
         eng._apply_damage(undead.seat, 4, source_seat=None, allow_self_save=False)
         self.assertEqual(undead.status, "dying")
         self.assertEqual(undead.dying_rounds_left, 0)
+        self.assertFalse(undead.undead_immortal_revealed)
 
-        # Full round ticks passing through undead's seat do not kill dying Undead
+        # Before 1 full round elapses, reviving keeps original max_hp (4) and uses revive_hp (1)
+        eng.current_seat = guard.seat
+        eng.sub_phase = "action"
+        guard.hand = [{"id": "p_fast", "type": "peach"}]
+        eng.perform_action(guard.player_id, {"type": "play_peach_revive", "card_id": "p_fast", "target_seat": undead.seat})
+        self.assertEqual(undead.status, "alive")
+        self.assertEqual(undead.max_hp, 4)
+        self.assertEqual(undead.hp, 1)
+
+        # Drop Undead again and advance >1 full round -> exposes Undead & shows Immortal!
+        eng.current_seat = undead.seat
+        eng._apply_damage(undead.seat, 1, source_seat=None, allow_self_save=False)
+        self.assertEqual(undead.status, "dying")
         prev_seat = ((undead.seat - 2) % eng.num_players) + 1
         prev = eng._player_by_seat(prev_seat)
         eng.current_seat = prev.seat
         eng.sub_phase = "action"
         eng.perform_action(prev.player_id, {"type": "end_turn"})
         self.assertEqual(undead.status, "dying")
+        self.assertGreaterEqual(undead.undead_dying_rounds_elapsed, 1)
+        self.assertTrue(undead.revealed)
+        self.assertTrue(undead.undead_immortal_revealed)
 
         # Skill damage and normal Strike cannot kill dying Undead
         with self.assertRaises(GameError):
@@ -585,17 +604,17 @@ class TestGameEngineRules(unittest.TestCase):
             eng.perform_action(guard.player_id, {"type": "play_strike", "card_id": "g_st", "target_seat": undead.seat})
         self.assertEqual(undead.status, "dying")
 
-        # Peach revive caps Undead max_hp at undead_revive_max_hp (2)
+        # Peach revive after >1 round caps Undead max_hp at undead_revive_max_hp (2) AND restores full 2/2 HP
         eng.current_seat = guard.seat
         eng.sub_phase = "action"
         guard.hand = [{"id": "p_rev", "type": "peach"}]
         eng.perform_action(guard.player_id, {"type": "play_peach_revive", "card_id": "p_rev", "target_seat": undead.seat})
         self.assertEqual(undead.status, "alive")
         self.assertEqual(undead.max_hp, 2)
-        self.assertEqual(undead.hp, 1)
+        self.assertEqual(undead.hp, 2)
 
         # Drop back to dying, then finish with Slash; Undead dodges first slash, dies on un-dodged second slash
-        eng._apply_damage(undead.seat, 1, source_seat=None, allow_self_save=False)
+        eng._apply_damage(undead.seat, 2, source_seat=None, allow_self_save=False)
         self.assertEqual(undead.status, "dying")
         eng.current_seat = mom.seat
         eng.sub_phase = "action"
@@ -789,10 +808,18 @@ class TestGameEngineRules(unittest.TestCase):
         self.assertEqual(guard.hp, 2)
         self.assertEqual([c["id"] for c in guard.hand], ["keep_g"])
 
-        # Doctor reviving dying Undead also respects undead_revive_max_hp
+        # Doctor reviving Undead <= 1 round keeps original max_hp=4 and heals to revive_hp=2; >1 round caps to 2/2
         doctor.doctor_skill_used = False
         eng._apply_damage(undead.seat, 4, source_seat=None, allow_self_save=False)
         self.assertEqual(undead.status, "dying")
+        eng.perform_action(doctor.player_id, {"type": "skill_doctor", "target_seat": undead.seat})
+        self.assertEqual(undead.status, "alive")
+        self.assertEqual(undead.max_hp, 4)
+        self.assertEqual(undead.hp, 2)
+
+        doctor.doctor_skill_used = False
+        eng._apply_damage(undead.seat, 2, source_seat=None, allow_self_save=False)
+        undead.undead_dying_rounds_elapsed = 1
         eng.perform_action(doctor.player_id, {"type": "skill_doctor", "target_seat": undead.seat})
         self.assertEqual(undead.status, "alive")
         self.assertEqual(undead.max_hp, 2)
@@ -885,21 +912,222 @@ class TestGameEngineRules(unittest.TestCase):
     def test_20_full_ai_games_complete_cleanly(self):
         for seed in range(1, 21):
             rng = random.Random(seed)
-            p_count = 4 + (seed % 10)  # exercises 4..13 players with random 15-role / 10-card pools
+            p_count = 4 + (seed % 12)  # exercises 4..15 players with random 17-role / 21-card pools
             eng = GameEngine(
                 make_specs(all_bots=True, count=p_count),
                 settings=RoomSettings(player_count=p_count, role_pool_mode="random", enabled_roles=list(ALL_ROLE_ORDER)),
                 rng=rng,
             )
             steps = 0
-            while eng.phase != "game_over" and steps < 2400:
+            while eng.phase != "game_over" and steps < 2800:
                 bot_act = find_pending_bot_action(eng, rng=rng)
                 self.assertIsNotNone(bot_act, f"Stalled at seed={seed}, phase={eng.phase}, prompt={eng.active_prompt}")
                 bot_id, act = bot_act
                 eng.perform_action(bot_id, act)
                 steps += 1
-            self.assertEqual(eng.phase, "game_over", f"Game did not finish in 2400 steps (seed={seed}, players={p_count})")
+            self.assertEqual(eng.phase, "game_over", f"Game did not finish in 2800 steps (seed={seed}, players={p_count})")
             self.assertIn(eng.winner, ("mom", "killer", "demon", "trickster", "bounty_solo"))
+
+    def test_defaults_and_trickster_no_self_role_bug(self):
+        ds = RoomSettings()
+        self.assertFalse(ds.killer_skill_dodgeable)
+        self.assertFalse(ds.allow_dead_voice)
+        self.assertTrue(ds.spectator_god_view)
+        self.assertFalse(ds.purify_cleans_skills)
+
+        # Across 50 seeds, Trickster never disguises as viewer's own role
+        for s in range(50):
+            eng = GameEngine(
+                make_specs(False, count=6),
+                settings=RoomSettings(player_count=6, role_pool_mode="custom", enabled_roles=["mom", "guard", "killer", "cactus", "madman", "trickster"]),
+                rng=random.Random(s),
+            )
+            trickster = seat_of(eng, "trickster")
+            for p in eng.players:
+                if p.seat != trickster.seat:
+                    eng.perform_action(p.player_id, {"type": "peek", "target_seat": trickster.seat})
+                    self.assertNotEqual(p.known_roles[trickster.seat], p.role)
+                    self.assertNotEqual(p.known_roles[trickster.seat], "trickster")
+
+    def test_wine_only_buffs_strike_and_requires_two_dodges(self):
+        eng = start_playing_engine(classic_settings(initial_hp=4))
+        cur = eng._player_by_seat(eng.current_seat)
+        other = next(p for p in eng.players if p.seat != cur.seat and p.role != "mom")
+
+        # Drink wine, play Slash -> wine must NOT buff Slash or be consumed!
+        cur.hand = [{"id": "w1", "type": "wine"}, {"id": "sl1", "type": "slash"}, {"id": "st1", "type": "strike"}]
+        other.hand = []
+        eng.perform_action(cur.player_id, {"type": "play_wine", "card_id": "w1"})
+        eng.perform_action(cur.player_id, {"type": "play_slash", "card_id": "sl1", "target_seat": other.seat})
+        self.assertEqual(other.hp, 3)
+        self.assertTrue(cur.wine_buff)
+
+        # Wine-buffed Strike with only 1 Dodge -> cannot dodge!
+        eng.attacks_used_this_turn = 0
+        other.hand = [{"id": "d1", "type": "dodge"}]
+        eng.perform_action(cur.player_id, {"type": "play_strike", "card_id": "st1", "target_seat": other.seat})
+        self.assertIsNone(eng.active_prompt)
+        self.assertEqual(other.hp, 1)
+
+        # Wine-buffed Strike with 2 Dodges -> consumes both Dodges cleanly!
+        other.hp = 4
+        other.hand = [{"id": "d2", "type": "dodge"}, {"id": "d3", "type": "dodge"}]
+        cur.hand = [{"id": "w2", "type": "wine"}, {"id": "st2", "type": "strike"}]
+        cur.wine_used_this_turn = False
+        eng.attacks_used_this_turn = 0
+        eng.perform_action(cur.player_id, {"type": "play_wine", "card_id": "w2"})
+        eng.perform_action(cur.player_id, {"type": "play_strike", "card_id": "st2", "target_seat": other.seat})
+        self.assertEqual(eng.active_prompt["type"], "dodge")
+        self.assertEqual(eng.active_prompt["dodges_required"], 2)
+        eng.perform_action(other.player_id, {"type": "respond_dodge", "response_mode": "dodge"})
+        self.assertEqual(other.hp, 4)
+        self.assertEqual(other.hand, [])
+
+    def test_lord_seal_defer_when_target_already_acted(self):
+        roles = ["mom", "guard", "killer", "lord"]
+        eng = start_playing_engine(RoomSettings(player_count=4, role_pool_mode="custom", enabled_roles=roles, initial_hp=4, skills_anytime=True))
+        lord = seat_of(eng, "lord")
+        guard = seat_of(eng, "guard")
+        eng.current_seat = guard.seat
+        eng.sub_phase = "action"
+        guard.hand = [{"id": "g_ex", "type": "ex_nihilo"}, {"id": "g_d", "type": "dodge"}]
+
+        # Guard acts during own turn, then Lord seals Guard -> deferred to next turn!
+        eng.perform_action(guard.player_id, {"type": "play_ex_nihilo", "card_id": "g_ex"})
+        self.assertTrue(eng.current_turn_acted)
+        eng.perform_action(lord.player_id, {"type": "skill_lord", "target_seat": guard.seat})
+        self.assertFalse(guard.sealed_active)
+        self.assertTrue(guard.sealed_pending)
+
+        # Next time Guard starts turn, sealed_pending promotes to sealed_active!
+        eng._begin_turn(guard.seat)
+        self.assertFalse(guard.sealed_pending)
+        self.assertTrue(guard.sealed_active)
+
+    def test_cactus_and_madman_roles(self):
+        roles = ["mom", "guard", "killer", "cactus", "madman", "reaper"]
+        eng = start_playing_engine(RoomSettings(player_count=6, role_pool_mode="custom", enabled_roles=roles, initial_hp=4, skills_anytime=True))
+        cactus = seat_of(eng, "cactus")
+        madman = seat_of(eng, "madman")
+        guard = seat_of(eng, "guard")
+        reaper = seat_of(eng, "reaper")
+
+        # Madman skill at 2 HP -> -1 HP & +2 cards, cooldown = 2; can trigger at 1 HP for self-save
+        madman.hp = 2
+        madman.hand = []
+        eng.perform_action(madman.player_id, {"type": "skill_madman"})
+        self.assertTrue(madman.revealed)
+        self.assertEqual(madman.hp, 1)
+        self.assertEqual(len(madman.hand), 2)
+        self.assertEqual(madman.madman_cooldown, 2)
+        with self.assertRaises(GameError):
+            eng.perform_action(madman.player_id, {"type": "skill_madman"})
+
+        # Cactus reflects Strike damage back to Guard, puts Cactus on 2-turn cooldown
+        eng.current_seat = guard.seat
+        eng.sub_phase = "action"
+        guard.hand = [{"id": "gs1", "type": "strike"}]
+        cactus.hand = []
+        eng.perform_action(guard.player_id, {"type": "play_strike", "card_id": "gs1", "target_seat": cactus.seat})
+        self.assertEqual(eng.active_prompt["type"], "dodge")
+        self.assertTrue(eng.active_prompt["can_cactus"])
+        eng.perform_action(cactus.player_id, {"type": "respond_dodge", "response_mode": "cactus"})
+        self.assertTrue(cactus.revealed)
+        self.assertEqual(cactus.hp, 4)
+        self.assertEqual(cactus.cactus_cooldown, 2)
+        self.assertEqual(guard.hp, 3)
+
+        # Reaper 1-HP execution bypasses Cactus completely
+        cactus.cactus_cooldown = 0
+        cactus.hp = 1
+        eng.perform_action(reaper.player_id, {"type": "skill_reaper", "target_seat": cactus.seat})
+        self.assertIsNone(eng.active_prompt)
+        self.assertEqual(cactus.status, "dead")
+
+    def test_11_new_cards_end_to_end(self):
+        roles = ["mom", "guard", "killer", "lord", "cactus", "assassin"]
+        eng = start_playing_engine(
+            RoomSettings(player_count=6, role_pool_mode="custom", enabled_roles=roles, initial_hp=4, skills_anytime=True, purify_cleans_skills=True)
+        )
+        s1 = eng._player_by_seat(1)
+        s2 = eng._player_by_seat(2)
+        s3 = eng._player_by_seat(3)
+        for p in eng.players:
+            if p.role == "mom":
+                p.hp = 4
+            p.hand = []
+
+        # Ensure s1, s2, s3 are non-mom seats or safe hp
+        s1.hand = [
+            {"id": "swap1", "type": "swap_hand"},
+            {"id": "mh1", "type": "miracle_heal"},
+            {"id": "ah1", "type": "anti_heal"},
+            {"id": "ed1", "type": "imperial_edict"},
+            {"id": "pg1", "type": "peach_garden"},
+            {"id": "sa1", "type": "savage_assault"},
+            {"id": "poi1", "type": "poison"},
+            {"id": "ch1", "type": "chaos"},
+            {"id": "pur1", "type": "purify"},
+        ]
+        s2.hand = [{"id": "n1", "type": "nullify"}, {"id": "ba1", "type": "borrow_arrows"}]
+        s3.hand = [{"id": "stk1", "type": "strike"}]
+        eng.current_seat = s1.seat
+        eng.sub_phase = "action"
+
+        # Borrow Arrows + Nullify on Savage Assault: s2 borrows arrows & gains 1 strike from s3
+        eng.perform_action(s1.player_id, {"type": "play_savage_assault", "card_id": "sa1"})
+        self.assertEqual(eng.active_prompt["type"], "borrow_arrows")
+        eng.perform_action(s2.player_id, {"type": "respond_borrow_arrows", "use_card": True, "card_id": "ba1"})
+        while eng.active_prompt and eng.active_prompt["type"] == "aoe_respond":
+            t_seat = eng.active_prompt["target_seat"]
+            tp = eng._player_by_seat(t_seat)
+            mode = "card" if eng.active_prompt.get("can_card") else "pass"
+            eng.perform_action(tp.player_id, {"type": "respond_aoe", "response_mode": mode})
+        self.assertTrue(any(c["type"] == "strike" for c in s2.hand))
+
+        # Poison is hidden & ticks after 2nd own turn end; Miracle Heal + Peach cures & heals 1!
+        eng.perform_action(s1.player_id, {"type": "play_poison", "card_id": "poi1", "target_seat": s2.seat})
+        v2_before = eng.get_state_for(s2.player_id)
+        p2_before = next(x for x in v2_before["players"] if x["seat"] == s2.seat)
+        self.assertFalse(p2_before["poison_visible"])
+        s2_hp_before = s2.hp
+        eng._advance_turn(s2.seat)  # 1st end -> pending=1
+        self.assertFalse(s2.poison_revealed)
+        eng._advance_turn(s2.seat)  # 2nd end -> active, -1 HP, revealed!
+        self.assertTrue(s2.poison_revealed)
+        self.assertEqual(s2.hp, s2_hp_before - 1)
+
+        # Miracle heal + injured Peach cures poison and restores 1 HP instead of 0
+        eng.current_seat = s1.seat
+        eng.sub_phase = "action"
+        s1.hand.append({"id": "pc_cure", "type": "peach"})
+        eng.perform_action(s1.player_id, {"type": "play_miracle_heal", "card_id": "mh1", "target_seat": s2.seat})
+        eng.perform_action(s1.player_id, {"type": "play_peach_heal", "card_id": "pc_cure", "target_seat": s2.seat})
+        self.assertIsNone(s2.poison_stage)
+        self.assertEqual(s2.hp, s2_hp_before)
+
+        # Anti-Heal + Purify (including skill seal cleansing)
+        eng.perform_action(s1.player_id, {"type": "play_anti_heal", "card_id": "ah1", "target_seat": s2.seat})
+        self.assertEqual(s2.anti_heal_turns, 1)
+        s1.anti_heal_turns = 1
+        s1.sealed_active = True
+        eng.perform_action(s1.player_id, {"type": "play_purify", "card_id": "pur1"})
+        self.assertEqual(s1.anti_heal_turns, 0)
+        self.assertFalse(s1.sealed_active)
+
+        # Swap Hand
+        s1_cards_before = len(s1.hand)
+        s3.hand = [{"id": "gift1", "type": "dodge"}]
+        eng.perform_action(s1.player_id, {"type": "play_swap_hand", "card_id": "swap1", "target_seat": s3.seat})
+        self.assertEqual([c["id"] for c in s1.hand], ["gift1"])
+        self.assertEqual(len(s3.hand), s1_cards_before - 1)
+
+        # Chaos redirect + consumption
+        s1.hand = [{"id": "st_c", "type": "strike"}]
+        s1.chaos_active = True
+        eng.attacks_used_this_turn = 0
+        eng.perform_action(s1.player_id, {"type": "play_strike", "card_id": "st_c", "target_seat": s3.seat})
+        self.assertFalse(s1.chaos_active)
 
 
 if __name__ == "__main__":

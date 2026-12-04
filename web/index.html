@@ -132,8 +132,8 @@
         </h3>
         <div class="settings-scroll" id="settings-form">
           <div class="setting-item">
-            <label>本局参赛人数 (4~13，默认6)</label>
-            <input type="number" data-setting="player_count" min="4" max="13" value="6" />
+            <label>本局参赛人数 (4~15，默认6)</label>
+            <input type="number" data-setting="player_count" min="4" max="15" value="6" />
           </div>
           <div class="setting-item">
             <label>初始生命值 (2~10)</label>
@@ -220,8 +220,8 @@
           <div class="setting-item">
             <label>杀手自爆伤害能否被【闪】躲避</label>
             <select data-setting="killer_skill_dodgeable">
-              <option value="true">可以被【闪】躲避（默认）</option>
-              <option value="false">不可躲避</option>
+              <option value="false">不可躲避（默认）</option>
+              <option value="true">可以被【闪】躲避</option>
             </select>
           </div>
           <div class="setting-item">
@@ -234,13 +234,20 @@
           <div class="setting-item">
             <label>死亡/濒死后是否允许说话</label>
             <select data-setting="allow_dead_voice">
-              <option value="true">允许说话（默认）</option>
-              <option value="false">自动闭麦防剧透</option>
+              <option value="false">自动闭麦防剧透（默认）</option>
+              <option value="true">允许说话</option>
+            </select>
+          </div>
+          <div class="setting-item">
+            <label>【净化】能否消除技能效果（封锁/锁定）</label>
+            <select data-setting="purify_cleans_skills">
+              <option value="false">仅消除卡牌负面效果（默认）</option>
+              <option value="true">同时解除领主封锁、牛仔锁定与决斗</option>
             </select>
           </div>
 
           <div class="setting-item full">
-            <label id="role-pool-summary">职业池勾选（15职业 · 第三阵营整局最多1人）</label>
+            <label id="role-pool-summary">职业池勾选（17职业 · 第三阵营整局最多1人）</label>
             <div class="role-pool-grid" id="role-pool-grid">
               <label class="role-chip faction-mom"><input type="checkbox" data-role-pool="mom" checked disabled />妈妈（必出）</label>
               <label class="role-chip faction-mom"><input type="checkbox" data-role-pool="guard" checked />守卫（奶血）</label>
@@ -254,6 +261,8 @@
               <label class="role-chip faction-killer"><input type="checkbox" data-role-pool="lord" checked />领主（封锁）</label>
               <label class="role-chip faction-killer"><input type="checkbox" data-role-pool="undead" checked />亡灵（不灭）</label>
               <label class="role-chip faction-killer"><input type="checkbox" data-role-pool="reaper" checked />死神（斩1血）</label>
+              <label class="role-chip faction-killer"><input type="checkbox" data-role-pool="cactus" checked />仙人掌（反伤）</label>
+              <label class="role-chip faction-killer"><input type="checkbox" data-role-pool="madman" checked />疯子（抽牌）</label>
               <label class="role-chip faction-third"><input type="checkbox" data-role-pool="demon" checked />恶魔之子（第三）</label>
               <label class="role-chip faction-third"><input type="checkbox" data-role-pool="bounty" checked />赏金猎人（第三）</label>
               <label class="role-chip faction-third"><input type="checkbox" data-role-pool="trickster" checked />欺诈师（第三）</label>
@@ -261,7 +270,7 @@
           </div>
 
           <div class="setting-item full">
-            <label>牌堆张数比例设置（摸空自动洗弃牌堆）</label>
+            <label>牌堆张数比例设置（21种牌 · 摸空自动洗弃牌堆）</label>
             <div class="weights-grid">
               <div><span>杀</span><input type="number" data-weight="strike" min="0" max="60" value="24" /></div>
               <div><span>闪</span><input type="number" data-weight="dodge" min="0" max="60" value="14" /></div>
@@ -273,6 +282,17 @@
               <div><span>拆桥</span><input type="number" data-weight="dismantle" min="0" max="60" value="6" /></div>
               <div><span>南蛮</span><input type="number" data-weight="savage_assault" min="0" max="60" value="4" /></div>
               <div><span>万箭</span><input type="number" data-weight="arrow_barrage" min="0" max="60" value="4" /></div>
+              <div><span>无懈</span><input type="number" data-weight="nullify" min="0" max="60" value="6" /></div>
+              <div><span>无中</span><input type="number" data-weight="ex_nihilo" min="0" max="60" value="6" /></div>
+              <div><span>换柱</span><input type="number" data-weight="swap_hand" min="0" max="60" value="4" /></div>
+              <div><span>敕令</span><input type="number" data-weight="imperial_edict" min="0" max="60" value="4" /></div>
+              <div><span>借箭</span><input type="number" data-weight="borrow_arrows" min="0" max="60" value="4" /></div>
+              <div><span>回春</span><input type="number" data-weight="miracle_heal" min="0" max="60" value="4" /></div>
+              <div><span>净化</span><input type="number" data-weight="purify" min="0" max="60" value="6" /></div>
+              <div><span>禁疗</span><input type="number" data-weight="anti_heal" min="0" max="60" value="5" /></div>
+              <div><span>毒药</span><input type="number" data-weight="poison" min="0" max="60" value="5" /></div>
+              <div><span>桃园</span><input type="number" data-weight="peach_garden" min="0" max="60" value="4" /></div>
+              <div><span>混沌</span><input type="number" data-weight="chaos" min="0" max="60" value="5" /></div>
             </div>
           </div>
         </div>

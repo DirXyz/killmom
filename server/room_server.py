@@ -189,11 +189,15 @@ class RoomServer:
         return self.port
 
     def _next_bot_name(self) -> str:
+        zodiac = ("鼠", "牛", "虎", "兔", "龙", "蛇", "马", "羊", "猴", "鸡", "狗", "猪")
         existing = {s.name for s in self.slots}
-        n = 1
-        while f"AI-{n}号" in existing:
-            n += 1
-        return f"AI-{n}号"
+        idx = 0
+        while True:
+            prefix = "小" * ((idx // len(zodiac)) + 1)
+            candidate = f"{prefix}{zodiac[idx % len(zodiac)]}"
+            if candidate not in existing:
+                return candidate
+            idx += 1
 
     async def start(self) -> int:
         @web.middleware
@@ -900,7 +904,16 @@ class RoomServer:
         try:
             if ptype == "dodge":
                 t = self.engine._player_by_seat(p["target_seat"])
-                self.engine.perform_action(t.player_id, {"type": "respond_dodge", "use_dodge": False})
+                self.engine.perform_action(t.player_id, {"type": "respond_dodge", "response_mode": "pass"})
+            elif ptype == "aoe_respond":
+                t = self.engine._player_by_seat(p["target_seat"])
+                self.engine.perform_action(t.player_id, {"type": "respond_aoe", "response_mode": "pass"})
+            elif ptype == "borrow_arrows":
+                t = self.engine._player_by_seat(p["target_seat"])
+                self.engine.perform_action(t.player_id, {"type": "respond_borrow_arrows", "use_card": False})
+            elif ptype == "damage_react":
+                t = self.engine._player_by_seat(p["target_seat"])
+                self.engine.perform_action(t.player_id, {"type": "respond_damage_react", "response_mode": "pass"})
             elif ptype == "self_save":
                 t = self.engine._player_by_seat(p["target_seat"])
                 self.engine.perform_action(t.player_id, {"type": "respond_self_save", "use_peach": False})

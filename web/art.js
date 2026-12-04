@@ -1,4 +1,4 @@
-// Stylized Cartoon SVG portraits (13 roles), toy cards (8 cards), Overwatch Deadeye & tumbleweed art, and hard-edged VFX engine
+// Stylized Cartoon SVG portraits (17 roles), toy cards (21 cards), Overwatch Deadeye & tumbleweed art, and hard-edged VFX engine
 
 export const ROLE_META = {
   mom: {
@@ -109,6 +109,24 @@ export const ROLE_META = {
     skillName: "灵魂收割",
     desc: "整局限1次暴露身份，直接收割一名当前仅剩1血的存活玩家强制出局（亡灵则进入濒死）。",
   },
+  cactus: {
+    name: "仙人掌",
+    faction: "killer",
+    factionName: "杀手阵营",
+    color: "#15803d",
+    accent: "#4ade80",
+    skillName: "尖刺反伤",
+    desc: "受到杀、斩、群体锦囊或常规伤害技能时可暴露身份无效该次伤害并反伤出牌者1血（不可闪避），每2回合冷却。",
+  },
+  madman: {
+    name: "疯子",
+    faction: "killer",
+    factionName: "杀手阵营",
+    color: "#b91c1c",
+    accent: "#fb7185",
+    skillName: "疯狂抽牌",
+    desc: "暴露身份扣除自己1滴血并随机抽2张牌（1血亦可发动进濒死自救），1回合间隔冷却。",
+  },
   demon: {
     name: "恶魔之子",
     faction: "demon",
@@ -172,7 +190,7 @@ export const CARD_META = {
     badge: "狂饮",
     color: "#7e22ce",
     accent: "#a855f7",
-    desc: "使下一次攻击伤害+1（可留到下一回合，不可叠加）；或濒死瞬间仅自己饮酒自救。",
+    desc: "仅强化下次【杀】（或连弩首杀）使其伤害+1且须2张【闪】躲避；或濒死仅自己自救。",
   },
   crossbow: {
     name: "诸葛连弩",
@@ -208,6 +226,83 @@ export const CARD_META = {
     color: "#0369a1",
     accent: "#38bdf8",
     desc: "顺时针令除你外所有存活玩家依次打出1张【闪】，否则-1血（不占出牌攻击次数，不吃【酒】）。",
+  },
+  nullify: {
+    name: "无懈可击",
+    badge: "免伤",
+    color: "#0e7490",
+    accent: "#22d3ee",
+    desc: "受到他人伤害牌（杀/斩/群体等）或常规伤害技能时打出，直接无视该次伤害。",
+  },
+  ex_nihilo: {
+    name: "无中生有",
+    badge: "补牌",
+    color: "#1d4ed8",
+    accent: "#60a5fa",
+    desc: "出牌阶段使用，立即随机抽取 2 张牌。",
+  },
+  swap_hand: {
+    name: "偷梁换柱",
+    badge: "换牌",
+    color: "#6d28d9",
+    accent: "#a78bfa",
+    desc: "选择任意一名存活或濒死玩家，与之互相交换全部手牌。",
+  },
+  imperial_edict: {
+    name: "天子敕令",
+    badge: "敕令",
+    color: "#b45309",
+    accent: "#fbbf24",
+    desc: "二选一：令其余所有存活玩家禁疗1回合；或令场上所有玩家（含自己）各摸1张牌。",
+  },
+  borrow_arrows: {
+    name: "草船借箭",
+    badge: "借箭",
+    color: "#0369a1",
+    accent: "#38bdf8",
+    desc: "有人打【南蛮】或【万箭】时打出：免伤并在结算后收走他人打出的对应【杀/闪】（最多2张）。",
+  },
+  miracle_heal: {
+    name: "妙手回春",
+    badge: "增益",
+    color: "#059669",
+    accent: "#34d399",
+    desc: "选择一名玩家（含自己），下次对其使用的【桃】多回 1 血（解毒也能回1血）。",
+  },
+  purify: {
+    name: "净化",
+    badge: "驱散",
+    color: "#0d9488",
+    accent: "#2dd4bf",
+    desc: "清除自身卡牌负面状态（禁疗、毒药、混沌；若开启规则亦可清技能控制）。",
+  },
+  anti_heal: {
+    name: "禁疗",
+    badge: "封疗",
+    color: "#c2410c",
+    accent: "#f97316",
+    desc: "选择一名存活玩家，1回合内禁止以任何形式增加生命值。",
+  },
+  poison: {
+    name: "毒药",
+    badge: "暗毒",
+    color: "#6b21a8",
+    accent: "#c084fc",
+    desc: "暗中向一名玩家撒毒（不播报且起初未知）：第2次自己回合结束时显形-1血，之后每回合初-1血。",
+  },
+  peach_garden: {
+    name: "桃园结义",
+    badge: "群疗",
+    color: "#15803d",
+    accent: "#4ade80",
+    desc: "为自己及左右相邻存活玩家各回复 1 点生命（不溢出）。",
+  },
+  chaos: {
+    name: "混沌",
+    badge: "扰乱",
+    color: "#7e22ce",
+    accent: "#d946ef",
+    desc: "暗中令一名玩家混沌（起初未知）：出牌随机目标（含己）、出闪30%、濒死50%自救，触发1次解除。",
   },
 };
 
@@ -316,6 +411,25 @@ export function getRoleSvg(roleId) {
         <circle cx="37" cy="44" r="3" fill="#ff4757"/>
         <circle cx="49" cy="44" r="3" fill="#ff4757"/>
       </svg>`;
+    case "cactus":
+      return `<svg viewBox="0 0 80 80" class="art-svg">
+        <rect width="80" height="80" rx="14" fill="#dcfce7"/>
+        <path d="M31 66 V24 C31 16 49 16 49 24 V66 Z" fill="#22c55e" stroke="${INK}" stroke-width="3.3"/>
+        <path d="M31 44 H22 C17 44 17 30 22 30 H24 V38 H31" fill="#4ade80" stroke="${INK}" stroke-width="3" stroke-linejoin="round"/>
+        <path d="M49 48 H58 C63 48 63 32 58 32 H56 V41 H49" fill="#4ade80" stroke="${INK}" stroke-width="3" stroke-linejoin="round"/>
+        <path d="M25 22 L19 18 M55 22 L61 18 M25 56 L19 56 M55 56 L61 56 M40 12 V7" stroke="#ef4444" stroke-width="3" stroke-linecap="round"/>
+        <circle cx="36" cy="31" r="2.6" fill="${INK}"/><circle cx="44" cy="31" r="2.6" fill="${INK}"/>
+      </svg>`;
+    case "madman":
+      return `<svg viewBox="0 0 80 80" class="art-svg">
+        <rect width="80" height="80" rx="14" fill="#ffe4e6"/>
+        <circle cx="40" cy="42" r="23" fill="#fb7185" stroke="${INK}" stroke-width="3.4"/>
+        <circle cx="31" cy="37" r="7" fill="#ffffff" stroke="${INK}" stroke-width="2.6"/>
+        <circle cx="49" cy="37" r="5.5" fill="#ffe066" stroke="${INK}" stroke-width="2.6"/>
+        <circle cx="32" cy="37" r="2.2" fill="${INK}"/><circle cx="49" cy="37" r="2" fill="${INK}"/>
+        <path d="M26 51 Q40 61 54 49" fill="none" stroke="${INK}" stroke-width="3.4" stroke-linecap="round"/>
+        <path d="M22 18 L31 24 L37 14 L44 23 L54 15" fill="none" stroke="#ef4444" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>
+      </svg>`;
     case "demon":
       return `<svg viewBox="0 0 80 80" class="art-svg">
         <rect width="80" height="80" rx="14" fill="#f3e8ff"/>
@@ -417,6 +531,68 @@ export function getCardSvg(cardType) {
         <polygon points="22,44 32,43 24,35" fill="#ffc312" stroke="${INK}" stroke-width="2"/>
         <polygon points="32,56 42,55 34,47" fill="#ffc312" stroke="${INK}" stroke-width="2"/>
       </svg>`;
+    case "nullify":
+      return `<svg viewBox="0 0 64 64" class="card-svg">
+        <circle cx="32" cy="32" r="21" fill="#22d3ee" stroke="${INK}" stroke-width="3.2"/>
+        <path d="M22 25 C28 19 36 19 42 25 C39 34 25 30 22 39 C28 45 36 45 42 39" fill="none" stroke="#ffffff" stroke-width="4" stroke-linecap="round"/>
+      </svg>`;
+    case "ex_nihilo":
+      return `<svg viewBox="0 0 64 64" class="card-svg">
+        <rect x="14" y="18" width="22" height="30" rx="5" fill="#60a5fa" stroke="${INK}" stroke-width="3" transform="rotate(-8 25 33)"/>
+        <rect x="28" y="15" width="22" height="30" rx="5" fill="#fde047" stroke="${INK}" stroke-width="3" transform="rotate(8 39 30)"/>
+        <path d="M39 24 V34 M34 29 H44" stroke="${INK}" stroke-width="3.2" stroke-linecap="round"/>
+      </svg>`;
+    case "swap_hand":
+      return `<svg viewBox="0 0 64 64" class="card-svg">
+        <path d="M14 24 H46 L38 16 M50 40 H18 L26 48" fill="none" stroke="#7c3aed" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+        <path d="M14 24 H46 L38 16 M50 40 H18 L26 48" fill="none" stroke="${INK}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+      </svg>`;
+    case "imperial_edict":
+      return `<svg viewBox="0 0 64 64" class="card-svg">
+        <rect x="13" y="18" width="38" height="28" rx="6" fill="#fbbf24" stroke="${INK}" stroke-width="3.2"/>
+        <path d="M21 27 H43 M21 37 H37" stroke="${INK}" stroke-width="3.2" stroke-linecap="round"/>
+        <circle cx="43" cy="37" r="4" fill="#ef4444" stroke="${INK}" stroke-width="2"/>
+      </svg>`;
+    case "borrow_arrows":
+      return `<svg viewBox="0 0 64 64" class="card-svg">
+        <path d="M12 42 H52 L45 52 H19 Z" fill="#b45309" stroke="${INK}" stroke-width="3" stroke-linejoin="round"/>
+        <path d="M22 42 L18 20 M32 42 V16 M42 42 L46 20" stroke="#38bdf8" stroke-width="3.5" stroke-linecap="round"/>
+        <path d="M10 54 Q32 48 54 54" fill="none" stroke="#0284c7" stroke-width="3" stroke-linecap="round"/>
+      </svg>`;
+    case "miracle_heal":
+      return `<svg viewBox="0 0 64 64" class="card-svg">
+        <circle cx="32" cy="32" r="20" fill="#a7f3d0" stroke="${INK}" stroke-width="3"/>
+        <path d="M32 20 V44 M20 32 H44" stroke="#059669" stroke-width="7.5" stroke-linecap="round"/>
+        <polygon points="48,14 50,19 55,19 51,22 53,27 48,24 43,27 45,22 41,19 46,19" fill="#fde047" stroke="${INK}" stroke-width="1.6"/>
+      </svg>`;
+    case "purify":
+      return `<svg viewBox="0 0 64 64" class="card-svg">
+        <path d="M32 10 L38 25 L54 32 L38 39 L32 54 L26 39 L10 32 L26 25 Z" fill="#2dd4bf" stroke="${INK}" stroke-width="3" stroke-linejoin="round"/>
+        <circle cx="32" cy="32" r="6" fill="#ffffff"/>
+      </svg>`;
+    case "anti_heal":
+      return `<svg viewBox="0 0 64 64" class="card-svg">
+        <path d="M32 18 C20 13 12 24 14 36 C17 47 32 55 32 55 C32 55 47 47 50 36 C52 24 44 13 32 18 Z" fill="#fed7aa" stroke="${INK}" stroke-width="3"/>
+        <circle cx="32" cy="34" r="16" fill="none" stroke="#ef4444" stroke-width="4.5"/>
+        <path d="M21 23 L43 45" stroke="#ef4444" stroke-width="4.5" stroke-linecap="round"/>
+      </svg>`;
+    case "poison":
+      return `<svg viewBox="0 0 64 64" class="card-svg">
+        <path d="M26 11 H38 V18 L48 34 C51 44 45 53 32 53 C19 53 13 44 16 34 L26 18 Z" fill="#c084fc" stroke="${INK}" stroke-width="3.2" stroke-linejoin="round"/>
+        <circle cx="28" cy="39" r="3.5" fill="#4ade80"/><circle cx="38" cy="35" r="2.5" fill="#4ade80"/>
+        <rect x="27" y="7" width="10" height="5" rx="2" fill="#64748b" stroke="${INK}" stroke-width="2"/>
+      </svg>`;
+    case "peach_garden":
+      return `<svg viewBox="0 0 64 64" class="card-svg">
+        <path d="M20 26 C14 23 10 29 12 36 C14 43 22 47 22 47 C22 47 30 43 32 36 C34 29 28 23 20 26 Z" fill="#ff5ca8" stroke="${INK}" stroke-width="2.8"/>
+        <path d="M44 26 C36 23 30 29 32 36 C34 43 42 47 42 47 C42 47 50 43 52 36 C54 29 50 23 44 26 Z" fill="#4ade80" stroke="${INK}" stroke-width="2.8"/>
+        <path d="M32 14 C24 10 19 17 21 25 C23 32 32 37 32 37 C32 37 41 32 43 25 C45 17 40 10 32 14 Z" fill="#f472b6" stroke="${INK}" stroke-width="2.8"/>
+      </svg>`;
+    case "chaos":
+      return `<svg viewBox="0 0 64 64" class="card-svg">
+        <circle cx="32" cy="32" r="21" fill="#e879f9" stroke="${INK}" stroke-width="3.2"/>
+        <path d="M32 32 C32 25 40 25 40 32 C40 42 22 43 21 30 C20 18 37 14 46 24" fill="none" stroke="${INK}" stroke-width="3.6" stroke-linecap="round"/>
+      </svg>`;
     default:
       return "";
   }
@@ -479,8 +655,17 @@ export function getFeedIconSvg(iconName) {
   }
 }
 
-const CARDS_KEYS = new Set(["strike", "dodge", "slash", "peach", "wine", "crossbow", "steal", "dismantle", "savage_assault", "arrow_barrage"]);
-const ROLES_KEYS = new Set(["mom", "guard", "loyalist", "cowboy", "knight", "doctor", "detective", "killer", "assassin", "lord", "undead", "reaper", "demon", "bounty", "trickster"]);
+const CARDS_KEYS = new Set([
+  "strike", "dodge", "slash", "peach", "wine", "crossbow", "steal", "dismantle",
+  "savage_assault", "arrow_barrage", "nullify", "ex_nihilo", "swap_hand",
+  "imperial_edict", "borrow_arrows", "miracle_heal", "purify", "anti_heal",
+  "poison", "peach_garden", "chaos",
+]);
+const ROLES_KEYS = new Set([
+  "mom", "guard", "loyalist", "cowboy", "knight", "doctor", "detective",
+  "killer", "assassin", "lord", "undead", "reaper", "cactus", "madman",
+  "demon", "bounty", "trickster",
+]);
 
 export class Spring1D {
   constructor(value = 0, stiffness = 210, damping = 15) {
@@ -778,6 +963,42 @@ export class VFXCanvas {
       });
       this._spawnToonBurst(at, "#ff4757", "diamond", 14, 195, 16, 780);
       this._spawnToonBurst(at, "#ffffff", "puff", 8, 130, 18, 660);
+    } else if (evt.type === "skill_cactus") {
+      const from = pos(evt.source_seat);
+      const to = pos(evt.target_seat);
+      this.effects.push({ kind: "ring", at: from, color: "#22c55e", start: now, duration: 640 });
+      if (evt.target_seat) {
+        this.effects.push({ kind: "projectile", from, to, color: "#ef4444", start: now + 90, duration: 480 });
+      }
+      this._spawnToonBurst(from, "#4ade80", "star", 10, 140, 14, 620);
+    } else if (evt.type === "skill_madman") {
+      const at = pos(evt.seat);
+      this.effects.push({ kind: "ring", at, color: "#fb7185", start: now, duration: 640 });
+      this._spawnToonBurst(at, "#fb7185", "diamond", 12, 150, 14, 620);
+    } else if (evt.type === "card_nullify" || evt.type === "card_borrow_arrows" || evt.type === "borrow_arrows_gain" || evt.type === "card_purify") {
+      const at = pos(evt.seat);
+      this.effects.push({ kind: "ring", at, color: "#2dd4bf", start: now, duration: 660 });
+      this._spawnToonBurst(at, "#22d3ee", "star", 10, 130, 14, 600);
+    } else if (evt.type === "card_ex_nihilo" || evt.type === "card_imperial_edict") {
+      const at = pos(evt.source_seat);
+      this.effects.push({ kind: "shockwave", at, color: "#fbbf24", start: now, duration: 760 });
+      this._spawnToonBurst(at, "#60a5fa", "star", 12, 160, 15, 640);
+    } else if (evt.type === "card_swap_hand") {
+      const from = pos(evt.source_seat);
+      const to = pos(evt.target_seat);
+      this.effects.push({ kind: "beam", from, to, color: "#a78bfa", start: now, duration: 700 });
+      this._spawnToonBurst(to, "#a78bfa", "diamond", 10, 140, 14, 620);
+    } else if (evt.type === "card_miracle_heal" || evt.type === "card_peach_garden") {
+      const at = pos(evt.target_seat || evt.source_seat);
+      this.effects.push({ kind: "heal", at, color: "#34d399", start: now, duration: 760 });
+      this._spawnToonBurst(at, "#34d399", "star", 12, 130, 14, 660);
+    } else if (evt.type === "card_anti_heal" || evt.type === "poison_damage" || evt.type === "undead_immortal") {
+      const at = pos(evt.target_seat || evt.seat);
+      this.effects.push({ kind: "ring", at, color: "#a855f7", start: now, duration: 720 });
+      this._spawnToonBurst(at, "#c084fc", "puff", 10, 120, 15, 580);
+    } else if (evt.type === "card_poison" || evt.type === "card_chaos" || evt.type === "chaos_triggered") {
+      const at = pos(evt.source_seat || evt.seat);
+      this._spawnToonBurst(at, "#d946ef", "puff", 8, 110, 14, 520);
     }
 
     if ((this.effects.length > 0 || this.particles.length > 0) && !this.raf) {

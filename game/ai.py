@@ -1,4 +1,4 @@
-"""Heuristic AI driver supporting all 15 roles, 10 cards, and 4~13 player counts."""
+"""Heuristic AI driver supporting all 17 roles, 21 cards, and 4~15 player counts."""
 
 from __future__ import annotations
 
@@ -154,19 +154,50 @@ def find_pending_bot_action(
         if ptype == "dodge":
             target = engine._player_by_seat(prompt["target_seat"])
             if target.is_bot:
-                return target.player_id, {"type": "respond_dodge", "use_dodge": True}
+                if prompt.get("can_cactus") and (prompt.get("amount", 1) >= target.hp or rng.random() < 0.75):
+                    return target.player_id, {"type": "respond_dodge", "response_mode": "cactus"}
+                if prompt.get("can_dodge"):
+                    return target.player_id, {"type": "respond_dodge", "response_mode": "dodge"}
+                if prompt.get("can_nullify"):
+                    return target.player_id, {"type": "respond_dodge", "response_mode": "nullify"}
+                return target.player_id, {"type": "respond_dodge", "response_mode": "pass"}
+            return None
+
+        if ptype == "borrow_arrows":
+            target = engine._player_by_seat(prompt["target_seat"])
+            if target.is_bot:
+                return target.player_id, {"type": "respond_borrow_arrows", "use_card": True}
+            return None
+
+        if ptype == "damage_react":
+            target = engine._player_by_seat(prompt["target_seat"])
+            if target.is_bot:
+                if prompt.get("can_cactus") and (prompt.get("amount", 1) >= target.hp or rng.random() < 0.75):
+                    return target.player_id, {"type": "respond_damage_react", "response_mode": "cactus"}
+                if prompt.get("can_nullify"):
+                    return target.player_id, {"type": "respond_damage_react", "response_mode": "nullify"}
+                return target.player_id, {"type": "respond_damage_react", "response_mode": "pass"}
             return None
 
         if ptype == "aoe_respond":
             target = engine._player_by_seat(prompt["target_seat"])
             if target.is_bot:
-                return target.player_id, {"type": "respond_aoe", "use_card": True}
+                if prompt.get("can_cactus") and (target.hp <= 2 or rng.random() < 0.7):
+                    return target.player_id, {"type": "respond_aoe", "response_mode": "cactus"}
+                if prompt.get("can_card"):
+                    return target.player_id, {"type": "respond_aoe", "response_mode": "card"}
+                if prompt.get("can_nullify"):
+                    return target.player_id, {"type": "respond_aoe", "response_mode": "nullify"}
+                return target.player_id, {"type": "respond_aoe", "response_mode": "pass"}
             return None
 
         if ptype == "self_save":
             target = engine._player_by_seat(prompt["target_seat"])
             if target.is_bot:
-                return target.player_id, {"type": "respond_self_save", "use_peach": True}
+                return target.player_id, {
+                    "type": "respond_self_save",
+                    "use_peach": target.anti_heal_turns == 0,
+                }
             return None
 
         if ptype == "lord_reveal":
@@ -194,6 +225,10 @@ def find_pending_bot_action(
         return None
 
     if cur.sealed_active:
+        if engine.sub_phase == "action" and engine.settings.purify_cleans_skills:
+            purify = next((c for c in cur.hand if c["type"] == "purify"), None)
+            if purify:
+                return cur.player_id, {"type": "play_purify", "card_id": purify["id"]}
         if engine.sub_phase == "discard":
             needed = len(cur.hand) - engine.settings.max_hand_size
             return cur.player_id, {
@@ -229,12 +264,23 @@ def find_pending_bot_action(
             "steal": 1,
             "savage_assault": 1,
             "arrow_barrage": 1,
-            "strike": 2,
-            "wine": 2,
+            "anti_heal": 1,
+            "poison": 1,
+            "chaos": 1,
+            "purify": 1,
+            "miracle_heal": 2,
+            "peach_garden": 2,
+            "imperial_edict": 2,
+            "swap_hand": 2,
+            "ex_nihilo": 2,
+            "strike": 3,
+            "wine": 3,
             "crossbow": 3,
             "slash": 3,
+            "borrow_arrows": 4,
             "dodge": 4,
-            "peach": 5,
+            "nullify": 5,
+            "peach": 6,
         }
         sorted_cards = sorted(cur.hand, key=lambda c: priority.get(c["type"], 0))
         return cur.player_id, {
@@ -245,11 +291,42 @@ def find_pending_bot_action(
     if engine.sub_phase != "action":
         return None
 
-    # 1. Revive or Heal teammates (or self) with Peach, respecting Knight Duel
+    # 0. Purify visible debuffs & Ex Nihilo draw immediately
+    purify = next((c for c in cur.hand if c["type"] == "purify"), None)
+    if purify and (cur.anti_heal_turns > 0 or cur.poison_revealed):
+        return cur.player_id, {"type": "play_purify", "card_id": purify["id"]}
+
+    ex_nihilo = next((c for c in cur.hand if c["type"] == "ex_nihilo"), None)
+    if ex_nihilo:
+        return cur.player_id, {"type": "play_ex_nihilo", "card_id": ex_nihilo["id"]}
+
+    # 1. Revive or Heal teammates (or self) with Peach / Miracle Heal / Peach Garden
+    miracle = next((c for c in cur.hand if c["type"] == "miracle_heal"), None)
+    if miracle:
+        m_cands = _apply_knight_duel_filter(
+            cur,
+            [p for p in engine.players if p.status in ("alive", "dying") and not p.miracle_heal_buff],
+            engine,
+        )
+        m_team = [p for p in m_cands if p.seat == cur.seat or _is_teammate(cur, _known_role_for(cur, p.seat, engine))]
+        if m_team and any(p.hp < p.max_hp or p.status == "dying" for p in m_team):
+            m_team.sort(key=lambda p: p.hp)
+            return cur.player_id, {"type": "play_miracle_heal", "card_id": miracle["id"], "target_seat": m_team[0].seat}
+
+    peach_garden = next((c for c in cur.hand if c["type"] == "peach_garden"), None)
+    if peach_garden:
+        pg_neighbors = engine._nearest_alive_neighbors(cur.seat)
+        duel_k = engine._active_dueling_knight_for(cur)
+        if not (duel_k and any(n != duel_k.seat for n in pg_neighbors)):
+            if cur.hp < cur.max_hp and cur.anti_heal_turns == 0:
+                return cur.player_id, {"type": "play_peach_garden", "card_id": peach_garden["id"]}
+
     peach = next((c for c in cur.hand if c["type"] == "peach"), None)
     if peach:
         dying_players = _apply_knight_duel_filter(
-            cur, [p for p in engine.players if p.status == "dying"], engine
+            cur,
+            [p for p in engine.players if p.status == "dying" and p.anti_heal_turns == 0],
+            engine,
         )
         for dp in dying_players:
             r = _known_role_for(cur, dp.seat, engine)
@@ -267,6 +344,7 @@ def find_pending_bot_action(
                 if p.seat != cur.seat
                 and p.status == "alive"
                 and p.hp < p.max_hp
+                and (p.anti_heal_turns == 0 or p.poison_revealed)
                 and _is_teammate(cur, _known_role_for(cur, p.seat, engine))
             ],
             engine,
@@ -280,10 +358,28 @@ def find_pending_bot_action(
                 "card_id": peach["id"],
                 "target_seat": teammates_injured[0].seat,
             }
-        if cur.hp < cur.max_hp:
+        if cur.hp < cur.max_hp and (cur.anti_heal_turns == 0 or cur.poison_revealed):
             return cur.player_id, {"type": "play_peach_heal", "card_id": peach["id"]}
 
-    # 2. Steal & Dismantle on enemies/unknowns
+    # 2. Disrupt, Trick Cards & Sabotage
+    swap_hand = next((c for c in cur.hand if c["type"] == "swap_hand"), None)
+    if swap_hand:
+        swap_cands = _apply_knight_duel_filter(
+            cur,
+            [
+                p
+                for p in engine.players
+                if p.seat != cur.seat
+                and p.status in ("alive", "dying")
+                and len(p.hand) > len(cur.hand)
+                and not _is_teammate(cur, _known_role_for(cur, p.seat, engine))
+            ],
+            engine,
+        )
+        if swap_cands:
+            swap_cands.sort(key=lambda p: -len(p.hand))
+            return cur.player_id, {"type": "play_swap_hand", "card_id": swap_hand["id"], "target_seat": swap_cands[0].seat}
+
     steal = next((c for c in cur.hand if c["type"] == "steal"), None)
     if steal:
         t_seat = _pick_hand_disrupt_target(cur, engine, rng)
@@ -296,8 +392,30 @@ def find_pending_bot_action(
         if t_seat is not None:
             return cur.player_id, {"type": "play_dismantle", "card_id": dismantle["id"], "target_seat": t_seat}
 
-    # 2b. AOE Trick Cards (not usable while locked in Knight Duel)
+    anti_heal = next((c for c in cur.hand if c["type"] == "anti_heal"), None)
+    if anti_heal:
+        t_seat = _pick_attack_target(cur, engine, rng)
+        if t_seat is not None and engine._player_by_seat(t_seat).anti_heal_turns == 0:
+            return cur.player_id, {"type": "play_anti_heal", "card_id": anti_heal["id"], "target_seat": t_seat}
+
+    poison = next((c for c in cur.hand if c["type"] == "poison"), None)
+    if poison:
+        t_seat = _pick_attack_target(cur, engine, rng)
+        if t_seat is not None:
+            return cur.player_id, {"type": "play_poison", "card_id": poison["id"], "target_seat": t_seat}
+
+    chaos = next((c for c in cur.hand if c["type"] == "chaos"), None)
+    if chaos:
+        t_seat = _pick_attack_target(cur, engine, rng)
+        if t_seat is not None:
+            return cur.player_id, {"type": "play_chaos", "card_id": chaos["id"], "target_seat": t_seat}
+
+    # 2b. AOE & Edict Trick Cards (not usable while locked in Knight Duel)
     if engine._active_dueling_knight_for(cur) is None:
+        edict = next((c for c in cur.hand if c["type"] == "imperial_edict"), None)
+        if edict:
+            mode = "draw_all" if len(cur.hand) <= 2 else "anti_heal_others"
+            return cur.player_id, {"type": "play_imperial_edict", "card_id": edict["id"], "mode": mode}
         savage = next((c for c in cur.hand if c["type"] == "savage_assault"), None)
         if savage:
             return cur.player_id, {"type": "play_savage_assault", "card_id": savage["id"]}
@@ -306,9 +424,15 @@ def find_pending_bot_action(
             return cur.player_id, {"type": "play_arrow_barrage", "card_id": arrow["id"]}
 
     # 3. Role active skills
+    if cur.role == "madman" and cur.madman_cooldown == 0:
+        if cur.hp >= 2 or any(c["type"] in ("peach", "wine") for c in cur.hand):
+            return cur.player_id, {"type": "skill_madman"}
+
     if cur.role == "doctor" and not cur.doctor_skill_used:
         rev_candidates = _apply_knight_duel_filter(
-            cur, [p for p in engine.players if p.seat != cur.seat and p.status in ("dead", "dying")], engine
+            cur,
+            [p for p in engine.players if p.seat != cur.seat and p.status in ("dead", "dying") and p.anti_heal_turns == 0],
+            engine,
         )
         if rev_candidates:
             teammates = [p for p in rev_candidates if _is_teammate(cur, _known_role_for(cur, p.seat, engine))]
@@ -385,7 +509,9 @@ def find_pending_bot_action(
 
     if cur.role == "guard" and cur.hp >= 2:
         cand_guards = _apply_knight_duel_filter(
-            cur, [p for p in engine.players if p.seat != cur.seat and p.status == "alive"], engine
+            cur,
+            [p for p in engine.players if p.seat != cur.seat and p.status == "alive" and p.anti_heal_turns == 0],
+            engine,
         )
         for p in cand_guards:
             if _known_role_for(cur, p.seat, engine) == "mom" and p.hp <= 2:
@@ -409,12 +535,12 @@ def find_pending_bot_action(
         if target_seat is not None:
             return cur.player_id, {"type": "skill_demon", "target_seat": target_seat}
 
-    # 4. Wine buff before attacking
+    # 4. Wine buff before attacking (only Strike / Crossbow benefit from Wine)
     if (
         engine.attacks_used_this_turn < 1
         and not cur.wine_buff
         and not cur.wine_used_this_turn
-        and any(c["type"] in ("strike", "slash", "crossbow") for c in cur.hand)
+        and any(c["type"] in ("strike", "crossbow") for c in cur.hand)
         and _pick_attack_target(cur, engine, rng) is not None
     ):
         wine = next((c for c in cur.hand if c["type"] == "wine"), None)
