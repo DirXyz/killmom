@@ -1,11 +1,11 @@
-"""Heuristic AI driver for bot players."""
+"""Heuristic AI driver supporting all 13 roles, 8 cards, and 4~11 player counts."""
 
 from __future__ import annotations
 
 import random
 from typing import Any, Dict, List, Optional, Tuple
 
-from .constants import ROLES, RPS_CHOICES
+from .constants import INDEPENDENT_WIN_FACTIONS, ROLES, RPS_CHOICES
 from .engine import GameEngine, PlayerState
 
 
@@ -16,39 +16,77 @@ def _known_role_for(bot: PlayerState, seat: int, engine: GameEngine) -> Optional
     return bot.known_roles.get(seat)
 
 
+def _is_solo_faction(faction: str) -> bool:
+    return faction in INDEPENDENT_WIN_FACTIONS
+
+
 def _is_teammate(bot: PlayerState, role: Optional[str]) -> bool:
     if not role:
         return False
-    return ROLES[role]["faction"] == bot.faction and bot.faction != "demon"
+    if _is_solo_faction(bot.faction):
+        return False
+    return ROLES[role]["faction"] == bot.faction
 
 
 def _is_enemy(bot: PlayerState, role: Optional[str]) -> bool:
     if not role:
         return False
-    if bot.faction == "demon":
+    if _is_solo_faction(bot.faction):
         return True
     return ROLES[role]["faction"] != bot.faction
 
 
-def _pick_attack_target(bot: PlayerState, engine: GameEngine, rng: random.Random) -> Optional[int]:
-    alive_others = [p for p in engine.players if p.status == "alive" and p.seat != bot.seat]
+def _apply_knight_duel_filter(
+    bot: PlayerState, candidates: List[PlayerState], engine: GameEngine
+) -> List[PlayerState]:
+    knight = engine._active_dueling_knight_for(bot)
+    if knight is None:
+        return candidates
+    return [p for p in candidates if p.seat == knight.seat or p.seat == bot.seat]
+
+
+def _pick_attack_target(
+    bot: PlayerState,
+    engine: GameEngine,
+    rng: random.Random,
+    include_dying_undead: bool = False,
+) -> Optional[int]:
+    others = [
+        p
+        for p in engine.players
+        if p.seat != bot.seat
+        and (p.status == "alive" or (include_dying_undead and p.status == "dying" and p.role == "undead"))
+    ]
+    others = _apply_knight_duel_filter(bot, others, engine)
+    if not others:
+        return None
+
+    # Dying undead enemy kill target
+    if include_dying_undead:
+        dying_undead = [
+            p
+            for p in others
+            if p.status == "dying" and p.role == "undead" and _is_enemy(bot, _known_role_for(bot, p.seat, engine) or "undead")
+        ]
+        if dying_undead:
+            return dying_undead[0].seat
+
+    alive_others = [p for p in others if p.status == "alive"]
     if not alive_others:
         return None
 
-    # Demon avoids killing Mom while Killer or Lord is still alive
-    if bot.faction == "demon":
+    # Independent solo avoids killing Mom while Killer faction still alive (Wait: killer wins if mom dies)
+    if _is_solo_faction(bot.faction):
         killer_alive = any(
-            p.role in ("killer", "lord") and p.status == "alive" for p in engine.players
+            p.faction == "killer" and p.status == "alive" for p in engine.players
         )
-        non_mom = []
-        for p in alive_others:
-            r = _known_role_for(bot, p.seat, engine)
-            if r != "mom":
-                non_mom.append(p)
+        non_mom = [
+            p for p in alive_others if _known_role_for(bot, p.seat, engine) != "mom"
+        ]
         if killer_alive and non_mom:
             alive_others = non_mom
 
-    # Killer / Lord strongly prioritize known Mom
+    # Killer faction strongly prioritizes known Mom
     if bot.faction == "killer":
         for p in alive_others:
             if _known_role_for(bot, p.seat, engine) == "mom":
@@ -65,12 +103,33 @@ def _pick_attack_target(bot: PlayerState, engine: GameEngine, rng: random.Random
     if unknowns:
         return rng.choice(unknowns).seat
 
-    # Last resort: any alive other (should rarely happen unless only teammates left)
     non_teammates = [
         p for p in alive_others if not _is_teammate(bot, _known_role_for(bot, p.seat, engine))
     ]
     if non_teammates:
         return rng.choice(non_teammates).seat
+    return None
+
+
+def _pick_hand_disrupt_target(
+    bot: PlayerState, engine: GameEngine, rng: random.Random
+) -> Optional[int]:
+    candidates = [
+        p
+        for p in engine.players
+        if p.seat != bot.seat and p.status in ("alive", "dying") and len(p.hand) > 0
+    ]
+    candidates = _apply_knight_duel_filter(bot, candidates, engine)
+    if not candidates:
+        return None
+    enemies = [
+        p for p in candidates if _is_enemy(bot, _known_role_for(bot, p.seat, engine))
+    ]
+    if enemies:
+        return rng.choice(enemies).seat
+    unknowns = [p for p in candidates if _known_role_for(bot, p.seat, engine) is None]
+    if unknowns:
+        return rng.choice(unknowns).seat
     return None
 
 
@@ -128,6 +187,30 @@ def find_pending_bot_action(
     if not cur.is_bot or cur.status != "alive":
         return None
 
+    if cur.sealed_active:
+        if engine.sub_phase == "discard":
+            needed = len(cur.hand) - engine.settings.max_hand_size
+            return cur.player_id, {
+                "type": "discard",
+                "card_ids": [c["id"] for c in cur.hand[:needed]],
+            }
+        return cur.player_id, {"type": "end_turn"}
+
+    # Cowboy charging restricts draw & play
+    if cur.role == "cowboy" and cur.cowboy_target_seat is not None:
+        if engine.sub_phase == "discard":
+            needed = len(cur.hand) - engine.settings.max_hand_size
+            return cur.player_id, {
+                "type": "discard",
+                "card_ids": [c["id"] for c in cur.hand[:needed]],
+            }
+        tgt = engine._player_by_seat(cur.cowboy_target_seat)
+        if tgt.status != "alive":
+            return cur.player_id, {"type": "end_turn"}
+        if cur.cowboy_charge >= tgt.hp or cur.hp <= 1 or cur.cowboy_charge >= 2:
+            return cur.player_id, {"type": "skill_cowboy_fire"}
+        return cur.player_id, {"type": "end_turn"}
+
     if engine.sub_phase == "draw":
         if engine.draws_remaining > 0 and len(cur.hand) < engine.settings.max_hand_size + 2:
             return cur.player_id, {"type": "draw_card"}
@@ -135,7 +218,16 @@ def find_pending_bot_action(
 
     if engine.sub_phase == "discard":
         needed = len(cur.hand) - engine.settings.max_hand_size
-        priority = {"strike": 1, "slash": 2, "dodge": 3, "peach": 4}
+        priority = {
+            "dismantle": 1,
+            "steal": 1,
+            "strike": 2,
+            "wine": 2,
+            "crossbow": 3,
+            "slash": 3,
+            "dodge": 4,
+            "peach": 5,
+        }
         sorted_cards = sorted(cur.hand, key=lambda c: priority.get(c["type"], 0))
         return cur.player_id, {
             "type": "discard",
@@ -145,10 +237,12 @@ def find_pending_bot_action(
     if engine.sub_phase != "action":
         return None
 
-    # 1. Revive dying teammate with Peach
+    # 1. Revive or Heal teammates (or self) with Peach, respecting Knight Duel
     peach = next((c for c in cur.hand if c["type"] == "peach"), None)
     if peach:
-        dying_players = [p for p in engine.players if p.status == "dying"]
+        dying_players = _apply_knight_duel_filter(
+            cur, [p for p in engine.players if p.status == "dying"], engine
+        )
         for dp in dying_players:
             r = _known_role_for(cur, dp.seat, engine)
             if _is_teammate(cur, r):
@@ -157,12 +251,18 @@ def find_pending_bot_action(
                     "card_id": peach["id"],
                     "target_seat": dp.seat,
                 }
-        # Heal known injured teammate (prioritize Mom) or self
-        teammates_injured = [
-            p for p in engine.players
-            if p.seat != cur.seat and p.status == "alive" and p.hp < engine.settings.initial_hp
-            and _is_teammate(cur, _known_role_for(cur, p.seat, engine))
-        ]
+        teammates_injured = _apply_knight_duel_filter(
+            cur,
+            [
+                p
+                for p in engine.players
+                if p.seat != cur.seat
+                and p.status == "alive"
+                and p.hp < p.max_hp
+                and _is_teammate(cur, _known_role_for(cur, p.seat, engine))
+            ],
+            engine,
+        )
         if teammates_injured:
             teammates_injured.sort(
                 key=lambda p: (0 if _known_role_for(cur, p.seat, engine) == "mom" else 1, p.hp)
@@ -172,17 +272,61 @@ def find_pending_bot_action(
                 "card_id": peach["id"],
                 "target_seat": teammates_injured[0].seat,
             }
-        if cur.hp < engine.settings.initial_hp:
+        if cur.hp < cur.max_hp:
             return cur.player_id, {"type": "play_peach_heal", "card_id": peach["id"]}
 
-    # 2. Role skills (during own turn)
-    if cur.role == "guard" and cur.hp >= 2:
-        for p in engine.players:
-            if p.seat != cur.seat and p.status == "alive":
-                if _known_role_for(cur, p.seat, engine) == "mom" and p.hp <= 2:
-                    return cur.player_id, {"type": "skill_guard", "target_seat": p.seat, "amount": 1}
+    # 2. Steal & Dismantle on enemies/unknowns
+    steal = next((c for c in cur.hand if c["type"] == "steal"), None)
+    if steal:
+        t_seat = _pick_hand_disrupt_target(cur, engine, rng)
+        if t_seat is not None:
+            return cur.player_id, {"type": "play_steal", "card_id": steal["id"], "target_seat": t_seat}
 
-    if cur.role == "loyalist" and cur.hp <= 1:
+    dismantle = next((c for c in cur.hand if c["type"] == "dismantle"), None)
+    if dismantle:
+        t_seat = _pick_hand_disrupt_target(cur, engine, rng)
+        if t_seat is not None:
+            return cur.player_id, {"type": "play_dismantle", "card_id": dismantle["id"], "target_seat": t_seat}
+
+    # 3. Role active skills
+    if cur.role == "reaper" and not cur.reaper_skill_used:
+        one_hp_targets = _apply_knight_duel_filter(
+            cur,
+            [p for p in engine.players if p.seat != cur.seat and p.status == "alive" and p.hp == 1],
+            engine,
+        )
+        valid_reap = [
+            p for p in one_hp_targets if not _is_teammate(cur, _known_role_for(cur, p.seat, engine))
+        ]
+        if valid_reap:
+            mom_t = next((p for p in valid_reap if _known_role_for(cur, p.seat, engine) == "mom"), None)
+            chosen = mom_t or rng.choice(valid_reap)
+            return cur.player_id, {"type": "skill_reaper", "target_seat": chosen.seat}
+
+    if cur.role == "lord" and not cur.lord_skill_used:
+        target_seat = _pick_attack_target(cur, engine, rng)
+        if target_seat is not None and (cur.hp <= 2 or rng.random() < 0.4):
+            return cur.player_id, {"type": "skill_lord", "target_seat": target_seat}
+
+    if cur.role == "knight" and not cur.knight_skill_used:
+        target_seat = _pick_attack_target(cur, engine, rng)
+        if target_seat is not None and rng.random() < 0.35:
+            return cur.player_id, {"type": "skill_knight", "target_seat": target_seat}
+
+    if cur.role == "cowboy" and not cur.cowboy_skill_used and cur.cowboy_target_seat is None:
+        target_seat = _pick_attack_target(cur, engine, rng)
+        if target_seat is not None and (cur.hp >= 2 and rng.random() < 0.3):
+            return cur.player_id, {"type": "skill_cowboy_lock", "target_seat": target_seat}
+
+    if cur.role == "guard" and cur.hp >= 2:
+        cand_guards = _apply_knight_duel_filter(
+            cur, [p for p in engine.players if p.seat != cur.seat and p.status == "alive"], engine
+        )
+        for p in cand_guards:
+            if _known_role_for(cur, p.seat, engine) == "mom" and p.hp <= 2:
+                return cur.player_id, {"type": "skill_guard", "target_seat": p.seat, "amount": 1}
+
+    if cur.role == "loyalist" and cur.hp <= 1 and engine._active_dueling_knight_for(cur) is None:
         neighbors = engine._nearest_alive_neighbors(cur.seat)
         if neighbors and not any(_known_role_for(cur, s, engine) == "mom" for s in neighbors):
             if any(_is_enemy(cur, _known_role_for(cur, s, engine)) for s in neighbors):
@@ -200,22 +344,51 @@ def find_pending_bot_action(
         if target_seat is not None:
             return cur.player_id, {"type": "skill_demon", "target_seat": target_seat}
 
-    # 3. Attack with Slash or Strike
+    # 4. Wine buff before attacking
+    if (
+        engine.attacks_used_this_turn < 1
+        and not cur.wine_buff
+        and not cur.wine_used_this_turn
+        and any(c["type"] in ("strike", "slash", "crossbow") for c in cur.hand)
+        and _pick_attack_target(cur, engine, rng) is not None
+    ):
+        wine = next((c for c in cur.hand if c["type"] == "wine"), None)
+        if wine:
+            return cur.player_id, {"type": "play_wine", "card_id": wine["id"]}
+
+    # 5. Attack with Crossbow, Slash, or Strike
     if engine.attacks_used_this_turn < 1:
-        slash = next((c for c in cur.hand if c["type"] == "slash"), None)
-        strike = next((c for c in cur.hand if c["type"] == "strike"), None)
-        if slash or strike:
+        crossbow = next((c for c in cur.hand if c["type"] == "crossbow"), None)
+        strikes = [c for c in cur.hand if c["type"] == "strike"]
+        if crossbow and strikes:
             target_seat = _pick_attack_target(cur, engine, rng)
             if target_seat is not None:
-                if slash:
-                    return cur.player_id, {
-                        "type": "play_slash",
-                        "card_id": slash["id"],
-                        "target_seat": target_seat,
-                    }
+                tgt = engine._player_by_seat(target_seat)
+                max_shots = max(1, tgt.max_hp - 1)
+                used = [s["id"] for s in strikes[:max_shots]]
+                return cur.player_id, {
+                    "type": "play_crossbow",
+                    "card_id": crossbow["id"],
+                    "target_seat": target_seat,
+                    "strike_ids": used,
+                }
+
+        slash = next((c for c in cur.hand if c["type"] == "slash"), None)
+        if slash:
+            target_seat = _pick_attack_target(cur, engine, rng, include_dying_undead=True)
+            if target_seat is not None:
+                return cur.player_id, {
+                    "type": "play_slash",
+                    "card_id": slash["id"],
+                    "target_seat": target_seat,
+                }
+
+        if strikes:
+            target_seat = _pick_attack_target(cur, engine, rng)
+            if target_seat is not None:
                 return cur.player_id, {
                     "type": "play_strike",
-                    "card_id": strike["id"],
+                    "card_id": strikes[0]["id"],
                     "target_seat": target_seat,
                 }
 

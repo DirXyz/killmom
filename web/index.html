@@ -95,7 +95,7 @@
     <div class="lobby-main">
       <div class="panel">
         <h3>
-          <span>参赛席位（需凑齐6人开局）</span>
+          <span id="lobby-players-title">参赛席位（需凑齐6人开局）</span>
           <span id="lobby-count-badge" class="pill">0 / 6</span>
         </h3>
         <div id="lobby-slot-list" class="slot-list"></div>
@@ -110,7 +110,7 @@
 
         <div class="lobby-actions">
           <button id="btn-add-bot" class="btn btn-sm">+ 添加人机</button>
-          <button id="btn-fill-bots" class="btn btn-sm">一键人机补齐6人</button>
+          <button id="btn-fill-bots" class="btn btn-sm">一键人机补齐</button>
           <button id="btn-remove-bot" class="btn btn-sm">- 移除人机</button>
           <button id="btn-start-game" class="btn btn-gold" style="margin-left:auto;">开始游戏</button>
         </div>
@@ -122,6 +122,10 @@
           <span id="settings-readonly-tip" class="pill hidden">仅房主可修改</span>
         </h3>
         <div class="settings-scroll" id="settings-form">
+          <div class="setting-item">
+            <label>本局参赛人数 (4~11，默认6)</label>
+            <input type="number" data-setting="player_count" min="4" max="11" value="6" />
+          </div>
           <div class="setting-item">
             <label>初始生命值 (2~10)</label>
             <input type="number" data-setting="initial_hp" min="2" max="10" value="4" />
@@ -147,7 +151,11 @@
             <input type="number" data-setting="revive_hp" min="1" max="10" value="1" />
           </div>
           <div class="setting-item">
-            <label>领主死亡公布身份最多次数 (0~5)</label>
+            <label>亡灵被复活后最大生命值 (1~10)</label>
+            <input type="number" data-setting="undead_revive_max_hp" min="1" max="10" value="2" />
+          </div>
+          <div class="setting-item">
+            <label>刺客死亡公布身份最多次数 (0~5)</label>
             <input type="number" data-setting="lord_reveal_max_uses" min="0" max="5" value="1" />
           </div>
           <div class="setting-item">
@@ -157,6 +165,13 @@
           <div class="setting-item">
             <label>旁观席位人数上限 (0~20)</label>
             <input type="number" data-setting="max_spectators" min="0" max="20" value="8" />
+          </div>
+          <div class="setting-item">
+            <label>职业分配方式</label>
+            <select data-setting="role_pool_mode">
+              <option value="random">系统从已选职业池随机抽选</option>
+              <option value="custom">自由精准选择（勾选题数须=参赛人数）</option>
+            </select>
           </div>
           <div class="setting-item">
             <label>旁观者观战视角</label>
@@ -208,7 +223,7 @@
             </select>
           </div>
           <div class="setting-item">
-            <label>死亡/濒死后是否允许按 V 说话</label>
+            <label>死亡/濒死后是否允许说话</label>
             <select data-setting="allow_dead_voice">
               <option value="true">允许说话（默认）</option>
               <option value="false">自动闭麦防剧透</option>
@@ -216,12 +231,35 @@
           </div>
 
           <div class="setting-item full">
+            <label id="role-pool-summary">职业池勾选（13职业 · 第三阵营整局最多1人）</label>
+            <div class="role-pool-grid" id="role-pool-grid">
+              <label class="role-chip faction-mom"><input type="checkbox" data-role-pool="mom" checked disabled />妈妈（必出）</label>
+              <label class="role-chip faction-mom"><input type="checkbox" data-role-pool="guard" checked />守卫（奶血）</label>
+              <label class="role-chip faction-mom"><input type="checkbox" data-role-pool="loyalist" checked />忠臣（自爆）</label>
+              <label class="role-chip faction-mom"><input type="checkbox" data-role-pool="cowboy" checked />牛仔（午时已到）</label>
+              <label class="role-chip faction-mom"><input type="checkbox" data-role-pool="knight" checked />骑士（决斗）</label>
+              <label class="role-chip faction-killer"><input type="checkbox" data-role-pool="killer" checked />杀手（暗杀）</label>
+              <label class="role-chip faction-killer"><input type="checkbox" data-role-pool="assassin" checked />刺客（原领主）</label>
+              <label class="role-chip faction-killer"><input type="checkbox" data-role-pool="lord" checked />领主（封锁）</label>
+              <label class="role-chip faction-killer"><input type="checkbox" data-role-pool="undead" checked />亡灵（不灭）</label>
+              <label class="role-chip faction-killer"><input type="checkbox" data-role-pool="reaper" checked />死神（斩1血）</label>
+              <label class="role-chip faction-third"><input type="checkbox" data-role-pool="demon" checked />恶魔之子（第三）</label>
+              <label class="role-chip faction-third"><input type="checkbox" data-role-pool="bounty" checked />赏金猎人（第三）</label>
+              <label class="role-chip faction-third"><input type="checkbox" data-role-pool="trickster" checked />欺诈师（第三）</label>
+            </div>
+          </div>
+
+          <div class="setting-item full">
             <label>牌堆张数比例设置（摸空自动洗弃牌堆）</label>
             <div class="weights-grid">
-              <div><span>杀</span><input type="number" data-weight="strike" min="0" max="60" value="26" /></div>
+              <div><span>杀</span><input type="number" data-weight="strike" min="0" max="60" value="24" /></div>
               <div><span>闪</span><input type="number" data-weight="dodge" min="0" max="60" value="14" /></div>
               <div><span>斩</span><input type="number" data-weight="slash" min="0" max="60" value="8" /></div>
-              <div><span>桃</span><input type="number" data-weight="peach" min="0" max="60" value="12" /></div>
+              <div><span>桃</span><input type="number" data-weight="peach" min="0" max="60" value="10" /></div>
+              <div><span>酒</span><input type="number" data-weight="wine" min="0" max="60" value="6" /></div>
+              <div><span>连弩</span><input type="number" data-weight="crossbow" min="0" max="60" value="4" /></div>
+              <div><span>牵羊</span><input type="number" data-weight="steal" min="0" max="60" value="6" /></div>
+              <div><span>拆墙</span><input type="number" data-weight="dismantle" min="0" max="60" value="6" /></div>
             </div>
           </div>
         </div>
@@ -267,6 +305,8 @@
 
       <!-- Guard HP Transfer Floating Bar (non-blocking after clicking seat box) -->
       <div id="guard-amount-bar" class="guard-amount-bar hidden"></div>
+      <!-- Crossbow Multi-Strike Selector Floating Bar -->
+      <div id="crossbow-amount-bar" class="guard-amount-bar hidden"></div>
 
       <!-- Dedicated Right-Edge Draw Feed Box -->
       <aside class="draw-log-panel" id="draw-log-panel">

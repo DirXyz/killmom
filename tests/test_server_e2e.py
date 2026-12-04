@@ -343,6 +343,61 @@ class TestRoomServerE2E(unittest.IsolatedAsyncioTestCase):
 
         await asyncio.wait_for(_run(), timeout=15.0)
 
+    async def test_custom_player_count_and_role_pool_e2e(self):
+        async def _run():
+            web_dir = Path(__file__).resolve().parent.parent / "web"
+            srv = RoomServer(web_dir=web_dir, port=0, host="127.0.0.1")
+            port = await srv.start()
+            ws_url = f"ws://127.0.0.1:{port}/ws"
+            try:
+                timeout = aiohttp.ClientTimeout(total=5)
+                async with aiohttp.ClientSession(timeout=timeout) as session:
+                    async with session.ws_connect(ws_url) as ws1:
+                        await ws1.send_str(
+                            json.dumps(
+                                {
+                                    "type": "join",
+                                    "name": "四人房主",
+                                    "app_version": APP_VERSION,
+                                    "protocol_version": PROTOCOL_VERSION,
+                                    "platform": "pc",
+                                }
+                            )
+                        )
+                        w1 = json.loads(await asyncio.wait_for(ws1.receive_str(), timeout=4.0))
+                        self.assertEqual(w1["type"], "welcome")
+
+                        await ws1.send_str(
+                            json.dumps(
+                                {
+                                    "type": "update_settings",
+                                    "settings": {
+                                        "player_count": 4,
+                                        "role_pool_mode": "random",
+                                    },
+                                }
+                            )
+                        )
+                        await asyncio.sleep(0.05)
+                        await ws1.send_str(json.dumps({"type": "fill_bots"}))
+                        await asyncio.sleep(0.1)
+                        await ws1.send_str(json.dumps({"type": "start_game"}))
+
+                        game_state = None
+                        for _ in range(20):
+                            msg = await asyncio.wait_for(ws1.receive(), timeout=3.0)
+                            if msg.type == aiohttp.WSMsgType.TEXT:
+                                parsed = json.loads(msg.data)
+                                if parsed.get("type") == "state" and parsed.get("game"):
+                                    game_state = parsed["game"]
+                                    break
+                        self.assertIsNotNone(game_state)
+                        self.assertEqual(len(game_state["players"]), 4)
+            finally:
+                await asyncio.wait_for(srv.stop(), timeout=5.0)
+
+        await asyncio.wait_for(_run(), timeout=15.0)
+
 
 if __name__ == "__main__":
     unittest.main()

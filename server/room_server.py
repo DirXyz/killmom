@@ -284,6 +284,7 @@ class RoomServer:
             "protocol_version": PROTOCOL_VERSION,
             "port": self.bound_port,
             "players": len(self.slots),
+            "max_players": self.settings.player_count,
             "spectators": len(self.spectators),
             "max_spectators": self.settings.max_spectators,
             "in_game": self.engine is not None,
@@ -510,8 +511,11 @@ class RoomServer:
             if self.engine is not None:
                 await self._send_error(conn, "对局已开始，无法作为参赛玩家中途加入（可勾选“以旁观者身份加入”观战）。")
                 return None
-            if len(self.slots) >= 6:
-                await self._send_error(conn, "参赛席位已满（6/6人），可选择作为旁观者加入观战。")
+            max_p = self.settings.player_count
+            if len(self.slots) >= max_p:
+                await self._send_error(
+                    conn, f"参赛席位已满（{len(self.slots)}/{max_p}人），可选择作为旁观者加入观战。"
+                )
                 return None
             player_id = f"p_{uuid.uuid4().hex[:8]}"
             slot = LobbySlot(
@@ -618,8 +622,9 @@ class RoomServer:
                 )
                 await self._broadcast_state()
             elif target_role == "player" and kind == "spectator":
-                if len(self.slots) >= 6:
-                    await self._send_error(conn, "参赛席位已满（6/6人）。")
+                max_p = self.settings.player_count
+                if len(self.slots) >= max_p:
+                    await self._send_error(conn, f"参赛席位已满（{len(self.slots)}/{max_p}人）。")
                     return
                 self.spectators = [sp for sp in self.spectators if sp.player_id != player_id]
                 self.slots.append(
@@ -648,7 +653,7 @@ class RoomServer:
                     seat_num = int(raw_seat)
                 except (TypeError, ValueError):
                     return
-                if 1 <= seat_num <= 6:
+                if 1 <= seat_num <= max(self.settings.player_count, len(self.slots)):
                     member.follow_seat = seat_num
             await self._broadcast_state()
             return
@@ -661,6 +666,14 @@ class RoomServer:
                 await self._send_error(conn, "对局进行中无法修改规则。")
                 return
             self.settings = RoomSettings.from_dict(data.get("settings"))
+            while len(self.slots) > self.settings.player_count:
+                bot_idx = next(
+                    (idx for idx in range(len(self.slots) - 1, -1, -1) if self.slots[idx].is_bot),
+                    None,
+                )
+                if bot_idx is None:
+                    break
+                self.slots.pop(bot_idx)
             await self._broadcast_state()
             return
 
@@ -671,8 +684,8 @@ class RoomServer:
             if self.engine is not None:
                 await self._send_error(conn, "对局已开始。")
                 return
-            if len(self.slots) >= 6:
-                await self._send_error(conn, "参赛席位已满6人。")
+            if len(self.slots) >= self.settings.player_count:
+                await self._send_error(conn, f"参赛席位已满 {self.settings.player_count} 人。")
                 return
             bot_id = f"bot_{uuid.uuid4().hex[:6]}"
             bot_name = self._next_bot_name()
@@ -699,7 +712,7 @@ class RoomServer:
         if mtype == "fill_bots":
             if not member.is_host or self.engine is not None:
                 return
-            while len(self.slots) < 6:
+            while len(self.slots) < self.settings.player_count:
                 bot_id = f"bot_{uuid.uuid4().hex[:6]}"
                 bot_name = self._next_bot_name()
                 self.slots.append(LobbySlot(player_id=bot_id, name=bot_name, is_bot=True, is_host=False))
@@ -729,14 +742,21 @@ class RoomServer:
             if not member.is_host:
                 await self._send_error(conn, "只有房主可以开始游戏。")
                 return
-            if len(self.slots) != 6:
-                await self._send_error(conn, "参赛席位需要凑齐6名玩家（可使用人机补位）才能开始。")
+            if len(self.slots) != self.settings.player_count:
+                await self._send_error(
+                    conn,
+                    f"参赛席位需要凑齐 {self.settings.player_count} 名玩家（可使用人机补位或调整房间人数）才能开始。",
+                )
                 return
             specs = [
                 {"player_id": s.player_id, "name": s.name, "is_bot": s.is_bot}
                 for s in self.slots
             ]
-            self.engine = GameEngine(specs, settings=self.settings)
+            try:
+                self.engine = GameEngine(specs, settings=self.settings)
+            except GameError as exc:
+                await self._send_error(conn, str(exc))
+                return
             self._sync_prompt_timer()
             await self._broadcast_state()
             return

@@ -584,6 +584,32 @@ input, select, button {
   color: var(--ink-muted);
 }
 
+.role-pool-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+}
+.role-chip {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  background: #f8fbff;
+  border: 2px solid var(--outline);
+  border-radius: 10px;
+  padding: 5px 7px;
+  font-size: 11px;
+  font-weight: 800;
+  cursor: pointer;
+}
+.role-chip.faction-mom { border-left: 5px solid #2ed573; }
+.role-chip.faction-killer { border-left: 5px solid #ff4757; }
+.role-chip.faction-third { border-left: 5px solid #9c51ff; }
+.role-chip input[type="checkbox"] {
+  width: 14px;
+  height: 14px;
+  accent-color: #ffb800;
+}
+
 /* ==========================================================================
    2D Tabletop Game Screen (Bright Cel-Shaded Wood & Meadow Arena)
    ========================================================================== */
@@ -1166,10 +1192,98 @@ input, select, button {
   background: linear-gradient(160deg, #ffe4e6 0%, #fecdd3 100%);
   box-shadow: 0 7px 0 var(--danger-deep), 0 14px 22px rgba(196, 29, 48, 0.32);
 }
-.seat-pod.known-demon {
+.seat-pod.known-demon,
+.seat-pod.known-trickster,
+.seat-pod.known-bounty_solo,
+.seat-pod.known-third {
   background: linear-gradient(160deg, #f3e8ff 0%, #e9d5ff 100%);
   box-shadow: 0 7px 0 var(--purple-deep), 0 14px 22px rgba(100, 35, 186, 0.32);
 }
+.seat-pod.compact-seat {
+  width: 174px;
+  padding: 6px 8px;
+}
+.seat-pod.compact-seat .seat-avatar {
+  width: 36px;
+  height: 36px;
+}
+
+/* Cowboy Tumbleweed & Overwatch Deadeye Lock Reticle */
+.cowboy-tumbleweed {
+  position: absolute;
+  right: -14px;
+  bottom: -14px;
+  width: 38px;
+  height: 38px;
+  pointer-events: none;
+  z-index: 5;
+  animation: tumbleweedRoll 2.4s linear infinite;
+}
+.tumbleweed-svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+@keyframes tumbleweedRoll {
+  0% { transform: translateX(-28px) translateY(0px) rotate(0deg); opacity: 0.7; }
+  25% { transform: translateX(-14px) translateY(-7px) rotate(90deg); opacity: 1; }
+  50% { transform: translateX(0px) translateY(0px) rotate(180deg); opacity: 1; }
+  75% { transform: translateX(12px) translateY(-6px) rotate(270deg); opacity: 1; }
+  100% { transform: translateX(-28px) translateY(0px) rotate(360deg); opacity: 0.7; }
+}
+
+.deadeye-overlay {
+  position: absolute;
+  inset: -6px;
+  border-radius: 22px;
+  border: 3px solid #ff2e4c;
+  background: radial-gradient(circle, rgba(255, 46, 76, 0.08) 20%, rgba(255, 46, 76, 0.24) 100%);
+  pointer-events: none;
+  z-index: 6;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.deadeye-svg {
+  width: 72px;
+  height: 72px;
+  opacity: 0.92;
+  animation: deadeyePulse 1.05s ease-in-out infinite alternate;
+}
+.deadeye-dmg-pill {
+  position: absolute;
+  top: -11px;
+  right: 8px;
+  background: #ff2e4c;
+  color: #ffffff;
+  border: 2.5px solid var(--outline);
+  border-radius: 999px;
+  padding: 1px 8px;
+  font-size: 11px;
+  font-weight: 900;
+  box-shadow: 0 2px 0 var(--outline);
+}
+@keyframes deadeyePulse {
+  from { transform: scale(0.95) rotate(-3deg); }
+  to { transform: scale(1.06) rotate(3deg); }
+}
+
+.status-chips-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 4px;
+}
+.mini-tag {
+  font-size: 10px;
+  font-weight: 900;
+  padding: 1px 6px;
+  border-radius: 6px;
+  border: 1.5px solid var(--outline);
+}
+.mini-tag.seal { background: #1e2540; color: #ff7684; }
+.mini-tag.duel { background: #dbeafe; color: #0e4a8a; }
+.mini-tag.wine { background: #f3e8ff; color: #6423ba; }
 
 .seat-pod.active-turn {
   box-shadow: 0 0 0 4px var(--gold), 0 7px 0 var(--outline), 0 16px 24px rgba(30, 37, 64, 0.42);
@@ -1436,6 +1550,22 @@ input, select, button {
 .game-card.card-peach {
   background: linear-gradient(180deg, #fdf2f8 0%, #fbcfe8 100%);
   box-shadow: 0 5px 0 var(--pink-deep), 0 8px 14px rgba(255, 92, 168, 0.25);
+}
+.game-card.card-wine {
+  background: linear-gradient(180deg, #faf5ff 0%, #e9d5ff 100%);
+  box-shadow: 0 5px 0 var(--purple-deep), 0 8px 14px rgba(156, 81, 255, 0.25);
+}
+.game-card.card-crossbow {
+  background: linear-gradient(180deg, #fef2f2 0%, #fecaca 100%);
+  box-shadow: 0 5px 0 #991b1b, 0 8px 14px rgba(239, 68, 68, 0.26);
+}
+.game-card.card-steal {
+  background: linear-gradient(180deg, #ecfeff 0%, #bae6fd 100%);
+  box-shadow: 0 5px 0 #0369a1, 0 8px 14px rgba(56, 189, 248, 0.26);
+}
+.game-card.card-dismantle {
+  background: linear-gradient(180deg, #fff7ed 0%, #fed7aa 100%);
+  box-shadow: 0 5px 0 #9a3412, 0 8px 14px rgba(251, 146, 60, 0.26);
 }
 
 .game-card:hover:not(.disabled) {

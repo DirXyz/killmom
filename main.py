@@ -291,7 +291,7 @@ class DesktopControlApp:
                         "version_matched": matched,
                         "detail": (
                             f"TCP 协议直连成功！房主版本 v{host_ver}（{ver_tip}），"
-                            f"参赛 {data.get('players', 0)}/6 · 旁观 {data.get('spectators', 0)}。"
+                            f"参赛 {data.get('players', 0)}/{data.get('max_players', 6)} · 旁观 {data.get('spectators', 0)}。"
                         ),
                     }
                 )
