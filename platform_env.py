@@ -10,6 +10,25 @@ from typing import Any, Dict
 
 DEFAULT_CONFIG: Dict[str, Any] = {
     "github_mirror_prefix": "",
+    "nickname": "",
+    "graphics_quality": "high",
+    "fps_limit": 0,
+    "shake_intensity": 100,
+    "master_volume": 100,
+    "bgm_volume": 45,
+    "sfx_volume": 85,
+    "muted": False,
+    "bgm_enabled": True,
+    "sfx_enabled": True,
+    "pc_sensitivity": 100,
+    "key_ptt": "v",
+    "key_confirm": "Enter",
+    "key_cancel": "Escape",
+    "key_end_turn": " ",
+    "joystick_mode": "auto",
+    "joystick_size": 100,
+    "joystick_opacity": 85,
+    "haptic_enabled": True,
 }
 
 
@@ -77,25 +96,61 @@ def get_config_path() -> Path:
     return get_user_data_dir() / "config.json"
 
 
+def _sanitize_config(cfg: Dict[str, Any]) -> Dict[str, Any]:
+    out = dict(DEFAULT_CONFIG)
+    for key, val in cfg.items():
+        if key in DEFAULT_CONFIG:
+            out[key] = val
+    out["github_mirror_prefix"] = str(out.get("github_mirror_prefix") or "").strip()
+    out["nickname"] = str(out.get("nickname") or "").strip()[:16]
+    if out.get("graphics_quality") not in ("low", "medium", "high"):
+        out["graphics_quality"] = "high"
+    try:
+        fps = int(out.get("fps_limit", 0))
+        out["fps_limit"] = fps if fps in (0, 30, 60, 120) else 0
+    except (TypeError, ValueError):
+        out["fps_limit"] = 0
+    for pct_key, default_v, lo, hi in (
+        ("shake_intensity", 100, 0, 100),
+        ("master_volume", 100, 0, 100),
+        ("bgm_volume", 45, 0, 100),
+        ("sfx_volume", 85, 0, 100),
+        ("pc_sensitivity", 100, 50, 200),
+        ("joystick_size", 100, 70, 140),
+        ("joystick_opacity", 85, 30, 100),
+    ):
+        try:
+            out[pct_key] = max(lo, min(hi, int(out.get(pct_key, default_v))))
+        except (TypeError, ValueError):
+            out[pct_key] = default_v
+    for bool_key in ("muted", "bgm_enabled", "sfx_enabled", "haptic_enabled"):
+        out[bool_key] = bool(out.get(bool_key, DEFAULT_CONFIG[bool_key]))
+    if out.get("joystick_mode") not in ("auto", "fixed", "floating", "off"):
+        out["joystick_mode"] = "auto"
+    for kkey in ("key_ptt", "key_confirm", "key_cancel", "key_end_turn"):
+        raw = str(out.get(kkey) or DEFAULT_CONFIG[kkey])
+        out[kkey] = raw[:12] if raw else DEFAULT_CONFIG[kkey]
+    return out
+
+
 def load_user_config() -> Dict[str, Any]:
     path = get_config_path()
-    cfg = dict(DEFAULT_CONFIG)
+    raw_cfg: Dict[str, Any] = {}
     if path.exists():
         try:
             raw = json.loads(path.read_text(encoding="utf-8"))
             if isinstance(raw, dict):
-                for key, val in raw.items():
-                    cfg[key] = val
+                raw_cfg = raw
         except Exception:
             pass
-    cfg["github_mirror_prefix"] = str(cfg.get("github_mirror_prefix") or "").strip()
-    return cfg
+    return _sanitize_config(raw_cfg)
 
 
 def save_user_config(updates: Dict[str, Any]) -> Dict[str, Any]:
     cfg = load_user_config()
-    cfg.update(updates)
-    cfg["github_mirror_prefix"] = str(cfg.get("github_mirror_prefix") or "").strip()
+    if isinstance(updates, dict):
+        cfg.update(updates)
+    cfg = _sanitize_config(cfg)
     path = get_config_path()
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(cfg, ensure_ascii=False, indent=2), encoding="utf-8")

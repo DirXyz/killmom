@@ -13,61 +13,69 @@
   <section id="screen-connect" class="screen">
     <div class="connect-shell">
       <div class="connect-topbar">
-        <span id="app-version-pill" class="pill">版本 v1.0.0 · PC端</span>
-        <button id="btn-open-update" class="btn btn-sm">
-          检查更新
-          <span id="update-dot" class="update-dot hidden"></span>
-        </button>
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+          <span id="app-version-pill" class="pill">版本 v1.1.0 · PC端</span>
+          <button id="btn-nameplate-edit" class="btn btn-sm nameplate-pill" title="点击直接改名">
+            🏷️ <span id="nameplate-text">未起名 · 点这里报上大名</span>
+          </button>
+        </div>
+        <div style="display:flex;align-items:center;gap:8px;">
+          <button id="btn-open-update" class="btn btn-sm">
+            瞄一眼新版
+            <span id="update-dot" class="update-dot hidden"></span>
+          </button>
+          <button id="btn-open-settings" class="btn btn-sm btn-gold">⚙️ 设置</button>
+        </div>
       </div>
 
       <div class="game-title">
         <h1>KillMom</h1>
-        <p>6人身份暗战 · 单端口直连联机 · 跨端同步 · 无需账号即刻开玩</p>
+        <p>多人暗战桌游 · 填个名字就能开黑 · 手机电脑随时同桌</p>
       </div>
 
-      <div class="nick-row">
-        <label for="input-nickname">临时游戏昵称：</label>
-        <input id="input-nickname" type="text" maxlength="16" placeholder="输入你在本局的临时ID（例如：阿明）" value="玩家1" />
+      <div class="nick-row" id="nick-row-wrap">
+        <label for="input-nickname">你的大名：</label>
+        <input id="input-nickname" type="text" maxlength="16" placeholder="起个响亮的外号（2~16字，必填）" value="" autocomplete="off" />
       </div>
 
       <div class="connect-grid" id="connect-grid">
         <div class="connect-box" id="host-connect-box">
           <h2>
             <svg class="inline-ico" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="3" fill="#ffe066" stroke="#1e2540" stroke-width="2.4"/><path d="M8 20H16M12 16V20" stroke="#1e2540" stroke-width="2.4" stroke-linecap="round"/></svg>
-            创建房间（当房主）
+            自己当房主
           </h2>
-          <p>在 PC 本机开启单端口联机服务。若使用<strong>樱花映射（Sakura FRP）</strong>，请创建 <strong>TCP 隧道</strong>，本地IP填 <code>127.0.0.1</code>、本地端口填下方端口即可。</p>
+          <p>在本机开桌等好友来凑局。用<strong>樱花映射（Sakura FRP）</strong>的话建个 <strong>TCP 隧道</strong>，本地 IP 填 <code>127.0.0.1</code>、端口对上下方数字就行。</p>
           <div class="field-group">
             <label for="input-host-port">房间监听端口（TCP）</label>
             <input id="input-host-port" type="number" min="1024" max="65535" value="25678" />
           </div>
           <label class="checkbox-row" for="chk-spectator-host">
             <input id="chk-spectator-host" type="checkbox" />
-            <span>作为旁观者开房（仅托管对局，不占6人参赛位）</span>
+            <span>只开房当裁判（搬板凳围观，不占参赛位）</span>
           </label>
-          <button id="btn-create-room" class="btn btn-gold">创建房间并进入大厅</button>
+          <button id="btn-create-room" class="btn btn-gold">开一局</button>
         </div>
 
         <div class="connect-box" id="join-connect-box">
           <h2>
             <svg class="inline-ico" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" fill="#5bf094" stroke="#1e2540" stroke-width="2.4"/><path d="M10 8L15 12L10 16Z" fill="#1e2540"/></svg>
-            加入房间（连接好友）
+            去蹭好友的局
           </h2>
-          <p id="join-box-desc">输入房主的局域网IP、RadminLAN IP 或 <strong>樱花映射节点地址:远程端口</strong>即可加入，采用纯二进制 TCP 协议直连（避免樱花映射 501 拦截）。</p>
+          <p id="join-box-desc">贴上房主的局域网 IP、RadminLAN 或 <strong>樱花映射地址:端口</strong>就能直连，手机电脑都不卡 501。</p>
           <div class="field-group">
             <label for="input-join-addr">房主地址（IP:端口 或 映射域名:端口）</label>
             <input id="input-join-addr" type="text" placeholder="例如：frp-xxx.top:12345 或 127.0.0.1:25678" value="127.0.0.1:25678" />
           </div>
           <div class="field-group">
-            <label for="select-join-role">加入身份</label>
+            <label for="select-join-role">怎么进场</label>
             <select id="select-join-role">
-              <option value="player">作为参赛玩家加入（参与6人对局）</option>
-              <option value="spectator">作为旁观者加入（观战不占参赛位）</option>
+              <option value="player">上桌开打（占参赛位）</option>
+              <option value="spectator">搬个小板凳围观（纯看戏）</option>
             </select>
           </div>
           <div style="display:flex; gap:8px;">
-            <button id="btn-probe-room" class="btn" style="flex:0 0 auto;">测试连通性</button>
-            <button id="btn-join-room" class="btn btn-success" style="flex:1;">加入好友房间</button>
+            <button id="btn-probe-room" class="btn" style="flex:0 0 auto;">测测通不通</button>
+            <button id="btn-join-room" class="btn btn-success" style="flex:1;">挤进去</button>
           </div>
         </div>
       </div>
@@ -84,35 +92,36 @@
         <span id="lobby-role-pill" class="pill green">身份：参赛玩家</span>
       </div>
       <div class="topbar-actions">
-        <button id="btn-switch-role" class="btn btn-sm">切换为旁观</button>
-        <button id="btn-mic-test" class="btn btn-sm">按住测试麦克风</button>
-        <button id="btn-mute-sfx" class="btn btn-sm">音效：开</button>
-        <button id="btn-lobby-update" class="btn btn-sm">检查更新</button>
-        <button id="btn-leave-room" class="btn btn-sm btn-danger">离开房间</button>
+        <button id="btn-switch-role" class="btn btn-sm">去围观</button>
+        <button id="btn-mic-test" class="btn btn-sm">按住试麦</button>
+        <button id="btn-mute-sfx" class="btn btn-sm">声音：开</button>
+        <button id="btn-lobby-update" class="btn btn-sm">瞄一眼新版</button>
+        <button id="btn-lobby-settings" class="btn btn-sm btn-gold">⚙️ 设置</button>
+        <button id="btn-leave-room" class="btn btn-sm btn-danger">溜了</button>
       </div>
     </header>
 
     <div class="lobby-main">
       <div class="panel">
         <h3>
-          <span id="lobby-players-title">参赛席位（需凑齐6人开局）</span>
+          <span id="lobby-players-title">牌桌席位（凑齐 6 人就能发牌）</span>
           <span id="lobby-count-badge" class="pill">0 / 6</span>
         </h3>
         <div id="lobby-slot-list" class="slot-list"></div>
 
         <div class="spectator-lobby-section">
           <div class="spectator-lobby-head">
-            <span>旁观席位（观战/托管，不计胜负）</span>
+            <span>围观小板凳（只看戏 / 托管，不算胜负）</span>
             <span id="lobby-spec-badge" class="pill blue">0 / 8</span>
           </div>
           <div id="lobby-spec-list" class="spec-list"></div>
         </div>
 
         <div class="lobby-actions">
-          <button id="btn-add-bot" class="btn btn-sm">+ 添加人机</button>
-          <button id="btn-fill-bots" class="btn btn-sm">一键人机补齐</button>
-          <button id="btn-remove-bot" class="btn btn-sm">- 移除人机</button>
-          <button id="btn-start-game" class="btn btn-gold" style="margin-left:auto;">开始游戏</button>
+          <button id="btn-add-bot" class="btn btn-sm">+ 塞个人机</button>
+          <button id="btn-fill-bots" class="btn btn-sm">AI 填满空位</button>
+          <button id="btn-remove-bot" class="btn btn-sm">- 请走人机</button>
+          <button id="btn-start-game" class="btn btn-gold" style="margin-left:auto;">发牌开打！</button>
         </div>
       </div>
 
@@ -123,8 +132,8 @@
         </h3>
         <div class="settings-scroll" id="settings-form">
           <div class="setting-item">
-            <label>本局参赛人数 (4~11，默认6)</label>
-            <input type="number" data-setting="player_count" min="4" max="11" value="6" />
+            <label>本局参赛人数 (4~13，默认6)</label>
+            <input type="number" data-setting="player_count" min="4" max="13" value="6" />
           </div>
           <div class="setting-item">
             <label>初始生命值 (2~10)</label>
@@ -231,15 +240,17 @@
           </div>
 
           <div class="setting-item full">
-            <label id="role-pool-summary">职业池勾选（13职业 · 第三阵营整局最多1人）</label>
+            <label id="role-pool-summary">职业池勾选（15职业 · 第三阵营整局最多1人）</label>
             <div class="role-pool-grid" id="role-pool-grid">
               <label class="role-chip faction-mom"><input type="checkbox" data-role-pool="mom" checked disabled />妈妈（必出）</label>
               <label class="role-chip faction-mom"><input type="checkbox" data-role-pool="guard" checked />守卫（奶血）</label>
               <label class="role-chip faction-mom"><input type="checkbox" data-role-pool="loyalist" checked />忠臣（自爆）</label>
               <label class="role-chip faction-mom"><input type="checkbox" data-role-pool="cowboy" checked />牛仔（午时已到）</label>
               <label class="role-chip faction-mom"><input type="checkbox" data-role-pool="knight" checked />骑士（决斗）</label>
+              <label class="role-chip faction-mom"><input type="checkbox" data-role-pool="doctor" checked />医生（复活）</label>
+              <label class="role-chip faction-mom"><input type="checkbox" data-role-pool="detective" checked />侦探（查身份）</label>
               <label class="role-chip faction-killer"><input type="checkbox" data-role-pool="killer" checked />杀手（暗杀）</label>
-              <label class="role-chip faction-killer"><input type="checkbox" data-role-pool="assassin" checked />刺客（原领主）</label>
+              <label class="role-chip faction-killer"><input type="checkbox" data-role-pool="assassin" checked />刺客（猜职业）</label>
               <label class="role-chip faction-killer"><input type="checkbox" data-role-pool="lord" checked />领主（封锁）</label>
               <label class="role-chip faction-killer"><input type="checkbox" data-role-pool="undead" checked />亡灵（不灭）</label>
               <label class="role-chip faction-killer"><input type="checkbox" data-role-pool="reaper" checked />死神（斩1血）</label>
@@ -260,6 +271,8 @@
               <div><span>连弩</span><input type="number" data-weight="crossbow" min="0" max="60" value="4" /></div>
               <div><span>牵羊</span><input type="number" data-weight="steal" min="0" max="60" value="6" /></div>
               <div><span>拆墙</span><input type="number" data-weight="dismantle" min="0" max="60" value="6" /></div>
+              <div><span>南蛮</span><input type="number" data-weight="savage_assault" min="0" max="60" value="4" /></div>
+              <div><span>万箭</span><input type="number" data-weight="arrow_barrage" min="0" max="60" value="4" /></div>
             </div>
           </div>
         </div>
@@ -278,11 +291,12 @@
         <span id="spectator-mode-badge" class="pill blue hidden">旁观观战中</span>
       </div>
       <div class="game-header-right">
-        <button id="btn-toggle-joystick" class="btn btn-sm">虚拟摇杆：自动</button>
-        <button id="btn-touch-ptt" class="btn btn-sm btn-ptt">按住说话</button>
-        <span id="ptt-pill" class="pill pc-only-pill">按住 V 开麦说话</span>
-        <button id="btn-game-mute" class="btn btn-sm">音效：开</button>
-        <button id="btn-game-leave" class="btn btn-sm btn-danger">退出</button>
+        <button id="btn-toggle-joystick" class="btn btn-sm">摇杆：自动</button>
+        <button id="btn-touch-ptt" class="btn btn-sm btn-ptt">按住喊麦</button>
+        <span id="ptt-pill" class="pill pc-only-pill">按住 V 开麦</span>
+        <button id="btn-game-mute" class="btn btn-sm">声音：开</button>
+        <button id="btn-game-settings" class="btn btn-sm btn-gold">⚙️</button>
+        <button id="btn-game-leave" class="btn btn-sm btn-danger">不打了</button>
       </div>
     </header>
 
@@ -318,11 +332,11 @@
       <div id="draw-popup" class="draw-popup hidden">
         <div class="draw-popup-head">
           <span class="draw-pulse-dot"></span>
-          <strong id="draw-popup-title">你的抽牌阶段 · 还可抽取 2 张</strong>
+          <strong id="draw-popup-title">摸牌啦！还能摸 2 张</strong>
         </div>
         <div class="draw-popup-actions">
-          <button id="btn-draw-one" class="btn btn-gold">抽取 1 张牌</button>
-          <button id="btn-finish-draw" class="btn">不抽了，开始出牌</button>
+          <button id="btn-draw-one" class="btn btn-gold">摸一张</button>
+          <button id="btn-finish-draw" class="btn">够了，直接出牌</button>
         </div>
       </div>
 
@@ -363,8 +377,8 @@
       </div>
 
       <div class="turn-controls">
-        <button id="btn-skill-use" class="btn btn-gold">发动身份技能</button>
-        <button id="btn-end-turn" class="btn">结束回合</button>
+        <button id="btn-skill-use" class="btn btn-gold">亮牌放技能</button>
+        <button id="btn-end-turn" class="btn">过！下家来</button>
         <button id="btn-confirm-discard" class="btn btn-danger hidden">确认弃牌</button>
       </div>
     </div>
@@ -373,12 +387,205 @@
     <div class="bottom-hud spectator-hud hidden" id="spectator-hud">
       <div class="spec-summary-col" id="spec-summary-col"></div>
       <div class="spec-follow-col">
-        <div class="spec-follow-head">观战视角切换（也可直接点击圆桌上任意玩家座位跟随）</div>
+        <div class="spec-follow-head">想盯谁就点谁（点桌上头像也行）</div>
         <div class="spec-follow-btns" id="spec-follow-btns"></div>
       </div>
       <div class="spec-hand-col" id="spec-hand-col"></div>
     </div>
   </section>
+
+  <!-- Nickname Mandatory Gate Modal -->
+  <div id="nickname-modal" class="modal-backdrop hidden">
+    <div class="modal-card nick-gate-card" id="nickname-modal-card">
+      <h3>先报上名号！</h3>
+      <p id="nick-modal-desc">起个 2~16 字的响亮外号再上桌吧，大家总得知道该集火谁！</p>
+      <div class="field-group" style="margin-bottom:8px;">
+        <input id="nick-modal-input" type="text" maxlength="16" placeholder="比如：全村最皮 / 阿明" autocomplete="off" />
+      </div>
+      <div id="nick-modal-err" class="nick-modal-err hidden"></div>
+      <div class="modal-actions">
+        <button id="btn-nick-cancel" class="btn">等下再填</button>
+        <button id="btn-nick-confirm" class="btn btn-gold">就叫这个，冲！</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Unified 4-Tab Settings Modal (Live Preview + Auto Save) -->
+  <div id="settings-modal" class="modal-backdrop hidden">
+    <div class="modal-card settings-modal-card">
+      <div class="settings-modal-head">
+        <h3>⚙️ 游戏设置</h3>
+        <span class="pill green" id="settings-autosave-pill">改完自动生效并保存</span>
+      </div>
+
+      <div class="settings-tabs" id="settings-tabs">
+        <button class="settings-tab-btn active" data-settings-tab="general">通用与网络</button>
+        <button class="settings-tab-btn" data-settings-tab="graphics">画面与性能</button>
+        <button class="settings-tab-btn" data-settings-tab="audio">音频控制</button>
+        <button class="settings-tab-btn" data-settings-tab="controls">操作与辅助</button>
+      </div>
+
+      <div class="settings-tab-body">
+        <!-- Tab 1: General & Network -->
+        <div class="settings-pane" data-settings-pane="general">
+          <div class="setting-row-block">
+            <label for="set-nickname">我的游戏大名（2~16字）</label>
+            <div style="display:flex;gap:8px;align-items:center;">
+              <input id="set-nickname" type="text" maxlength="16" placeholder="起个响亮的外号" style="flex:1;" />
+              <span class="pill" id="set-nick-badge">未起名</span>
+            </div>
+          </div>
+
+          <div class="setting-row-block">
+            <label for="set-mirror-preset">GitHub 更新加速节点</label>
+            <select id="set-mirror-preset"></select>
+          </div>
+
+          <div class="setting-row-block">
+            <label for="set-mirror-custom">自定义镜像前缀 URL</label>
+            <input id="set-mirror-custom" type="text" placeholder="留空直连 GitHub，例如 https://ghfast.top/" />
+          </div>
+
+          <div class="setting-row-block setting-inline-card">
+            <div>
+              <strong style="font-size:14px;">版本信息与热更新</strong>
+              <div style="font-size:12px;color:var(--ink-muted);" id="set-version-info">当前 v1.1.0</div>
+            </div>
+            <button id="btn-set-check-update" class="btn btn-sm btn-gold">去瞄一眼新版</button>
+          </div>
+        </div>
+
+        <!-- Tab 2: Graphics & Performance -->
+        <div class="settings-pane hidden" data-settings-pane="graphics">
+          <div class="setting-row-block">
+            <label>画质预设（高画质满特效，低画质更省电流畅）</label>
+            <div class="seg-group" id="set-quality-group">
+              <button class="seg-btn" data-quality="low">低 · 省电稳帧</button>
+              <button class="seg-btn" data-quality="medium">中 · 均衡推荐</button>
+              <button class="seg-btn" data-quality="high">高 · 拉满画质</button>
+            </div>
+          </div>
+
+          <div class="setting-row-block">
+            <label>帧率上限（FPS）</label>
+            <div class="seg-group" id="set-fps-group">
+              <button class="seg-btn" data-fps="30">30</button>
+              <button class="seg-btn" data-fps="60">60</button>
+              <button class="seg-btn" data-fps="120">120</button>
+              <button class="seg-btn" data-fps="0">无限制</button>
+            </div>
+          </div>
+
+          <div class="setting-row-block">
+            <div class="slider-label-row">
+              <label for="set-shake-slider">屏幕震动强度</label>
+              <span class="pill" id="set-shake-val">100%</span>
+            </div>
+            <input id="set-shake-slider" class="cartoon-slider" type="range" min="0" max="100" step="5" value="100" />
+          </div>
+        </div>
+
+        <!-- Tab 3: Audio Controls -->
+        <div class="settings-pane hidden" data-settings-pane="audio">
+          <div class="setting-row-block setting-inline-card">
+            <strong>总音频开关（一键静音）</strong>
+            <button id="btn-set-mute-toggle" class="btn btn-sm btn-success">声音：开启中</button>
+          </div>
+
+          <div class="setting-row-block">
+            <div class="slider-label-row">
+              <label for="set-master-vol">主音量（拖动松手试听）</label>
+              <span class="pill" id="set-master-val">100%</span>
+            </div>
+            <input id="set-master-vol" class="cartoon-slider" type="range" min="0" max="100" step="1" value="100" />
+          </div>
+
+          <div class="setting-row-block">
+            <div class="slider-label-row">
+              <label for="set-bgm-vol">背景音乐（BGM）</label>
+              <div style="display:flex;align-items:center;gap:8px;">
+                <label class="mini-switch"><input id="set-bgm-chk" type="checkbox" checked />开启</label>
+                <span class="pill" id="set-bgm-val">45%</span>
+              </div>
+            </div>
+            <input id="set-bgm-vol" class="cartoon-slider" type="range" min="0" max="100" step="1" value="45" />
+          </div>
+
+          <div class="setting-row-block">
+            <div class="slider-label-row">
+              <label for="set-sfx-vol">游戏音效（SFX）</label>
+              <div style="display:flex;align-items:center;gap:8px;">
+                <label class="mini-switch"><input id="set-sfx-chk" type="checkbox" checked />开启</label>
+                <span class="pill" id="set-sfx-val">85%</span>
+              </div>
+            </div>
+            <input id="set-sfx-vol" class="cartoon-slider" type="range" min="0" max="100" step="1" value="85" />
+          </div>
+        </div>
+
+        <!-- Tab 4: Controls & Assist (Smart Platform Adaptation) -->
+        <div class="settings-pane hidden" data-settings-pane="controls">
+          <div class="pc-controls-section">
+            <div class="setting-row-block">
+              <div class="slider-label-row">
+                <label for="set-pc-sens">鼠标滚轮/切牌灵敏度</label>
+                <span class="pill" id="set-pc-sens-val">100%</span>
+              </div>
+              <input id="set-pc-sens" class="cartoon-slider" type="range" min="50" max="200" step="5" value="100" />
+            </div>
+
+            <div class="setting-row-block">
+              <label>自定义快捷键（点击按钮后按下想绑定的键）</label>
+              <div class="keybind-grid">
+                <div class="keybind-item"><span>按住开麦</span><button class="btn btn-sm keybind-btn" data-keybind="key_ptt">V</button></div>
+                <div class="keybind-item"><span>确认出牌</span><button class="btn btn-sm keybind-btn" data-keybind="key_confirm">Enter</button></div>
+                <div class="keybind-item"><span>取消选中</span><button class="btn btn-sm keybind-btn" data-keybind="key_cancel">Esc</button></div>
+                <div class="keybind-item"><span>过！结束回合</span><button class="btn btn-sm keybind-btn" data-keybind="key_end_turn">Space</button></div>
+              </div>
+              <div style="font-size:11px;color:var(--ink-muted);margin-top:6px;">提示：键盘左右方向键（← / →）随时切手牌或目标。</div>
+            </div>
+          </div>
+
+          <div class="touch-controls-section">
+            <div class="setting-row-block">
+              <label>虚拟摇杆模式</label>
+              <div class="seg-group" id="set-joy-mode-group">
+                <button class="seg-btn" data-joy-mode="off">关闭</button>
+                <button class="seg-btn" data-joy-mode="fixed">固定左下角</button>
+                <button class="seg-btn" data-joy-mode="floating">随手浮动</button>
+              </div>
+            </div>
+
+            <div class="setting-row-block">
+              <div class="slider-label-row">
+                <label for="set-joy-size">摇杆尺寸大小</label>
+                <span class="pill" id="set-joy-size-val">100%</span>
+              </div>
+              <input id="set-joy-size" class="cartoon-slider" type="range" min="70" max="140" step="5" value="100" />
+            </div>
+
+            <div class="setting-row-block">
+              <div class="slider-label-row">
+                <label for="set-joy-opacity">摇杆透明度</label>
+                <span class="pill" id="set-joy-opacity-val">85%</span>
+              </div>
+              <input id="set-joy-opacity" class="cartoon-slider" type="range" min="30" max="100" step="5" value="85" />
+            </div>
+
+            <div class="setting-row-block setting-inline-card">
+              <strong>触控震动反馈（Haptic）</strong>
+              <label class="mini-switch"><input id="set-haptic-chk" type="checkbox" checked />开启短震手感</label>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="modal-actions" style="justify-content:space-between;">
+        <button id="btn-set-reset" class="btn btn-danger btn-sm">恢复默认</button>
+        <button id="btn-set-close" class="btn btn-gold">返回</button>
+      </div>
+    </div>
+  </div>
 
   <!-- Interactive Game Prompt Modal -->
   <div id="prompt-modal" class="modal-backdrop hidden">
@@ -388,8 +595,8 @@
   <!-- Strong Version Mismatch Modal -->
   <div id="version-mismatch-modal" class="modal-backdrop hidden">
     <div class="modal-card">
-      <h3 style="color:#f87171;">版本不匹配 · 拒绝连接</h3>
-      <p id="vm-message">房主版本与你的客户端版本不一致，无法进入房间。</p>
+      <h3 style="color:#f87171;">版本对不上号！</h3>
+      <p id="vm-message">房主和你的版本对不上，快去升级再上桌！</p>
       <div class="vm-version-grid">
         <div>
           <span>房主版本</span>
@@ -401,8 +608,8 @@
         </div>
       </div>
       <div class="modal-actions">
-        <button id="btn-vm-close" class="btn">关闭</button>
-        <button id="btn-vm-update" class="btn btn-gold">前往检查并更新游戏</button>
+        <button id="btn-vm-close" class="btn">先关掉</button>
+        <button id="btn-vm-update" class="btn btn-gold">去升级</button>
       </div>
     </div>
   </div>
@@ -410,21 +617,21 @@
   <!-- GitHub Releases Auto-Update Modal -->
   <div id="update-modal" class="modal-backdrop hidden">
     <div class="modal-card update-modal-card">
-      <h3>检查与自动更新（GitHub Releases）</h3>
+      <h3>去 GitHub 瞄一眼新版</h3>
       <div id="upd-status-box" class="upd-status-box">
         <div class="upd-ver-row">
-          <span>当前版本：<strong id="upd-cur-ver">v1.0.0</strong></span>
-          <span>最新版本：<strong id="upd-latest-ver">未检查</strong></span>
+          <span>当前版本：<strong id="upd-cur-ver">v1.1.0</strong></span>
+          <span>最新版本：<strong id="upd-latest-ver">还没看</strong></span>
         </div>
-        <div id="upd-message" class="upd-message">点击“立即检查”从 GitHub Releases 获取最新版本。</div>
+        <div id="upd-message" class="upd-message">点下面“再查一次”，去 GitHub Releases 看看有没有更新包。</div>
         <div id="upd-notes" class="upd-notes hidden"></div>
       </div>
 
       <div class="field-group" style="margin-bottom:12px;">
-        <label for="input-mirror-prefix">GitHub 加速镜像前缀（可选，例如 https://ghfast.top/）</label>
+        <label for="input-mirror-prefix">GitHub 加速镜像（国内连不上可以加前缀，比如 https://ghfast.top/）</label>
         <div style="display:flex;gap:8px;">
-          <input id="input-mirror-prefix" type="text" placeholder="留空则直连 GitHub，国内网络建议填写镜像前缀" style="flex:1;" />
-          <button id="btn-save-mirror" class="btn btn-sm">保存镜像</button>
+          <input id="input-mirror-prefix" type="text" placeholder="留空直连 GitHub" style="flex:1;" />
+          <button id="btn-save-mirror" class="btn btn-sm">记住节点</button>
         </div>
       </div>
 
@@ -436,10 +643,10 @@
       </div>
 
       <div class="modal-actions">
-        <button id="btn-upd-close" class="btn">关闭</button>
-        <button id="btn-upd-check" class="btn">重新检查</button>
-        <button id="btn-upd-download" class="btn btn-gold hidden">下载并更新</button>
-        <button id="btn-upd-apply" class="btn btn-success hidden">立即安装并重启</button>
+        <button id="btn-upd-close" class="btn">先关掉</button>
+        <button id="btn-upd-check" class="btn">再查一次</button>
+        <button id="btn-upd-download" class="btn btn-gold hidden">下来更新</button>
+        <button id="btn-upd-apply" class="btn btn-success hidden">装上并重启！</button>
       </div>
     </div>
   </div>

@@ -1,6 +1,6 @@
 // Cross-platform bridge abstracting PC desktop server vs Android WebView native shell
 
-export const CLIENT_APP_VERSION = "1.0.0";
+export const CLIENT_APP_VERSION = "1.1.0";
 export const CLIENT_PROTOCOL_VERSION = 2;
 
 const native = typeof window !== "undefined" ? window.KillMomNative || null : null;
@@ -11,6 +11,7 @@ export const platformInfo = {
   appVersion: CLIENT_APP_VERSION,
   protocolVersion: CLIENT_PROTOCOL_VERSION,
   mirrorPrefix: "",
+  serverConfig: null,
   frozen: false,
   repo: "DirXyz/killmom",
 };
@@ -73,6 +74,7 @@ export async function initPlatformInfo() {
       platformInfo.appVersion = info.app_version || CLIENT_APP_VERSION;
       platformInfo.protocolVersion = Number(info.protocol_version || CLIENT_PROTOCOL_VERSION);
       platformInfo.mirrorPrefix = info.mirror_prefix || "";
+      platformInfo.serverConfig = info.config || null;
       platformInfo.frozen = Boolean(info.frozen);
       platformInfo.repo = info.repo || platformInfo.repo;
     }
@@ -95,7 +97,7 @@ class WebSocketRoomTransport {
         this.callbacks.onBinary?.(ev.data);
       }
     };
-    this.ws.onerror = () => this.callbacks.onError?.("网络传输连接异常。");
+    this.ws.onerror = () => this.callbacks.onError?.("连不上房主啦，点一下“测测通不通”看看端口开没开。");
     this.ws.onclose = () => this.callbacks.onClose?.();
   }
 
@@ -205,7 +207,7 @@ class NativeTcpRoomTransport {
 export function createRoomTransport(rawAddr, callbacks) {
   const parsed = normalizeTargetAddr(rawAddr);
   if (!parsed) {
-    throw new Error("请输入有效的房主地址（IP:端口 或 映射域名:端口）。");
+    throw new Error("地址不对哦，填像 192.168.1.10:25678 或 映射域名:端口 这样的格式。");
   }
   if (native) {
     return new NativeTcpRoomTransport(parsed.host, parsed.port, callbacks);

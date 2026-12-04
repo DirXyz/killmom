@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from typing import Any, Tuple
 
-APP_VERSION = "1.0.0"
+APP_VERSION = "1.1.0"
 PROTOCOL_VERSION = 2
 GITHUB_REPO = "DirXyz/killmom"
 GITHUB_RELEASES_API = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
@@ -51,7 +51,7 @@ def check_version_match(
     if not raw_cv:
         return (
             False,
-            f"版本不匹配：房主版本为 v{host_version}，你的客户端未上报版本号（可能过旧），请先更新游戏。",
+            f"版本对不上号！房主是 v{host_version}，你这边没报出版本号，快去更一下再上桌！",
         )
 
     try:
@@ -60,7 +60,7 @@ def check_version_match(
     except ValueError:
         return (
             False,
-            f"版本不匹配：房主版本为 v{host_version}，你的版本格式异常（{raw_cv}），请先更新游戏。",
+            f"版本对不上号！房主是 v{host_version}，你的版本号有点怪（{raw_cv}），快去更一下吧！",
         )
 
     try:
@@ -68,13 +68,13 @@ def check_version_match(
     except (TypeError, ValueError):
         return (
             False,
-            f"版本不匹配：房主版本为 v{norm_host}，你的版本为 v{norm_client}（缺少协议版本），请先更新游戏。",
+            f"版本对不上号！房主是 v{norm_host}，你还是 v{norm_client}（老协议），去更新就能一起玩！",
         )
 
     if norm_client != norm_host or parsed_proto != int(host_protocol):
         return (
             False,
-            f"版本不匹配：房主版本为 v{norm_host}，你的版本为 v{norm_client}，请先更新游戏。",
+            f"版本对不上号！房主是 v{norm_host}，你还是 v{norm_client}，快去更一下再上桌！",
         )
 
     return True, "ok"

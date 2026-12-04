@@ -1,4 +1,4 @@
-"""Heuristic AI driver supporting all 13 roles, 8 cards, and 4~11 player counts."""
+"""Heuristic AI driver supporting all 15 roles, 10 cards, and 4~13 player counts."""
 
 from __future__ import annotations
 
@@ -157,6 +157,12 @@ def find_pending_bot_action(
                 return target.player_id, {"type": "respond_dodge", "use_dodge": True}
             return None
 
+        if ptype == "aoe_respond":
+            target = engine._player_by_seat(prompt["target_seat"])
+            if target.is_bot:
+                return target.player_id, {"type": "respond_aoe", "use_card": True}
+            return None
+
         if ptype == "self_save":
             target = engine._player_by_seat(prompt["target_seat"])
             if target.is_bot:
@@ -221,6 +227,8 @@ def find_pending_bot_action(
         priority = {
             "dismantle": 1,
             "steal": 1,
+            "savage_assault": 1,
+            "arrow_barrage": 1,
             "strike": 2,
             "wine": 2,
             "crossbow": 3,
@@ -288,7 +296,64 @@ def find_pending_bot_action(
         if t_seat is not None:
             return cur.player_id, {"type": "play_dismantle", "card_id": dismantle["id"], "target_seat": t_seat}
 
+    # 2b. AOE Trick Cards (not usable while locked in Knight Duel)
+    if engine._active_dueling_knight_for(cur) is None:
+        savage = next((c for c in cur.hand if c["type"] == "savage_assault"), None)
+        if savage:
+            return cur.player_id, {"type": "play_savage_assault", "card_id": savage["id"]}
+        arrow = next((c for c in cur.hand if c["type"] == "arrow_barrage"), None)
+        if arrow:
+            return cur.player_id, {"type": "play_arrow_barrage", "card_id": arrow["id"]}
+
     # 3. Role active skills
+    if cur.role == "doctor" and not cur.doctor_skill_used:
+        rev_candidates = _apply_knight_duel_filter(
+            cur, [p for p in engine.players if p.seat != cur.seat and p.status in ("dead", "dying")], engine
+        )
+        if rev_candidates:
+            teammates = [p for p in rev_candidates if _is_teammate(cur, _known_role_for(cur, p.seat, engine))]
+            chosen = teammates[0] if teammates else (rev_candidates[0] if cur.hp <= 2 else None)
+            if chosen is not None:
+                return cur.player_id, {"type": "skill_doctor", "target_seat": chosen.seat}
+
+    if cur.role == "detective" and not cur.detective_skill_used:
+        det_candidates = _apply_knight_duel_filter(
+            cur,
+            [p for p in engine.players if p.seat != cur.seat and p.status in ("alive", "dying") and not p.revealed],
+            engine,
+        )
+        if det_candidates and (cur.hp <= 2 or rng.random() < 0.45):
+            chosen = rng.choice(det_candidates)
+            return cur.player_id, {"type": "skill_detective", "target_seat": chosen.seat}
+
+    if cur.role == "assassin" and not cur.assassin_skill_used:
+        ass_candidates = _apply_knight_duel_filter(
+            cur,
+            [p for p in engine.players if p.seat != cur.seat and p.status == "alive" and not p.revealed],
+            engine,
+        )
+        known_enemies = [
+            (p, _known_role_for(cur, p.seat, engine))
+            for p in ass_candidates
+            if _is_enemy(cur, _known_role_for(cur, p.seat, engine))
+        ]
+        if known_enemies:
+            known_enemies.sort(key=lambda pair: (0 if pair[1] == "mom" else 1, -pair[0].hp))
+            target_p, guess_r = known_enemies[0]
+            return cur.player_id, {
+                "type": "skill_assassin",
+                "target_seat": target_p.seat,
+                "guessed_role": guess_r,
+            }
+        if ass_candidates and cur.hp <= 1:
+            revealed_roles = {p.role for p in engine.players if p.revealed} | {"assassin"}
+            pool = [r for r in engine.settings.enabled_roles if r not in revealed_roles and ROLES[r]["faction"] != cur.faction]
+            if pool:
+                return cur.player_id, {
+                    "type": "skill_assassin",
+                    "target_seat": rng.choice(ass_candidates).seat,
+                    "guessed_role": rng.choice(pool),
+                }
     if cur.role == "reaper" and not cur.reaper_skill_used:
         one_hp_targets = _apply_knight_duel_filter(
             cur,

@@ -106,6 +106,8 @@ class DesktopControlApp:
         app.router.add_get("/", self._handle_index)
         app.router.add_static("/static", self.web_dir, show_index=False)
         app.router.add_get("/api/app/info", self._handle_app_info)
+        app.router.add_get("/api/settings/config", self._handle_get_config)
+        app.router.add_post("/api/settings/config", self._handle_save_config)
         app.router.add_post("/api/settings/mirror", self._handle_save_mirror)
         app.router.add_post("/api/update/check", self._handle_update_check)
         app.router.add_post("/api/update/download", self._handle_update_download)
@@ -151,9 +153,22 @@ class DesktopControlApp:
                 "frozen": is_frozen(),
                 "repo": GITHUB_REPO,
                 "mirror_prefix": cfg.get("github_mirror_prefix", ""),
+                "config": cfg,
                 "data_dir": str(get_user_data_dir()),
             }
         )
+
+    async def _handle_get_config(self, _request: web.Request) -> web.Response:
+        return web.json_response({"ok": True, "config": load_user_config()})
+
+    async def _handle_save_config(self, request: web.Request) -> web.Response:
+        try:
+            body = await request.json()
+        except Exception:
+            body = {}
+        payload = body.get("config") if isinstance(body.get("config"), dict) else body
+        cfg = save_user_config(payload if isinstance(payload, dict) else {})
+        return web.json_response({"ok": True, "config": cfg})
 
     async def _handle_save_mirror(self, request: web.Request) -> web.Response:
         try:
@@ -282,7 +297,7 @@ class DesktopControlApp:
                     APP_VERSION,
                     PROTOCOL_VERSION,
                 )
-                ver_tip = "版本一致" if matched else f"版本不一致（本机 v{APP_VERSION}）"
+                ver_tip = "版本一致，放心开黑" if matched else f"版本对不上（你是 v{APP_VERSION}）"
                 return web.json_response(
                     {
                         "ok": True,
@@ -290,22 +305,22 @@ class DesktopControlApp:
                         "host_version": host_ver,
                         "version_matched": matched,
                         "detail": (
-                            f"TCP 协议直连成功！房主版本 v{host_ver}（{ver_tip}），"
-                            f"参赛 {data.get('players', 0)}/{data.get('max_players', 6)} · 旁观 {data.get('spectators', 0)}。"
+                            f"通了！房主是 v{host_ver}（{ver_tip}），"
+                            f"桌上 {data.get('players', 0)}/{data.get('max_players', 6)} 人 · 围观 {data.get('spectators', 0)} 人。"
                         ),
                     }
                 )
             return web.json_response(
-                {"ok": False, "ws_url": ws_url, "detail": "目标端口响应异常，非 KillMom 房间。"}
+                {"ok": False, "ws_url": ws_url, "detail": "这个端口不是 KillMom 房间，再核对下地址吧！"}
             )
         except socket.gaierror:
-            return web.json_response({"ok": False, "ws_url": ws_url, "detail": f"域名无法解析：{host}"})
+            return web.json_response({"ok": False, "ws_url": ws_url, "detail": f"找不到这个地址：{host}"})
         except asyncio.TimeoutError:
             return web.json_response(
                 {
                     "ok": False,
                     "ws_url": ws_url,
-                    "detail": f"连接 {host}:{port} 超时。请检查：1）房主是否已点“创建房间”；2）樱花映射是否选了 TCP 隧道且端口一致。",
+                    "detail": f"连 {host}:{port} 超时啦！看看房主开桌没，樱花映射是不是选了 TCP 隧道。",
                 }
             )
         except OSError as exc:
@@ -313,7 +328,7 @@ class DesktopControlApp:
                 {
                     "ok": False,
                     "ws_url": ws_url,
-                    "detail": f"无法连接到 {host}:{port}（{exc}）。请确认房主已创建房间且隧道已启动。",
+                    "detail": f"连不上 {host}:{port}（{exc}）。喊房主确认开桌且隧道亮灯了吧！",
                 }
             )
         except Exception as exc:

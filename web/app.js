@@ -23,6 +23,16 @@ import {
   saveMirrorPrefix,
   startUpdateDownload,
 } from "./platform.js";
+import {
+  MIRROR_PRESETS,
+  formatKeyLabel,
+  getSettings,
+  initClientSettings,
+  resetClientSettings,
+  subscribeSettings,
+  updateClientSettings,
+  validateNickname,
+} from "./settings.js";
 
 function esc(str) {
   return String(str ?? "")
@@ -41,11 +51,15 @@ const screens = {
 };
 
 function showScreen(name) {
+  state.currentScreen = name;
   Object.entries(screens).forEach(([k, el]) => {
     el.classList.toggle("hidden", k !== name);
   });
   if (inputMgr) {
     inputMgr.updateJoystickVisibility(name === "game");
+  }
+  if (vfx) {
+    vfx.setTableActive(name === "game", state.game?.current_seat || null);
   }
 }
 
@@ -77,6 +91,7 @@ const state = {
   speakingTimers: new Map(),
   guardTargetSeat: null,
   crossbowState: null,
+  assassinTargetSeat: null,
   loyalistConfirmOpen: false,
   cutinTimer: null,
   selfDeathTimer: null,
@@ -85,6 +100,10 @@ const state = {
   latestReleaseInfo: null,
   updatePollTimer: null,
   pendingJoinMeta: null,
+  pendingNickAction: null,
+  resetConfirmArmed: false,
+  resetConfirmTimer: null,
+  capturingKeyField: null,
   currentScreen: "connect",
 };
 
@@ -103,16 +122,17 @@ const voice = new VoiceChat(
     }
     const pill = $("ptt-pill");
     const touchBtn = $("btn-touch-ptt");
+    const pttKey = formatKeyLabel(getSettings().key_ptt);
     if (isTalking) {
-      pill.textContent = "正在语音中 (松开 V 闭麦)";
+      pill.textContent = `正在喊麦中 (松开 ${pttKey} 闭麦)`;
       pill.classList.add("green");
       touchBtn?.classList.add("talking");
-      if (touchBtn) touchBtn.textContent = "正在语音…";
+      if (touchBtn) touchBtn.textContent = "正在喊麦…";
     } else {
-      pill.textContent = "按住 V 开麦说话";
+      pill.textContent = `按住 ${pttKey} 开麦`;
       pill.classList.remove("green");
       touchBtn?.classList.remove("talking");
-      if (touchBtn) touchBtn.textContent = "按住说话";
+      if (touchBtn) touchBtn.textContent = "按住喊麦";
     }
     if (state.you) {
       const voiceSlot = state.you.is_spectator
@@ -162,8 +182,24 @@ const inputMgr = new InputManager({
   },
   onNavigateHorizontal: (dir) => handleJoystickNavigate(dir),
   onConfirmFocused: () => handleJoystickConfirm(),
+  onEndTurn: () => {
+    const endBtn = $("btn-end-turn");
+    if (state.currentScreen === "game" && endBtn && !endBtn.classList.contains("hidden") && !endBtn.disabled) {
+      endBtn.click();
+    }
+  },
 });
 inputMgr.init();
+
+["pointerdown", "keydown"].forEach((evName) => {
+  window.addEventListener(
+    evName,
+    () => {
+      sound.unlockFromGesture();
+    },
+    { once: true, passive: true }
+  );
+});
 
 function handleJoystickNavigate(dir) {
   const g = state.game;
@@ -282,6 +318,13 @@ function getSeatStagePos(seat) {
 function ensureVfx() {
   if (!vfx) {
     vfx = new VFXCanvas($("vfx-canvas"), getSeatStagePos, { isAndroid: platformInfo.isAndroid });
+    const cfg = getSettings();
+    vfx.applyGraphicsSettings({
+      quality: cfg.graphics_quality,
+      fpsLimit: cfg.fps_limit,
+      shakeIntensity: cfg.shake_intensity,
+    });
+    vfx.setTableActive(state.currentScreen === "game", state.game?.current_seat || null);
   }
 }
 
@@ -308,26 +351,199 @@ bindLifecycle({
 // Platform initialization & Update Controls
 // ------------------------------------------------------------------
 
+function applyAllClientSettings(cfg) {
+  document.body.classList.remove("quality-low", "quality-medium", "quality-high");
+  document.body.classList.add(`quality-${cfg.graphics_quality || "high"}`);
+  document.documentElement.style.setProperty("--shake-scale", String((cfg.shake_intensity ?? 100) / 100));
+
+  sound.applySettings(cfg);
+  inputMgr.applySettings(cfg);
+  if (vfx) {
+    vfx.applyGraphicsSettings({
+      quality: cfg.graphics_quality,
+      fpsLimit: cfg.fps_limit,
+      shakeIntensity: cfg.shake_intensity,
+    });
+  }
+
+  // Sync top nameplate & nickname fields without overwriting mid-edit focus
+  const nick = (cfg.nickname || "").trim();
+  if ($("input-nickname") && document.activeElement !== $("input-nickname")) {
+    $("input-nickname").value = nick;
+  }
+  if ($("set-nickname") && document.activeElement !== $("set-nickname")) {
+    $("set-nickname").value = nick;
+  }
+  if ($("nameplate-text")) {
+    $("nameplate-text").textContent = nick ? `大名：${nick}` : "未起名 · 点这里报上大名";
+  }
+  if ($("set-nick-badge")) {
+    const check = validateNickname(nick);
+    $("set-nick-badge").textContent = check.ok ? "有效" : "待填写";
+    $("set-nick-badge").className = `pill ${check.ok ? "green" : ""}`;
+  }
+
+  // Sync mirror & update modal field
+  if ($("input-mirror-prefix") && document.activeElement !== $("input-mirror-prefix")) {
+    $("input-mirror-prefix").value = cfg.github_mirror_prefix || "";
+  }
+  platformInfo.mirrorPrefix = cfg.github_mirror_prefix || "";
+
+  // Sync quick header buttons
+  const muteLabel = cfg.muted ? "声音：静音" : "声音：开";
+  if ($("btn-mute-sfx")) $("btn-mute-sfx").textContent = muteLabel;
+  if ($("btn-game-mute")) $("btn-game-mute").textContent = muteLabel;
+  if ($("ptt-pill") && !voice.transmitting) {
+    $("ptt-pill").textContent = `按住 ${formatKeyLabel(cfg.key_ptt)} 开麦`;
+  }
+  if ($("btn-toggle-joystick")) {
+    const modeLabelMap = { off: "关", fixed: "固定", floating: "浮动", auto: inputMgr.joystickEnabled ? "开" : "关" };
+    $("btn-toggle-joystick").textContent = `摇杆：${modeLabelMap[cfg.joystick_mode] || "自动"}`;
+  }
+
+  syncSettingsModalUI(cfg);
+}
+
+function syncSettingsModalUI(cfg) {
+  if (!$("settings-modal")) return;
+  const presetEl = $("set-mirror-preset");
+  const customMirrorEl = $("set-mirror-custom");
+  if (presetEl && customMirrorEl) {
+    const match = MIRROR_PRESETS.find((p) => p.value !== "__custom__" && p.value === (cfg.github_mirror_prefix || ""));
+    presetEl.value = match ? match.value : "__custom__";
+    if (document.activeElement !== customMirrorEl) {
+      customMirrorEl.value = cfg.github_mirror_prefix || "";
+    }
+  }
+
+  document.querySelectorAll("[data-quality]").forEach((b) => {
+    b.classList.toggle("active", b.getAttribute("data-quality") === cfg.graphics_quality);
+  });
+  document.querySelectorAll("[data-fps]").forEach((b) => {
+    b.classList.toggle("active", Number(b.getAttribute("data-fps")) === Number(cfg.fps_limit));
+  });
+  if ($("set-shake-slider")) {
+    $("set-shake-slider").value = cfg.shake_intensity;
+    $("set-shake-val").textContent = `${cfg.shake_intensity}%`;
+  }
+
+  const setMuteBtn = $("btn-set-mute-toggle");
+  if (setMuteBtn) {
+    setMuteBtn.textContent = cfg.muted ? "声音：已一键静音" : "声音：开启中";
+    setMuteBtn.className = `btn btn-sm ${cfg.muted ? "btn-danger" : "btn-success"}`;
+  }
+  if ($("set-master-vol")) {
+    $("set-master-vol").value = cfg.master_volume;
+    $("set-master-val").textContent = `${cfg.master_volume}%`;
+  }
+  if ($("set-bgm-vol")) {
+    $("set-bgm-vol").value = cfg.bgm_volume;
+    $("set-bgm-val").textContent = `${cfg.bgm_volume}%`;
+  }
+  if ($("set-sfx-vol")) {
+    $("set-sfx-vol").value = cfg.sfx_volume;
+    $("set-sfx-val").textContent = `${cfg.sfx_volume}%`;
+  }
+  if ($("set-bgm-chk")) $("set-bgm-chk").checked = Boolean(cfg.bgm_enabled);
+  if ($("set-sfx-chk")) $("set-sfx-chk").checked = Boolean(cfg.sfx_enabled);
+
+  if ($("set-pc-sens")) {
+    $("set-pc-sens").value = cfg.pc_sensitivity;
+    $("set-pc-sens-val").textContent = `${cfg.pc_sensitivity}%`;
+  }
+  document.querySelectorAll("[data-keybind]").forEach((b) => {
+    const field = b.getAttribute("data-keybind");
+    const capturing = state.capturingKeyField === field;
+    b.classList.toggle("capturing", capturing);
+    b.textContent = capturing ? "请按键…" : formatKeyLabel(cfg[field]);
+  });
+
+  document.querySelectorAll("[data-joy-mode]").forEach((b) => {
+    b.classList.toggle("active", b.getAttribute("data-joy-mode") === cfg.joystick_mode);
+  });
+  if ($("set-joy-size")) {
+    $("set-joy-size").value = cfg.joystick_size;
+    $("set-joy-size-val").textContent = `${cfg.joystick_size}%`;
+  }
+  if ($("set-joy-opacity")) {
+    $("set-joy-opacity").value = cfg.joystick_opacity;
+    $("set-joy-opacity-val").textContent = `${cfg.joystick_opacity}%`;
+  }
+  if ($("set-haptic-chk")) $("set-haptic-chk").checked = Boolean(cfg.haptic_enabled);
+}
+
+function initMirrorPresetSelect() {
+  const sel = $("set-mirror-preset");
+  if (!sel) return;
+  sel.innerHTML = MIRROR_PRESETS.map((p) => `<option value="${esc(p.value)}">${esc(p.label)}</option>`).join("");
+}
+
+function openSettingsModal(defaultTab = "general") {
+  state.resetConfirmArmed = false;
+  if ($("btn-set-reset")) $("btn-set-reset").textContent = "恢复默认";
+  switchSettingsTab(defaultTab);
+  syncSettingsModalUI(getSettings());
+  $("settings-modal").classList.remove("hidden");
+}
+
+function switchSettingsTab(tabName) {
+  document.querySelectorAll("[data-settings-tab]").forEach((b) => {
+    b.classList.toggle("active", b.getAttribute("data-settings-tab") === tabName);
+  });
+  document.querySelectorAll("[data-settings-pane]").forEach((p) => {
+    p.classList.toggle("hidden", p.getAttribute("data-settings-pane") !== tabName);
+  });
+}
+
+function requireNicknameAndRun(actionFn) {
+  const raw = $("input-nickname").value;
+  const check = validateNickname(raw);
+  if (check.ok) {
+    $("input-nickname").value = check.clean;
+    updateClientSettings({ nickname: check.clean }, platformInfo);
+    actionFn(check.clean);
+    return;
+  }
+
+  state.pendingNickAction = actionFn;
+  const row = $("nick-row-wrap");
+  if (row) {
+    row.classList.remove("nick-shake");
+    void row.offsetWidth;
+    row.classList.add("nick-shake");
+  }
+  $("nick-modal-input").value = check.clean;
+  $("nick-modal-err").textContent = check.reason;
+  $("nick-modal-err").classList.remove("hidden");
+  $("nickname-modal").classList.remove("hidden");
+  setTimeout(() => $("nick-modal-input")?.focus(), 40);
+}
+
 async function bootstrapApp() {
   await initPlatformInfo();
   document.body.classList.toggle("platform-android", platformInfo.isAndroid);
   document.body.classList.toggle("platform-pc", !platformInfo.isAndroid);
   connectLocalHeartbeat();
 
+  initMirrorPresetSelect();
+  subscribeSettings(applyAllClientSettings);
+  const cfg = await initClientSettings(platformInfo);
+
   const verText = `版本 v${platformInfo.appVersion} · ${platformInfo.isAndroid ? "Android端" : "PC端"}`;
   $("app-version-pill").textContent = verText;
   $("upd-cur-ver").textContent = `v${platformInfo.appVersion}`;
-  $("input-mirror-prefix").value = platformInfo.mirrorPrefix || "";
+  if ($("set-version-info")) {
+    $("set-version-info").textContent = `当前 ${verText} · 协议 v${platformInfo.protocolVersion}`;
+  }
 
   if (platformInfo.isAndroid) {
     $("host-connect-box").classList.add("hidden");
     $("connect-grid").classList.add("android-single");
     $("join-box-desc").innerHTML =
-      "手机端请加入 <strong>PC 房主</strong> 开启的房间（推荐 PC 开启“旁观者托管开房”+ 樱花映射 TCP 隧道，输入 <strong>节点域名:端口</strong> 即可低延迟直连）。";
-    inputMgr.setJoystickEnabled(true);
-    $("btn-toggle-joystick").textContent = "虚拟摇杆：开";
+      "手机端请蹭 <strong>PC 房主</strong> 开的局（推荐 PC 开“只开房当裁判”+ 樱花映射 TCP 隧道，贴上<strong>地址:端口</strong>就能丝滑直连）。";
   }
 
+  applyAllClientSettings(cfg);
   silentStartupUpdateCheck();
 }
 
@@ -337,7 +553,7 @@ async function silentStartupUpdateCheck() {
     state.latestReleaseInfo = res;
     if (res.ok && res.has_update) {
       $("update-dot")?.classList.remove("hidden");
-      showToast(`发现新版本 v${res.latest_version}，可点击左上角“检查更新”升级。`);
+      showToast(`有新版本 v${res.latest_version} 啦，点左上角“瞄一眼新版”去升级！`);
     }
   } catch (_) {}
 }
@@ -355,7 +571,7 @@ function openUpdateModal(autoCheck = true) {
 }
 
 async function runManualUpdateCheck() {
-  $("upd-message").textContent = "正在连接 GitHub Releases 检查最新版本…";
+  $("upd-message").textContent = "正在去 GitHub 瞄一眼有没有新版…";
   $("upd-btn-state")?.remove?.();
   $("btn-upd-download").classList.add("hidden");
   $("btn-upd-apply").classList.add("hidden");
@@ -372,8 +588,8 @@ function renderUpdateCheckResult(res) {
   const notesEl = $("upd-notes");
 
   if (!res.ok) {
-    $("upd-latest-ver").textContent = "检查失败";
-    $("upd-message").textContent = res.error || "无法获取版本信息，请检查网络或配置加速镜像。";
+    $("upd-latest-ver").textContent = "没连上";
+    $("upd-message").textContent = res.error || "这会儿连不上 GitHub，在设置里换个加速镜像试试？";
     notesEl.classList.add("hidden");
     dlBtn.classList.add("hidden");
     applyBtn.classList.add("hidden");
@@ -391,15 +607,15 @@ function renderUpdateCheckResult(res) {
   if (res.has_update) {
     $("update-dot")?.classList.remove("hidden");
     if (res.asset) {
-      $("upd-message").textContent = `发现新版本 v${res.latest_version}（安装包：${res.asset.name}）`;
+      $("upd-message").textContent = `发现新版 v${res.latest_version}！（包名：${res.asset.name}）`;
       dlBtn.classList.remove("hidden");
     } else {
-      $("upd-message").textContent = `发现新版本 v${res.latest_version}，但当前 Release 未匹配到本平台安装包，请前往 GitHub Releases 页面手动下载。`;
+      $("upd-message").textContent = `发现新版 v${res.latest_version}，但没匹配到这个平台的包，去 GitHub 页面手动下载吧！`;
       dlBtn.classList.add("hidden");
     }
   } else {
     $("update-dot")?.classList.add("hidden");
-    $("upd-message").textContent = `当前已是最新版本（v${platformInfo.appVersion}）。`;
+    $("upd-message").textContent = `已经是最新版啦（v${platformInfo.appVersion}），放心开黑！`;
     dlBtn.classList.add("hidden");
   }
 }
@@ -422,13 +638,13 @@ function pollUpdateDownload() {
     if (st.status === "ready") {
       clearInterval(state.updatePollTimer);
       state.updatePollTimer = null;
-      $("upd-message").textContent = "更新包下载完成！点击“立即安装并重启”完成更新。";
+      $("upd-message").textContent = "下好啦！点“装上并重启！”马上体验最新版。";
       $("btn-upd-download").classList.add("hidden");
       $("btn-upd-apply").classList.remove("hidden");
     } else if (st.status === "error") {
       clearInterval(state.updatePollTimer);
       state.updatePollTimer = null;
-      $("upd-message").textContent = st.error || "下载更新包失败，可尝试配置 GitHub 加速镜像后重试。";
+      $("upd-message").textContent = st.error || "下载半路断了，换个加速镜像再试一下？";
       $("btn-upd-download").disabled = false;
     }
   }, 350);
@@ -441,9 +657,10 @@ $("btn-upd-check").addEventListener("click", () => runManualUpdateCheck());
 
 $("btn-save-mirror").addEventListener("click", async () => {
   const mirror = $("input-mirror-prefix").value.trim();
+  updateClientSettings({ github_mirror_prefix: mirror }, platformInfo);
   const res = await saveMirrorPrefix(mirror);
   if (res.ok) {
-    showToast("镜像设置已保存。");
+    showToast("好嘞，镜像地址已经记下来了！");
   }
 });
 
@@ -453,7 +670,7 @@ $("btn-upd-download").addEventListener("click", async () => {
   const mirror = $("input-mirror-prefix").value.trim();
   $("btn-upd-download").disabled = true;
   $("upd-progress-wrap").classList.remove("hidden");
-  $("upd-message").textContent = `正在下载 ${asset.name}…`;
+  $("upd-message").textContent = `正在疯狂拉取 ${asset.name}…`;
   await startUpdateDownload(asset.download_url, asset.name, mirror);
   pollUpdateDownload();
 });
@@ -461,10 +678,10 @@ $("btn-upd-download").addEventListener("click", async () => {
 $("btn-upd-apply").addEventListener("click", async () => {
   const res = await applyDownloadedUpdate();
   if (!res.ok) {
-    showToast(res.error || "无法启动安装程序。", true);
+    showToast(res.error || "没调起安装器，请再试一次。", true);
     return;
   }
-  showToast(res.message || "正在安装更新，游戏将自动重启…");
+  showToast(res.message || "马上装完重启，稍等两秒…");
 });
 
 $("btn-vm-close").addEventListener("click", () => {
@@ -476,10 +693,9 @@ $("btn-vm-update").addEventListener("click", () => {
 });
 
 $("btn-toggle-joystick").addEventListener("click", () => {
-  const next = !inputMgr.joystickEnabled;
-  inputMgr.setJoystickEnabled(next);
-  inputMgr.updateJoystickVisibility(true);
-  $("btn-toggle-joystick").textContent = `虚拟摇杆：${next ? "开" : "关"}`;
+  const cur = getSettings().joystick_mode;
+  const nextMode = cur === "off" ? (platformInfo.isAndroid ? "fixed" : "auto") : "off";
+  updateClientSettings({ joystick_mode: nextMode }, platformInfo);
 });
 
 // ------------------------------------------------------------------
@@ -529,7 +745,7 @@ function connectToRoom(rawAddr, nickname, { asSpectator = false, spectatorHost =
         voice.handleIncomingFrame(buf);
       },
       onError: (errText) => {
-        showToast(errText || "连接房间失败，请点击“测试连通性”排查地址与端口。", true);
+        showToast(errText || "连不上房主啦，点一下“测测通不通”看看端口开没开。", true);
       },
       onClose: () => {
         if (state.transport === transport) {
@@ -538,10 +754,12 @@ function connectToRoom(rawAddr, nickname, { asSpectator = false, spectatorHost =
           state.lobby = null;
           state.game = null;
           state.targetMode = null;
+          state.crossbowState = null;
+          state.assassinTargetSeat = null;
           state.hoveredCardType = null;
           $("prompt-modal").classList.add("hidden");
           showScreen("connect");
-          showToast("已与房间断开连接。");
+          showToast("哎呀，和房主走散了，检查下网络再连吧。", true);
         }
       },
     });
@@ -630,6 +848,12 @@ function triggerCameraPunch(heavy = false) {
 
 function triggerSeatJuice(seat, juiceClass = "juice-bounce") {
   if (!seat) return;
+  if (vfx) {
+    vfx.triggerSeatSpring(seat, juiceClass === "hit-flash" ? 1.35 : 0.9);
+  }
+  if (juiceClass === "hit-flash") {
+    inputMgr.haptic(22);
+  }
   const pod = document.querySelector(`[data-seat-pod="${seat}"]`);
   if (!pod) return;
   pod.classList.remove("juice-bounce", "hit-flash");
@@ -838,10 +1062,25 @@ function processNewEvents(events) {
       spawnSeatPlayedCard(evt.source_seat, "dismantle");
       triggerSeatJuice(evt.source_seat, "juice-bounce");
       spawnFloatText(evt.target_seat, "被拆牌!", "#fb923c");
+    } else if (evt.type === "card_savage_assault") {
+      spawnSeatPlayedCard(evt.source_seat, "savage_assault");
+      triggerCameraPunch(true);
+      triggerSeatJuice(evt.source_seat, "juice-bounce");
+      showCutIn(getCardSvg("savage_assault"), "锦囊 · 南蛮入侵", `${seatName(evt.source_seat)} 发起全场冲锋！`, "#f59e0b");
+    } else if (evt.type === "card_arrow_barrage") {
+      spawnSeatPlayedCard(evt.source_seat, "arrow_barrage");
+      triggerCameraPunch(true);
+      triggerSeatJuice(evt.source_seat, "juice-bounce");
+      showCutIn(getCardSvg("arrow_barrage"), "锦囊 · 万箭齐发", `${seatName(evt.source_seat)} 齐射箭雨！`, "#38bdf8");
+    } else if (evt.type === "card_aoe_defend") {
+      spawnSeatPlayedCard(evt.seat, evt.card_needed || "strike");
+      triggerSeatJuice(evt.seat, "juice-bounce");
+      spawnFloatText(evt.seat, "挡住!", "#38bdf8");
     } else if (evt.type === "damage") {
       triggerCameraPunch(false);
       triggerSeatJuice(evt.target_seat, "hit-flash");
-      spawnFloatText(evt.target_seat, `-${evt.amount}♥`, "#ff4757");
+      const maxNote = evt.reduce_max_hp ? ` (-${evt.reduce_max_hp}上限)` : "";
+      spawnFloatText(evt.target_seat, `-${evt.amount}♥${maxNote}`, "#ff4757");
     } else if (evt.type === "player_dead") {
       triggerCameraPunch(true);
       triggerSeatJuice(evt.seat, "hit-flash");
@@ -869,6 +1108,22 @@ function processNewEvents(events) {
     } else if (evt.type === "skill_knight") {
       triggerSeatJuice(evt.source_seat, "juice-bounce");
       showCutIn(getRoleSvg("knight"), "骑士 · 骑士决斗", `${seatName(evt.source_seat)} 锁定 ${seatName(evt.target_seat)} 展开决斗`, "#38bdf8");
+    } else if (evt.type === "skill_doctor") {
+      triggerSeatJuice(evt.source_seat, "juice-bounce");
+      triggerSeatJuice(evt.target_seat, "juice-bounce");
+      spawnFloatText(evt.target_seat, `起死回生 +${evt.hp || 1}♥`, "#10b981");
+      showCutIn(getRoleSvg("doctor"), "医生 · 起死回生", `${seatName(evt.source_seat)} 救活了 ${seatName(evt.target_seat)}`, "#10b981");
+    } else if (evt.type === "skill_detective") {
+      triggerSeatJuice(evt.source_seat, "juice-bounce");
+      showCutIn(getRoleSvg("detective"), "侦探 · 真相大白", `${seatName(evt.source_seat)} 查明并公开 ${seatName(evt.target_seat)} 身份`, "#60a5fa");
+    } else if (evt.type === "skill_assassin_hit") {
+      triggerCameraPunch(true);
+      triggerSeatJuice(evt.source_seat, "juice-bounce");
+      triggerSeatJuice(evt.target_seat, "hit-flash");
+      showCutIn(getRoleSvg("assassin"), "刺客 · 精准刺杀命中", `${seatName(evt.source_seat)} 猜中 ${seatName(evt.target_seat)} 身份！`, "#ff2e4c");
+    } else if (evt.type === "skill_assassin_miss") {
+      triggerSeatJuice(evt.source_seat, "juice-bounce");
+      showCutIn(getRoleSvg("assassin"), "刺客 · 猜错失效", `${seatName(evt.source_seat)} 刺杀判断失误，身份已暴露`, "#ff6b81");
     } else if (evt.type === "skill_killer") {
       triggerCameraPunch(true);
       triggerSeatJuice(evt.source_seat, "juice-bounce");
@@ -897,61 +1152,254 @@ function processNewEvents(events) {
 }
 
 // ------------------------------------------------------------------
-// Connect Screen Actions
+// Connect Screen, Mandatory Nickname Gate & 4-Tab Settings Controls
 // ------------------------------------------------------------------
 
-$("btn-create-room").addEventListener("click", async () => {
-  if (platformInfo.isAndroid) {
-    return showToast("手机端不便端口映射，请使用“加入好友房间”连接 PC 房主。", true);
-  }
-  const nick = $("input-nickname").value.trim();
-  const port = parseInt($("input-host-port").value, 10) || 25678;
-  const spectatorHost = Boolean($("chk-spectator-host").checked);
-  if (!nick) return showToast("请先输入临时昵称。", true);
+$("input-nickname")?.addEventListener("change", () => {
+  const clean = $("input-nickname").value.trim().slice(0, 16);
+  updateClientSettings({ nickname: clean }, platformInfo);
+});
 
-  try {
-    const resp = await fetch("/api/host/start", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ port }),
-    });
-    const data = await resp.json();
-    if (!resp.ok || !data.ok) {
-      return showToast(data.error || "开启房间失败。", true);
+$("btn-nameplate-edit")?.addEventListener("click", () => {
+  state.pendingNickAction = null;
+  const check = validateNickname($("input-nickname").value);
+  $("nick-modal-input").value = check.clean;
+  $("nick-modal-err").classList.add("hidden");
+  $("nickname-modal").classList.remove("hidden");
+  setTimeout(() => $("nick-modal-input")?.focus(), 40);
+});
+
+function submitNicknameGate() {
+  const check = validateNickname($("nick-modal-input").value);
+  if (!check.ok) {
+    $("nick-modal-err").textContent = check.reason;
+    $("nick-modal-err").classList.remove("hidden");
+    const card = $("nickname-modal-card");
+    if (card) {
+      card.classList.remove("nick-shake");
+      void card.offsetWidth;
+      card.classList.add("nick-shake");
     }
-    state.hosting = true;
-    connectToRoom(`127.0.0.1:${data.port}`, nick, {
-      asSpectator: spectatorHost,
-      spectatorHost,
-    });
-  } catch {
-    connectToRoom(`${location.hostname}:${port}`, nick, {
-      asSpectator: spectatorHost,
-      spectatorHost,
-    });
+    return;
   }
+  $("nick-modal-err").classList.add("hidden");
+  $("input-nickname").value = check.clean;
+  updateClientSettings({ nickname: check.clean }, platformInfo);
+  $("nickname-modal").classList.add("hidden");
+  inputMgr.haptic(14);
+  const pending = state.pendingNickAction;
+  state.pendingNickAction = null;
+  if (typeof pending === "function") {
+    pending(check.clean);
+  }
+}
+
+$("btn-nick-confirm")?.addEventListener("click", submitNicknameGate);
+$("btn-nick-cancel")?.addEventListener("click", () => {
+  state.pendingNickAction = null;
+  $("nickname-modal").classList.add("hidden");
+});
+$("nick-modal-input")?.addEventListener("keydown", (e) => {
+  if (e.key === "Enter") {
+    e.preventDefault();
+    submitNicknameGate();
+  }
+});
+
+// Unified 4-Tab Settings Modal Wiring
+[$("btn-open-settings"), $("btn-lobby-settings"), $("btn-game-settings")].forEach((btn) => {
+  btn?.addEventListener("click", () => openSettingsModal("general"));
+});
+$("btn-set-close")?.addEventListener("click", () => {
+  state.capturingKeyField = null;
+  $("settings-modal").classList.add("hidden");
+});
+document.querySelectorAll("[data-settings-tab]").forEach((btn) => {
+  btn.addEventListener("click", () => switchSettingsTab(btn.getAttribute("data-settings-tab")));
+});
+
+$("set-nickname")?.addEventListener("input", () => {
+  const clean = $("set-nickname").value.trim().slice(0, 16);
+  updateClientSettings({ nickname: clean }, platformInfo);
+});
+$("set-mirror-preset")?.addEventListener("change", () => {
+  const val = $("set-mirror-preset").value;
+  if (val !== "__custom__") {
+    updateClientSettings({ github_mirror_prefix: val }, platformInfo);
+    saveMirrorPrefix(val).catch(() => {});
+  } else {
+    $("set-mirror-custom")?.focus();
+  }
+});
+$("set-mirror-custom")?.addEventListener("change", () => {
+  const val = $("set-mirror-custom").value.trim();
+  updateClientSettings({ github_mirror_prefix: val }, platformInfo);
+  saveMirrorPrefix(val).catch(() => {});
+});
+$("btn-set-check-update")?.addEventListener("click", () => {
+  $("settings-modal").classList.add("hidden");
+  openUpdateModal(true);
+});
+
+document.querySelectorAll("[data-quality]").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    updateClientSettings({ graphics_quality: btn.getAttribute("data-quality") }, platformInfo);
+    inputMgr.haptic(12);
+  });
+});
+document.querySelectorAll("[data-fps]").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    updateClientSettings({ fps_limit: Number(btn.getAttribute("data-fps")) }, platformInfo);
+  });
+});
+$("set-shake-slider")?.addEventListener("input", () => {
+  updateClientSettings({ shake_intensity: Number($("set-shake-slider").value) }, platformInfo);
+});
+$("set-shake-slider")?.addEventListener("change", () => {
+  if (state.currentScreen === "game") triggerShake();
+});
+
+$("btn-set-mute-toggle")?.addEventListener("click", () => toggleMute());
+$("set-bgm-chk")?.addEventListener("change", () => {
+  updateClientSettings({ bgm_enabled: $("set-bgm-chk").checked }, platformInfo);
+});
+$("set-sfx-chk")?.addEventListener("change", () => {
+  updateClientSettings({ sfx_enabled: $("set-sfx-chk").checked }, platformInfo);
+});
+
+const bindVolSlider = (id, key, channel) => {
+  const el = $(id);
+  if (!el) return;
+  el.addEventListener("input", () => {
+    updateClientSettings({ [key]: Number(el.value), muted: false }, platformInfo);
+  });
+  el.addEventListener("change", () => sound.playPreviewTone(channel));
+  el.addEventListener("pointerup", () => sound.playPreviewTone(channel));
+};
+bindVolSlider("set-master-vol", "master_volume", "sfx");
+bindVolSlider("set-bgm-vol", "bgm_volume", "bgm");
+bindVolSlider("set-sfx-vol", "sfx_volume", "sfx");
+
+$("set-pc-sens")?.addEventListener("input", () => {
+  updateClientSettings({ pc_sensitivity: Number($("set-pc-sens").value) }, platformInfo);
+});
+document.querySelectorAll("[data-keybind]").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    const field = btn.getAttribute("data-keybind");
+    state.capturingKeyField = state.capturingKeyField === field ? null : field;
+    document.body.dataset.capturingKey = state.capturingKeyField ? "1" : "0";
+    syncSettingsModalUI(getSettings());
+  });
+});
+window.addEventListener("keydown", (e) => {
+  if (!state.capturingKeyField) return;
+  e.preventDefault();
+  e.stopPropagation();
+  const field = state.capturingKeyField;
+  state.capturingKeyField = null;
+  document.body.dataset.capturingKey = "0";
+  const newKey = e.key;
+  const cur = getSettings();
+  const otherField = ["key_ptt", "key_confirm", "key_cancel", "key_end_turn"].find(
+    (k) => k !== field && String(cur[k]).toLowerCase() === String(newKey).toLowerCase()
+  );
+  if (otherField) {
+    showToast(`这个键已经绑给别的功能啦，换个键试试！`, true);
+    syncSettingsModalUI(cur);
+    return;
+  }
+  updateClientSettings({ [field]: newKey }, platformInfo);
+  sound.playPreviewTone("sfx");
+});
+
+document.querySelectorAll("[data-joy-mode]").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    updateClientSettings({ joystick_mode: btn.getAttribute("data-joy-mode") }, platformInfo);
+    inputMgr.haptic(12);
+  });
+});
+$("set-joy-size")?.addEventListener("input", () => {
+  updateClientSettings({ joystick_size: Number($("set-joy-size").value) }, platformInfo);
+});
+$("set-joy-opacity")?.addEventListener("input", () => {
+  updateClientSettings({ joystick_opacity: Number($("set-joy-opacity").value) }, platformInfo);
+});
+$("set-haptic-chk")?.addEventListener("change", () => {
+  updateClientSettings({ haptic_enabled: $("set-haptic-chk").checked }, platformInfo);
+  if ($("set-haptic-chk").checked) inputMgr.haptic(20);
+});
+
+$("btn-set-reset")?.addEventListener("click", () => {
+  const btn = $("btn-set-reset");
+  if (!state.resetConfirmArmed) {
+    state.resetConfirmArmed = true;
+    btn.textContent = "确定重置？再点一次！";
+    clearTimeout(state.resetConfirmTimer);
+    state.resetConfirmTimer = setTimeout(() => {
+      state.resetConfirmArmed = false;
+      btn.textContent = "恢复默认";
+    }, 3200);
+    return;
+  }
+  clearTimeout(state.resetConfirmTimer);
+  state.resetConfirmArmed = false;
+  btn.textContent = "恢复默认";
+  resetClientSettings(platformInfo, true);
+  sound.playPreviewTone("sfx");
+  showToast("全部设置已恢复默认！", false);
+});
+
+$("btn-create-room").addEventListener("click", () => {
+  if (platformInfo.isAndroid) {
+    return showToast("手机端不便开内网穿透，点下面“去蹭好友的局”连电脑房主最快！", true);
+  }
+  requireNicknameAndRun(async (nick) => {
+    const port = parseInt($("input-host-port").value, 10) || 25678;
+    const spectatorHost = Boolean($("chk-spectator-host").checked);
+    try {
+      const resp = await fetch("/api/host/start", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ port }),
+      });
+      const data = await resp.json();
+      if (!resp.ok || !data.ok) {
+        return showToast(data.error || "这桌没开起来，换个端口号试试？", true);
+      }
+      state.hosting = true;
+      connectToRoom(`127.0.0.1:${data.port}`, nick, {
+        asSpectator: spectatorHost,
+        spectatorHost,
+      });
+    } catch {
+      connectToRoom(`${location.hostname}:${port}`, nick, {
+        asSpectator: spectatorHost,
+        spectatorHost,
+      });
+    }
+  });
 });
 
 $("btn-probe-room").addEventListener("click", async () => {
   const addr = $("input-join-addr").value.trim();
-  if (!addr) return showToast("请先输入要测试的房主地址。", true);
+  if (!addr) return showToast("先贴上房主的地址再测！", true);
   try {
     const data = await probeRoom(addr);
-    showToast(data.detail || (data.ok ? "连通成功" : "连接失败"), !data.ok);
+    showToast(data.detail || (data.ok ? "通了！" : "连不上！"), !data.ok);
   } catch {
-    showToast("连通性探测失败，请检查地址格式与网络。", true);
+    showToast("测不通，核对下地址格式和端口再试吧！", true);
   }
 });
 
 $("btn-join-room").addEventListener("click", () => {
-  const nick = $("input-nickname").value.trim();
   const addr = $("input-join-addr").value.trim();
   const joinRole = $("select-join-role").value;
-  if (!nick) return showToast("请先输入临时昵称。", true);
   if (!normalizeTargetAddr(addr)) {
-    return showToast("请输入有效的房主地址（IP:端口 或 映射域名:端口）。", true);
+    return showToast("地址不对哦，填像 127.0.0.1:25678 或 映射域名:端口 这样的格式！", true);
   }
-  connectToRoom(addr, nick, { asSpectator: joinRole === "spectator", spectatorHost: false });
+  requireNicknameAndRun((nick) => {
+    connectToRoom(addr, nick, { asSpectator: joinRole === "spectator", spectatorHost: false });
+  });
 });
 
 // ------------------------------------------------------------------
@@ -964,7 +1412,7 @@ function renderLobby() {
   if (!lobby || !you) return;
 
   const targetPlayers = lobby.settings?.player_count || 6;
-  $("lobby-players-title").textContent = `参赛席位（需凑齐 ${targetPlayers} 人开局）`;
+  $("lobby-players-title").textContent = `牌桌席位（凑齐 ${targetPlayers} 人就能发牌）`;
   $("lobby-port-pill").textContent = `端口：${lobby.port}`;
   $("lobby-ip-pill").textContent = `局域网IP：${(lobby.local_ips || []).join(" / ")}`;
   $("lobby-count-badge").textContent = `${lobby.players.length} / ${targetPlayers}`;
@@ -975,14 +1423,14 @@ function renderLobby() {
 
   const rolePill = $("lobby-role-pill");
   if (you.is_spectator) {
-    rolePill.textContent = you.is_host ? "身份：旁观房主（托管）" : "身份：旁观者";
+    rolePill.textContent = you.is_host ? "身份：旁观裁判（托管）" : "身份：围观观众";
     rolePill.className = "pill blue";
-    $("btn-switch-role").textContent = "切换为参赛玩家";
+    $("btn-switch-role").textContent = "我要上桌";
     $("btn-switch-role").disabled = lobby.players.length >= targetPlayers;
   } else {
-    rolePill.textContent = you.is_host ? "身份：房主玩家" : "身份：参赛玩家";
+    rolePill.textContent = you.is_host ? "身份：房主玩家" : "身份：上桌牌友";
     rolePill.className = "pill green";
-    $("btn-switch-role").textContent = "切换为旁观观战";
+    $("btn-switch-role").textContent = "去围观";
     $("btn-switch-role").disabled = (you.is_host && platformInfo.isAndroid) || specs.length >= maxSpecs;
   }
 
@@ -994,16 +1442,16 @@ function renderLobby() {
     row.className = `lobby-slot ${p ? "" : "empty"}`;
     row.dataset.lobbySlot = String(i);
     if (!p) {
-      row.innerHTML = `<span>空位 #${i + 1}</span><span style="color:var(--ink-muted);font-size:12px;">等待玩家或添加人机</span>`;
+      row.innerHTML = `<span>空位 #${i + 1}</span><span style="color:var(--ink-muted);font-size:12px;">虚位以待，喊朋友或塞个人机吧</span>`;
     } else {
       const tags = [];
       if (p.is_host) tags.push('<span class="pill">房主</span>');
-      if (p.is_bot) tags.push('<span class="pill green">AI人机</span>');
+      if (p.is_bot) tags.push('<span class="pill green">人机</span>');
       if (p.platform === "android") tags.push('<span class="pill blue">手机</span>');
       if (p.player_id === you.player_id) tags.push('<span class="pill">我</span>');
       const kickBtn =
         you.is_host && p.player_id !== you.player_id
-          ? `<button class="btn btn-sm btn-danger" data-kick="${esc(p.player_id)}" data-bot="${p.is_bot ? "1" : "0"}">移除</button>`
+          ? `<button class="btn btn-sm btn-danger" data-kick="${esc(p.player_id)}" data-bot="${p.is_bot ? "1" : "0"}">请出</button>`
           : "";
       row.innerHTML = `
         <div style="display:flex;align-items:center;gap:8px;">
@@ -1018,7 +1466,7 @@ function renderLobby() {
 
   const specListEl = $("lobby-spec-list");
   if (specs.length === 0) {
-    specListEl.innerHTML = `<span style="font-size:12px;color:var(--ink-muted);">暂无旁观者</span>`;
+    specListEl.innerHTML = `<span style="font-size:12px;color:var(--ink-muted);">板凳还空着，没人围观</span>`;
   } else {
     specListEl.innerHTML = specs
       .map((sp, sIdx) => {
@@ -1173,10 +1621,8 @@ async function leaveRoom() {
 }
 
 function toggleMute() {
-  sound.muted = !sound.muted;
-  const label = sound.muted ? "音效：关" : "音效：开";
-  $("btn-mute-sfx").textContent = label;
-  $("btn-game-mute").textContent = label;
+  const nextMuted = !getSettings().muted;
+  updateClientSettings({ muted: nextMuted }, platformInfo);
 }
 $("btn-mute-sfx").addEventListener("click", toggleMute);
 $("btn-game-mute").addEventListener("click", toggleMute);
@@ -1259,6 +1705,15 @@ function isSeatTargetable(p) {
   if (kind === "card_steal" || kind === "card_dismantle") {
     return p.seat !== g.my_seat && (p.status === "alive" || p.status === "dying") && p.hand_count > 0;
   }
+  if (kind === "skill_doctor") {
+    return p.seat !== g.my_seat && (p.status === "dead" || p.status === "dying");
+  }
+  if (kind === "skill_detective") {
+    return p.seat !== g.my_seat && (p.status === "alive" || p.status === "dying") && !p.revealed;
+  }
+  if (kind === "skill_assassin") {
+    return p.seat !== g.my_seat && p.status === "alive" && !p.revealed;
+  }
   if (kind === "skill_reaper") {
     return p.seat !== g.my_seat && p.status === "alive" && p.hp === 1;
   }
@@ -1315,6 +1770,12 @@ function handleSeatClick(seat) {
     sendGameAction({ type: "skill_cowboy_lock", target_seat: seat });
   } else if (tm.kind === "skill_knight") {
     sendGameAction({ type: "skill_knight", target_seat: seat });
+  } else if (tm.kind === "skill_doctor") {
+    sendGameAction({ type: "skill_doctor", target_seat: seat });
+  } else if (tm.kind === "skill_detective") {
+    sendGameAction({ type: "skill_detective", target_seat: seat });
+  } else if (tm.kind === "skill_assassin") {
+    state.assassinTargetSeat = seat;
   } else if (tm.kind === "skill_lord") {
     sendGameAction({ type: "skill_lord", target_seat: seat });
   } else if (tm.kind === "skill_reaper") {
@@ -1452,6 +1913,9 @@ function isCardUsable(card, me, g, isMyAction, isMyDiscard) {
       (p) => (p.status === "alive" || p.status === "dying") && p.hand_count > 0
     );
   }
+  if (card.type === "savage_assault" || card.type === "arrow_barrage") {
+    return !me.dueling_knight_seat;
+  }
   return false;
 }
 
@@ -1512,7 +1976,10 @@ function renderGame() {
   const drawPopup = $("draw-popup");
   drawPopup.classList.toggle("hidden", !showDrawPopup);
   if (showDrawPopup) {
-    $("draw-popup-title").textContent = `你的抽牌阶段 · 还可抽取 ${g.draws_remaining} 张`;
+    $("draw-popup-title").textContent = `摸牌啦！还能摸 ${g.draws_remaining} 张`;
+  }
+  if (vfx) {
+    vfx.setTableActive(true, g.phase === "playing" ? g.current_seat : null);
   }
 
   const targetableSeats = g.players.filter((p) => isSeatTargetable(p)).map((p) => p.seat);
@@ -1645,16 +2112,16 @@ function renderSpectatorHud(g) {
   const you = state.you || {};
   const followed = g.follow_seat ? g.players.find((p) => p.seat === g.follow_seat) : null;
   const voiceHint = g.settings.allow_spectator_voice
-    ? "本局允许旁观者开麦语音"
-    : "本局旁观者默认局内禁麦防剧透";
+    ? "围观也能开麦唠嗑"
+    : "围观席已闭麦，防止剧透";
 
   $("spec-summary-col").innerHTML = `
     <div style="font-size:15px;font-weight:900;color:#0e4a8a;">
-      ${you.is_host ? "PC 旁观房主模式" : "自由观战席位"}
+      ${you.is_host ? "裁判托管围观中" : "搬小板凳看戏中"}
     </div>
     <div style="font-size:12px;color:#334155;font-weight:700;line-height:1.45;">
-      当前视角：<strong>${followed ? `跟随 ${followed.seat}号 ${esc(followed.name)}` : "自由上帝视角（全局）"}</strong><br/>
-      模式：${g.god_view ? "上帝视角（可见全场身份）" : "普通视角"} · ${voiceHint}
+      当前视角：<strong>${followed ? `盯着 ${followed.seat}号 ${esc(followed.name)}` : "上帝全局看戏"}</strong><br/>
+      模式：${g.god_view ? "上帝视角（全场明牌）" : "普通视角"} · ${voiceHint}
     </div>
   `;
 
@@ -1667,7 +2134,7 @@ function renderSpectatorHud(g) {
     })
     .join("");
   btnsEl.innerHTML = `
-    <button class="btn btn-sm ${freeActive}" data-follow-seat="">自由上帝视角</button>
+    <button class="btn btn-sm ${freeActive}" data-follow-seat="">上帝全局看戏</button>
     ${seatBtns}
   `;
   btnsEl.querySelectorAll("[data-follow-seat]").forEach((btn) => {
@@ -1732,47 +2199,50 @@ function renderBottomHud(me) {
 
   if (g.phase === "peeking" && !me.has_peeked) {
     targetBox.classList.add("active");
-    targetText.textContent = "开局查看：请点击圆桌上任意一名其他玩家查看身份";
+    targetText.textContent = "偷偷看一眼！点桌上任意一人查底细";
     cancelBtn.classList.add("hidden");
   } else if (g.active_prompt?.type === "lord_reveal" && g.active_prompt.actor_seat === me.seat) {
     targetBox.classList.add("active");
-    targetText.textContent = "刺客临终敕令：请直接点击圆桌上任意一名未暴露玩家公布其真实身份";
+    targetText.textContent = "亮底牌时间：点桌上还没露身份的人，掀他老底！";
     cancelBtn.classList.add("hidden");
   } else if (state.targetMode) {
     targetBox.classList.add("active");
     cancelBtn.classList.remove("hidden");
     const labelMap = {
-      card_strike: "点击一名存活玩家作为【杀】目标",
-      card_slash: "点击存活玩家或濒死【亡灵】作为【斩】目标",
-      card_crossbow: "点击一名存活玩家作为【诸葛连弩】目标",
-      card_steal: "点击一名有手牌的玩家（存活/濒死）偷取1张牌",
-      card_dismantle: "点击一名有手牌的玩家（存活/濒死）随机拆1张牌",
-      card_peach_any: "点击受伤存活玩家回血，或点击濒死玩家复活",
-      skill_guard_target: "点击一名存活玩家作为【守卫转血】目标",
-      skill_cowboy_lock: "点击一名存活玩家开启【午时已到】蓄力",
-      skill_knight: "点击一名存活玩家发起【骑士决斗】",
-      skill_lord: "点击一名存活玩家施加【威压封锁】",
-      skill_reaper: "点击一名仅剩1血的存活玩家进行【灵魂收割】",
-      skill_killer: "点击一名存活玩家发动【杀手暗杀】",
-      skill_demon: "点击一名存活玩家发起【生死单挑】",
+      card_strike: "点谁就砍谁一【杀】！",
+      card_slash: "挑个人猛【斩】（也能砍濒死亡灵）",
+      card_crossbow: "架起【诸葛连弩】，点个倒霉蛋！",
+      card_steal: "手痒了！点一个有牌的人顺一张",
+      card_dismantle: "拆家咯！点一个有牌的人拆一张",
+      card_peach_any: "点残血队友喂【桃】，或者拉起濒死队友",
+      skill_guard_target: "挑个队友分他点血！",
+      skill_cowboy_lock: "午时已到！点你想瞄准的家伙",
+      skill_knight: "拔剑吧！点一个人跟你单挑决斗",
+      skill_doctor: "妙手回春！点一个倒下的人救活",
+      skill_detective: "点个没露脸的，把老底全掀了！",
+      skill_assassin: "点个没露脸的家伙，猜猜他是啥牌！",
+      skill_lord: "威压降临！点一个家伙锁他一整轮",
+      skill_reaper: "点场上只剩 1 血的家伙，送他走！",
+      skill_killer: "暗算他！扣 1 血顺便砍 1 点血上限",
+      skill_demon: "挑个人猜拳决生死，输了直接抬走！",
     };
-    targetText.textContent = labelMap[state.targetMode.kind] || "请选择目标";
+    targetText.textContent = labelMap[state.targetMode.kind] || "点桌上一个人当目标";
   } else {
     targetBox.classList.remove("active");
     cancelBtn.classList.add("hidden");
     if (me.sealed_active && g.phase === "playing" && g.current_seat === me.seat) {
-      targetText.textContent = "你已被【领主】威压封锁：无法抽牌或出牌，请结束回合";
+      targetText.textContent = "被【领主】镇住了：这轮不能摸不能出，直接点“过”吧";
     } else if (me.cowboy_target_seat && g.phase === "playing" && g.current_seat === me.seat) {
-      targetText.textContent = `【午时已到】蓄力中（当前 ${me.cowboy_charge} 伤）：无法出牌，可开枪或结束回合`;
+      targetText.textContent = `【午时已到】架枪蓄力中（当前 ${me.cowboy_charge} 伤）：随时能开枪！`;
     } else if (g.phase === "playing" && g.current_seat === me.seat) {
       targetText.textContent =
         g.sub_phase === "draw"
-          ? "请在桌面中央选择是否抽牌"
+          ? "先在中间决定摸不摸牌～"
           : g.sub_phase === "discard"
-            ? `请点击选择 ${me.hand.length - g.settings.max_hand_size} 张牌弃置`
-            : "轮到你出牌，点击手牌或右侧技能";
+            ? `手牌超啦，挑 ${me.hand.length - g.settings.max_hand_size} 张牌扔掉`
+            : "到你啦！选牌出招，或者点右边亮底牌";
     } else {
-      targetText.textContent = "等待其他玩家行动中…";
+      targetText.textContent = "等等，对面正在憋大招…";
     }
   }
 
@@ -1812,7 +2282,7 @@ function renderBottomHud(me) {
         <span style="font-size:11px;font-weight:900;color:#5a678a;">${cm.badge}</span>
       </div>
       ${getCardSvg(card.type)}
-      <div style="font-size:11px;font-weight:800;color:#5a678a;">${usable ? "点击使用" : "当前不可用"}</div>
+      <div style="font-size:11px;font-weight:800;color:#5a678a;">${usable ? "点我出牌" : "先留着"}</div>
     `;
     cardEl.addEventListener("mouseenter", () => {
       state.hoveredCardType = card.type;
@@ -1846,9 +2316,6 @@ function renderBottomHud(me) {
   if (me.role === "mom") {
     skillBtn.textContent = "无主动技能";
     skillBtn.disabled = true;
-  } else if (me.role === "assassin") {
-    skillBtn.textContent = "死亡时自动触发";
-    skillBtn.disabled = true;
   } else if (["undead", "bounty", "trickster"].includes(me.role)) {
     skillBtn.textContent = `被动：${meta.skillName || "特性"}`;
     skillBtn.disabled = true;
@@ -1858,7 +2325,10 @@ function renderBottomHud(me) {
   } else if (
     (me.role === "cowboy" && me.cowboy_skill_used) ||
     (me.role === "knight" && me.knight_skill_used) ||
+    (me.role === "doctor" && me.doctor_skill_used) ||
+    (me.role === "detective" && me.detective_skill_used) ||
     (me.role === "killer" && me.killer_skill_used) ||
+    (me.role === "assassin" && me.assassin_skill_used) ||
     (me.role === "lord" && me.lord_skill_used) ||
     (me.role === "reaper" && me.reaper_skill_used)
   ) {
@@ -1887,11 +2357,14 @@ function canClickRoleSkill(me, g) {
   if (me.role === "cowboy" && me.cowboy_target_seat) {
     return true; // Cowboy can fire anytime once locked
   }
-  const activeRoles = ["guard", "loyalist", "cowboy", "knight", "killer", "lord", "reaper", "demon"];
+  const activeRoles = ["guard", "loyalist", "cowboy", "knight", "doctor", "detective", "killer", "assassin", "lord", "reaper", "demon"];
   if (!activeRoles.includes(me.role)) return false;
   if (me.role === "cowboy" && me.cowboy_skill_used) return false;
   if (me.role === "knight" && me.knight_skill_used) return false;
+  if (me.role === "doctor" && me.doctor_skill_used) return false;
+  if (me.role === "detective" && me.detective_skill_used) return false;
   if (me.role === "killer" && me.killer_skill_used) return false;
+  if (me.role === "assassin" && me.assassin_skill_used) return false;
   if (me.role === "lord" && me.lord_skill_used) return false;
   if (me.role === "reaper" && me.reaper_skill_used) return false;
   if (!g.settings.skills_anytime) {
@@ -1918,6 +2391,14 @@ function onCardClick(card, isMyDiscard) {
 
   if (card.type === "wine") {
     sendGameAction({ type: "play_wine", card_id: card.id });
+    return;
+  }
+  if (card.type === "savage_assault") {
+    sendGameAction({ type: "play_savage_assault", card_id: card.id });
+    return;
+  }
+  if (card.type === "arrow_barrage") {
+    sendGameAction({ type: "play_arrow_barrage", card_id: card.id });
     return;
   }
 
@@ -2002,6 +2483,16 @@ $("btn-skill-use").addEventListener("click", () => {
     }
   } else if (me.role === "knight") {
     state.targetMode = { kind: "skill_knight" };
+    renderGame();
+  } else if (me.role === "doctor") {
+    state.targetMode = { kind: "skill_doctor" };
+    renderGame();
+  } else if (me.role === "detective") {
+    state.targetMode = { kind: "skill_detective" };
+    renderGame();
+  } else if (me.role === "assassin") {
+    state.assassinTargetSeat = null;
+    state.targetMode = { kind: "skill_assassin" };
     renderGame();
   } else if (me.role === "lord") {
     state.targetMode = { kind: "skill_lord" };
@@ -2190,9 +2681,69 @@ function renderPromptModal(me) {
     return;
   }
 
+  if (state.assassinTargetSeat) {
+    const tgt = g.players.find((x) => x.seat === state.assassinTargetSeat);
+    if (!tgt || tgt.status !== "alive" || tgt.revealed) {
+      state.assassinTargetSeat = null;
+      modal.classList.add("hidden");
+      return;
+    }
+    modal.classList.remove("hidden");
+    const revealedRoles = new Set(g.players.filter((x) => x.revealed).map((x) => x.role));
+    const pool = (g.available_roles && g.available_roles.length ? g.available_roles : Object.keys(ROLE_META)).filter(
+      (r) => r !== "assassin" && !revealedRoles.has(r)
+    );
+    const btnsHtml = pool
+      .map((r) => {
+        const rm = ROLE_META[r];
+        if (!rm) return "";
+        return `<button class="guess-role-btn" data-guess-role="${r}" style="color:${rm.color};">${getRoleSvg(r)}<span>${rm.name}</span></button>`;
+      })
+      .join("");
+    box.innerHTML = `
+      <h3>刺客 · 精准刺杀（猜职业）</h3>
+      <p>目标：<strong>${tgt.seat}号 ${esc(tgt.name)}</strong>。猜中令其降至 1 血（1 血直接出局）；猜错仅暴露身份并消耗技能。</p>
+      <div class="guess-role-grid">${btnsHtml}</div>
+      <div class="modal-actions">
+        <button id="m-ass-cancel" class="btn">先不猜了</button>
+      </div>
+    `;
+    box.querySelectorAll("[data-guess-role]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const guess = btn.getAttribute("data-guess-role");
+        const tSeat = state.assassinTargetSeat;
+        state.assassinTargetSeat = null;
+        modal.classList.add("hidden");
+        sendGameAction({ type: "skill_assassin", target_seat: tSeat, guessed_role: guess });
+      });
+    });
+    $("m-ass-cancel").onclick = () => {
+      state.assassinTargetSeat = null;
+      modal.classList.add("hidden");
+    };
+    return;
+  }
+
   const p = g.active_prompt;
   if (!p) {
     modal.classList.add("hidden");
+    return;
+  }
+
+  if (p.type === "aoe_respond" && p.target_seat === me.seat) {
+    modal.classList.remove("hidden");
+    const aoeName = CARD_META[p.aoe_type]?.name || "群体锦囊";
+    const needName = CARD_META[p.card_needed]?.name || "杀";
+    box.innerHTML = `
+      <h3>${aoeName} 来袭！</h3>
+      <p>${p.source_seat}号打出了【${aoeName}】，快打出 1 张【${needName}】挡住，不然要掉 1 血！</p>
+      <div class="modal-actions">
+        <button id="m-aoe-no" class="btn btn-danger">硬扛（-1血）</button>
+        <button id="m-aoe-yes" class="btn btn-success">打出【${needName}】挡住</button>
+      </div>
+    `;
+    $("m-aoe-no").onclick = () => sendGameAction({ type: "respond_aoe", use_card: false });
+    $("m-aoe-yes").onclick = () => sendGameAction({ type: "respond_aoe", use_card: true });
     return;
   }
 
@@ -2200,14 +2751,14 @@ function renderPromptModal(me) {
     modal.classList.remove("hidden");
     const attackLabel =
       p.kind === "undead_slash"
-        ? "你处于亡灵濒死状态，正在承受【斩】的致命攻击！是否打出【闪】规避并保留不灭濒死？"
-        : `${p.source_seat}号玩家对你发动了攻击，是否打出【闪】来规避这 ${p.amount || 1} 点伤害？`;
+        ? "你正处于亡灵濒死状态，对面一【斩】砍过来了！甩一张【闪】躲开？"
+        : `${p.source_seat}号朝你招呼过来了，要不要甩张【闪】躲掉这 ${p.amount || 1} 点伤害？`;
     box.innerHTML = `
-      <h3>受到攻击！</h3>
+      <h3>有人动手啦！</h3>
       <p>${attackLabel}</p>
       <div class="modal-actions">
-        <button id="m-dodge-no" class="btn btn-danger">放弃闪避（承受伤害）</button>
-        <button id="m-dodge-yes" class="btn btn-success">打出【闪】规避</button>
+        <button id="m-dodge-no" class="btn btn-danger">硬扛下来</button>
+        <button id="m-dodge-yes" class="btn btn-success">甩一张【闪】！</button>
       </div>
     `;
     $("m-dodge-no").onclick = () => sendGameAction({ type: "respond_dodge", use_dodge: false });
@@ -2220,16 +2771,16 @@ function renderPromptModal(me) {
     const hasPeach = (me.hand || []).some((c) => c.type === "peach");
     const hasWine = (me.hand || []).some((c) => c.type === "wine");
     const peachBtn = hasPeach
-      ? `<button id="m-save-peach" class="btn btn-success">使用【桃】自救！</button>`
+      ? `<button id="m-save-peach" class="btn btn-success">啃【桃】续命！</button>`
       : "";
     const wineBtn = hasWine
-      ? `<button id="m-save-wine" class="btn btn-gold">使用【酒】自救！</button>`
+      ? `<button id="m-save-wine" class="btn btn-gold">灌口【酒】顶住！</button>`
       : "";
     box.innerHTML = `
-      <h3>生死关头 · 濒死自救</h3>
-      <p>你的血量已归零！手牌中有【桃】或【酒】，是否立即使用自救（保留1点生命）？</p>
+      <h3>要撑不住了！</h3>
+      <p>血条见底啦！手里还有【桃】或【酒】，赶紧来一口保住最后 1 滴血？</p>
       <div class="modal-actions">
-        <button id="m-save-no" class="btn btn-danger">放弃自救</button>
+        <button id="m-save-no" class="btn btn-danger">算了，听天由命</button>
         ${wineBtn}
         ${peachBtn}
       </div>

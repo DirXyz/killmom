@@ -471,8 +471,8 @@ class RoomServer:
             return None
 
         raw_name = str(data.get("name", "")).strip()
-        if not raw_name:
-            await self._send_error(conn, "请输入临时昵称。")
+        if len(raw_name) < 2 or len(raw_name) > 16:
+            await self._send_error(conn, "先起个 2~16 字的响亮大名再进来吧！")
             return None
         name = raw_name[:16]
 
@@ -493,7 +493,7 @@ class RoomServer:
             cap = max(self.settings.max_spectators, 1 if spectator_host else 0)
             if len(self.spectators) >= cap:
                 await self._send_error(
-                    conn, f"旁观席位已满（{len(self.spectators)}/{self.settings.max_spectators}）。"
+                    conn, f"板凳挤满啦（{len(self.spectators)}/{self.settings.max_spectators}），换个局瞧瞧？"
                 )
                 return None
             player_id = f"spec_{uuid.uuid4().hex[:8]}"
@@ -509,12 +509,12 @@ class RoomServer:
             self._conn_to_player[conn] = player_id
         else:
             if self.engine is not None:
-                await self._send_error(conn, "对局已开始，无法作为参赛玩家中途加入（可勾选“以旁观者身份加入”观战）。")
+                await self._send_error(conn, "这把已经开打了！点“搬个小板凳围观”先看这局吧。")
                 return None
             max_p = self.settings.player_count
             if len(self.slots) >= max_p:
                 await self._send_error(
-                    conn, f"参赛席位已满（{len(self.slots)}/{max_p}人），可选择作为旁观者加入观战。"
+                    conn, f"桌上坐满啦（{len(self.slots)}/{max_p}人），先去旁观席蹲下局？"
                 )
                 return None
             player_id = f"p_{uuid.uuid4().hex[:8]}"
@@ -729,7 +729,7 @@ class RoomServer:
             if not target:
                 return
             if target.conn:
-                await self._send_error(target.conn, "你已被房主请出房间。")
+                await self._send_error(target.conn, "房主把你请下桌了，换个房间再玩吧。")
                 await target.conn.close()
             if t_kind == "player":
                 self.slots = [s for s in self.slots if s.player_id != target_id]
@@ -740,12 +740,12 @@ class RoomServer:
 
         if mtype == "start_game":
             if not member.is_host:
-                await self._send_error(conn, "只有房主可以开始游戏。")
+                await self._send_error(conn, "这局得等房主发牌开打。")
                 return
             if len(self.slots) != self.settings.player_count:
                 await self._send_error(
                     conn,
-                    f"参赛席位需要凑齐 {self.settings.player_count} 名玩家（可使用人机补位或调整房间人数）才能开始。",
+                    f"还差几位牌友凑齐 {self.settings.player_count} 人（点“AI 填满空位”最快哦）！",
                 )
                 return
             specs = [
@@ -763,7 +763,7 @@ class RoomServer:
 
         if mtype == "restart_lobby":
             if not member.is_host:
-                await self._send_error(conn, "只有房主可以重置房间。")
+                await self._send_error(conn, "要等房主招呼大家回大厅哦。")
                 return
             self.engine = None
             self._prompt_id = None
@@ -778,7 +778,7 @@ class RoomServer:
 
         if mtype == "game_action":
             if kind == "spectator":
-                await self._send_error(conn, "旁观者仅观战，不能发送对局操作指令。")
+                await self._send_error(conn, "观棋不语真君子，旁观者不能替人出牌哦！")
                 return
             if self.engine is None:
                 await self._send_error(conn, "当前没有进行中的对局。")

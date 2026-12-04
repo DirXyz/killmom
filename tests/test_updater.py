@@ -1,9 +1,11 @@
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from aiohttp import web
 
+import platform_env
 from server.updater import UpdateManager, apply_mirror_prefix, generate_pc_updater_script, select_pc_asset
 from version import APP_VERSION, check_version_match, compare_semver, parse_semver
 
@@ -105,6 +107,37 @@ class TestVersionAndUpdater(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(none_rel["current_version"], APP_VERSION)
         finally:
             await runner.cleanup()
+
+    def test_client_config_defaults_and_persistence(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg_path = Path(tmp) / "config.json"
+            with patch.object(platform_env, "get_config_path", return_value=cfg_path):
+                initial = platform_env.load_user_config()
+                # Initial default nickname MUST be empty string ""
+                self.assertEqual(initial["nickname"], "")
+                self.assertEqual(initial["graphics_quality"], "high")
+                self.assertEqual(initial["master_volume"], 100)
+
+                saved = platform_env.save_user_config(
+                    {
+                        "nickname": "  阿明  ",
+                        "graphics_quality": "low",
+                        "fps_limit": 60,
+                        "shake_intensity": 50,
+                        "master_volume": 80,
+                        "bgm_volume": 30,
+                        "sfx_volume": 90,
+                        "joystick_mode": "floating",
+                    }
+                )
+                self.assertEqual(saved["nickname"], "阿明")
+                self.assertEqual(saved["graphics_quality"], "low")
+                self.assertEqual(saved["fps_limit"], 60)
+                self.assertEqual(saved["joystick_mode"], "floating")
+
+                reloaded = platform_env.load_user_config()
+                self.assertEqual(reloaded["nickname"], "阿明")
+                self.assertEqual(reloaded["sfx_volume"], 90)
 
 
 if __name__ == "__main__":

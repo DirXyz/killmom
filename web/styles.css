@@ -39,6 +39,8 @@
   --pink-deep: #bd2670;
 
   --spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+  --spring-jelly: cubic-bezier(0.34, 1.72, 0.64, 1);
+  --shake-scale: 1;
   --shadow-hard: 0 5px 0 var(--outline);
   --shadow-card: 0 6px 0 rgba(30, 37, 64, 0.34), 0 12px 24px rgba(30, 37, 64, 0.24);
 }
@@ -274,6 +276,12 @@ input, select, button {
   color: #ffc312;
   -webkit-text-stroke: 2px var(--outline);
   text-shadow: 0 5px 0 var(--outline), 0 8px 16px rgba(30, 37, 64, 0.3);
+  display: inline-block;
+  animation: logoFloatSway 3.6s ease-in-out infinite;
+}
+@keyframes logoFloatSway {
+  0%, 100% { transform: translateY(0px) rotate(-1.2deg) scale(1); }
+  50% { transform: translateY(-6px) rotate(1.4deg) scale(1.03); }
 }
 .game-title p {
   margin: 6px 0 0;
@@ -673,16 +681,16 @@ input, select, button {
 
 @keyframes tableShake {
   0% { transform: translate(0, 0); }
-  20% { transform: translate(-6px, 4px) scale(1.015); }
-  45% { transform: translate(6px, -4px) scale(1.01); }
-  70% { transform: translate(-3px, -2px); }
+  20% { transform: translate(calc(-7px * var(--shake-scale, 1)), calc(5px * var(--shake-scale, 1))) scale(calc(1 + 0.016 * var(--shake-scale, 1))); }
+  45% { transform: translate(calc(7px * var(--shake-scale, 1)), calc(-5px * var(--shake-scale, 1))) scale(calc(1 + 0.01 * var(--shake-scale, 1))); }
+  70% { transform: translate(calc(-3px * var(--shake-scale, 1)), calc(-2px * var(--shake-scale, 1))); }
   100% { transform: translate(0, 0) scale(1); }
 }
 
 @keyframes cameraPunch {
   0% { transform: scale(1); }
-  22% { transform: scale(1.032) translate(-3px, 2px); }
-  55% { transform: scale(0.992) translate(2px, -2px); }
+  22% { transform: scale(calc(1 + 0.036 * var(--shake-scale, 1))) translate(calc(-4px * var(--shake-scale, 1)), calc(3px * var(--shake-scale, 1))); }
+  55% { transform: scale(calc(1 - 0.009 * var(--shake-scale, 1))) translate(calc(3px * var(--shake-scale, 1)), calc(-2px * var(--shake-scale, 1))); }
   100% { transform: scale(1) translate(0, 0); }
 }
 
@@ -1167,7 +1175,7 @@ input, select, button {
 .seat-pod {
   position: absolute;
   width: 214px;
-  transform: translate(-50%, -50%);
+  transform: translate(calc(-50% + var(--sp-x, 0px)), -50%) rotate(var(--sp-rot, 0deg)) scale(var(--sp-sx, 1), var(--sp-sy, 1));
   background: var(--panel-cream);
   border: 3.5px solid var(--outline);
   border-radius: 18px;
@@ -1175,7 +1183,7 @@ input, select, button {
   z-index: 12;
   /* Stylized blob shadow under seat card */
   box-shadow: 0 7px 0 var(--outline), 0 14px 20px rgba(30, 37, 64, 0.34);
-  transition: transform 0.16s var(--spring), border-color 0.18s, box-shadow 0.18s;
+  transition: transform 0.14s var(--spring-jelly), border-color 0.18s, box-shadow 0.18s;
 }
 .seat-pod.rel-0 { left: 50%; top: 86%; width: 226px; }
 .seat-pod.rel-1 { left: 14%; top: 69%; }
@@ -1357,6 +1365,7 @@ input, select, button {
   box-shadow: 0 3px 0 rgba(30, 37, 64, 0.2);
   flex-shrink: 0;
   overflow: hidden;
+  transform: translateX(var(--sp-lag-x, 0px));
 }
 .art-svg {
   width: 100%;
@@ -1366,6 +1375,7 @@ input, select, button {
 .seat-info {
   flex: 1;
   min-width: 0;
+  transform: translateX(calc(var(--sp-lag-x, 0px) * 0.6));
 }
 .seat-name-row {
   display: flex;
@@ -1567,6 +1577,39 @@ input, select, button {
   background: linear-gradient(180deg, #fff7ed 0%, #fed7aa 100%);
   box-shadow: 0 5px 0 #9a3412, 0 8px 14px rgba(251, 146, 60, 0.26);
 }
+.game-card.card-savage_assault {
+  background: linear-gradient(180deg, #fefce8 0%, #fde68a 100%);
+  box-shadow: 0 5px 0 #b45309, 0 8px 14px rgba(245, 158, 11, 0.28);
+}
+.game-card.card-arrow_barrage {
+  background: linear-gradient(180deg, #f0f9ff 0%, #bae6fd 100%);
+  box-shadow: 0 5px 0 #0369a1, 0 8px 14px rgba(56, 189, 248, 0.28);
+}
+.guess-role-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin: 12px 0;
+  max-height: 240px;
+  overflow-y: auto;
+}
+.guess-role-btn {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+  border-radius: 12px;
+  border: 2.5px solid var(--outline);
+  background: #ffffff;
+  font-weight: 900;
+  font-size: 12px;
+  cursor: pointer;
+  box-shadow: 0 3px 0 var(--outline);
+  transition: transform 0.14s var(--spring);
+}
+.guess-role-btn:hover { transform: translateY(-2px) scale(1.03); }
+.guess-role-btn:active { transform: translateY(2px); box-shadow: 0 1px 0 var(--outline); }
+.guess-role-btn .art-svg { width: 24px; height: 24px; flex-shrink: 0; }
 
 .game-card:hover:not(.disabled) {
   transform: translateY(-10px) scale(1.04);
@@ -1714,6 +1757,8 @@ input, select, button {
   flex-direction: column;
   align-items: center;
   gap: 6px;
+  transform: scale(var(--vj-scale, 1));
+  transform-origin: bottom left;
 }
 .vj-pad {
   position: relative;
@@ -2039,4 +2084,201 @@ input, select, button {
     width: 34px;
     height: 34px;
   }
+}
+
+/* ==========================================================================
+   Nameplate, Nickname Gate, 4-Tab Settings Modal & Low-Quality Degradation
+   ========================================================================== */
+.nameplate-pill {
+  background: #ffffff;
+  color: var(--ink-text);
+  border: 2.5px solid var(--outline);
+}
+.nick-row.nick-shake,
+.nick-gate-card.nick-shake {
+  animation: nickShake 0.4s var(--spring);
+  border-color: var(--danger) !important;
+  box-shadow: 0 0 0 4px rgba(255, 71, 87, 0.28), 0 6px 0 var(--outline) !important;
+}
+@keyframes nickShake {
+  0%, 100% { transform: translateX(0); }
+  20% { transform: translateX(-8px) rotate(-1deg); }
+  45% { transform: translateX(8px) rotate(1deg); }
+  70% { transform: translateX(-5px); }
+}
+.nick-modal-err {
+  color: var(--danger-deep);
+  font-size: 12px;
+  font-weight: 900;
+  margin-bottom: 10px;
+}
+
+.settings-modal-card {
+  width: min(560px, 95vw);
+  max-height: 88dvh;
+  display: flex;
+  flex-direction: column;
+}
+.settings-modal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+.settings-modal-head h3 {
+  margin: 0;
+}
+.settings-tabs {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+  margin-bottom: 12px;
+}
+.settings-tab-btn {
+  padding: 8px 6px;
+  border-radius: 12px;
+  border: 2.5px solid var(--outline);
+  background: var(--panel-ice);
+  color: var(--ink-text);
+  font-weight: 900;
+  font-size: 12px;
+  cursor: pointer;
+  box-shadow: 0 3px 0 var(--outline);
+  transition: transform 0.14s var(--spring-jelly), background 0.14s ease;
+}
+.settings-tab-btn:hover { transform: translateY(-2px); }
+.settings-tab-btn.active {
+  background: var(--gold);
+  color: #422006;
+  transform: translateY(-1px);
+}
+.settings-tab-body {
+  flex: 1;
+  overflow-y: auto;
+  padding: 4px 2px;
+  min-height: 230px;
+}
+.settings-pane {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  animation: popSpring 0.22s var(--spring);
+}
+.setting-row-block {
+  background: #ffffff;
+  border: 2.5px solid var(--outline);
+  border-radius: 14px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+.setting-row-block label {
+  font-size: 13px;
+  font-weight: 900;
+  color: var(--ink-text);
+}
+.setting-row-block input[type="text"],
+.setting-row-block select {
+  width: 100%;
+  background: var(--panel-ice);
+  border: 2px solid var(--outline);
+  border-radius: 10px;
+  padding: 7px 10px;
+  font-weight: 800;
+  font-size: 13px;
+  color: var(--ink-text);
+  outline: none;
+}
+.setting-inline-card {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+}
+.slider-label-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.cartoon-slider {
+  width: 100%;
+  accent-color: #f59e0b;
+  cursor: pointer;
+  height: 8px;
+}
+.seg-group {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.seg-btn {
+  flex: 1;
+  min-width: 72px;
+  padding: 7px 8px;
+  border-radius: 10px;
+  border: 2.5px solid var(--outline);
+  background: var(--panel-ice);
+  color: var(--ink-text);
+  font-size: 12px;
+  font-weight: 900;
+  cursor: pointer;
+  box-shadow: 0 3px 0 var(--outline);
+  transition: transform 0.14s var(--spring-jelly);
+}
+.seg-btn:hover { transform: translateY(-2px); }
+.seg-btn.active {
+  background: var(--success);
+  color: #0b3d20;
+}
+.mini-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  font-weight: 800;
+  cursor: pointer;
+}
+.keybind-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.keybind-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 8px;
+  background: var(--panel-ice);
+  border: 2px solid var(--outline);
+  border-radius: 10px;
+  font-size: 12px;
+  font-weight: 800;
+}
+.keybind-btn.capturing {
+  background: var(--danger);
+  color: #ffffff;
+  animation: dotPulse 0.6s infinite alternate;
+}
+
+body.platform-android .pc-controls-section,
+body.platform-pc .touch-controls-section {
+  display: none;
+}
+
+/* Graceful low-quality performance mode */
+body.quality-low .game-title h1 {
+  animation: none !important;
+}
+body.quality-low .seat-pod,
+body.quality-low .game-card,
+body.quality-low .btn {
+  transition-duration: 0.06s !important;
+  box-shadow: 0 3px 0 var(--outline) !important;
+}
+body.quality-low .cowboy-tumbleweed,
+body.quality-low .deadeye-overlay {
+  animation: none !important;
 }

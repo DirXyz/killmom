@@ -53,6 +53,37 @@ class MainActivity : AppCompatActivity() {
         }
 
         @JavascriptInterface
+        fun getClientConfig(): String {
+            val prefs = getSharedPreferences("killmom_client_prefs", MODE_PRIVATE)
+            return prefs.getString("config_json", "{}") ?: "{}"
+        }
+
+        @JavascriptInterface
+        fun saveClientConfig(jsonStr: String) {
+            val prefs = getSharedPreferences("killmom_client_prefs", MODE_PRIVATE)
+            prefs.edit().putString("config_json", jsonStr).apply()
+            try {
+                val obj = JSONObject(jsonStr)
+                if (obj.has("github_mirror_prefix")) {
+                    apkUpdater.setMirrorPrefix(obj.optString("github_mirror_prefix", ""))
+                }
+            } catch (_: Exception) {
+            }
+        }
+
+        @JavascriptInterface
+        fun vibrate(durationMs: Long) {
+            runOnUiThread {
+                try {
+                    window?.decorView?.performHapticFeedback(
+                        android.view.HapticFeedbackConstants.KEYBOARD_TAP
+                    )
+                } catch (_: Exception) {
+                }
+            }
+        }
+
+        @JavascriptInterface
         fun tcpConnect(connId: String, host: String, port: Int) {
             tcpBridge.connect(connId, host, port)
         }

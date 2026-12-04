@@ -46,14 +46,32 @@ export const ROLE_META = {
     skillName: "骑士决斗",
     desc: "整局限1次暴露身份选择决斗目标：在任意一方濒死或死亡前，该目标只能对骑士或自己出牌或放技能。",
   },
+  doctor: {
+    name: "医生",
+    faction: "mom",
+    factionName: "妈妈阵营",
+    color: "#059669",
+    accent: "#34d399",
+    skillName: "起死回生",
+    desc: "整局限1次暴露身份，复活任意一名已出局或濒死的玩家（保留原手牌并按设定恢复生命）。",
+  },
+  detective: {
+    name: "侦探",
+    faction: "mom",
+    factionName: "妈妈阵营",
+    color: "#1d4ed8",
+    accent: "#60a5fa",
+    skillName: "真相大白",
+    desc: "整局限1次暴露身份，主动选择一名未公开身份的存活或濒死玩家，公开其真实身份。",
+  },
   killer: {
     name: "杀手",
     faction: "killer",
     factionName: "杀手阵营",
     color: "#c41d30",
     accent: "#ff4757",
-    skillName: "自爆暗杀",
-    desc: "整局限1次，暴露身份对任意存活玩家打出1点伤害。",
+    skillName: "暗杀",
+    desc: "整局限1次暴露身份对存活玩家造成1点伤害并扣除1点最大生命值（最低减至1）。",
   },
   assassin: {
     name: "刺客",
@@ -61,8 +79,8 @@ export const ROLE_META = {
     factionName: "杀手阵营",
     color: "#be185d",
     accent: "#ff6b81",
-    skillName: "临终敕令",
-    desc: "死亡或濒死时可公布一名未暴露玩家的真实身份。",
+    skillName: "精准刺杀",
+    desc: "整局限1次暴露身份并猜一名未公开玩家的职业：猜对打至1血（1血直接出局，亡灵进濒死）；猜错仅消耗技能。",
   },
   lord: {
     name: "领主",
@@ -177,6 +195,20 @@ export const CARD_META = {
     accent: "#fb923c",
     desc: "对任意有手牌的存活或濒死玩家使用，使其随机弃置1张手牌。",
   },
+  savage_assault: {
+    name: "南蛮入侵",
+    badge: "群体",
+    color: "#b45309",
+    accent: "#f59e0b",
+    desc: "顺时针令除你外所有存活玩家依次打出1张【杀】，否则-1血（不占出牌攻击次数，不吃【酒】）。",
+  },
+  arrow_barrage: {
+    name: "万箭齐发",
+    badge: "群体",
+    color: "#0369a1",
+    accent: "#38bdf8",
+    desc: "顺时针令除你外所有存活玩家依次打出1张【闪】，否则-1血（不占出牌攻击次数，不吃【酒】）。",
+  },
 };
 
 const INK = "#1e2540";
@@ -223,6 +255,23 @@ export function getRoleSvg(roleId) {
         <path d="M26 39 H54 L50 51 H30 Z" fill="${INK}"/>
         <path d="M31 44 H49" stroke="#38bdf8" stroke-width="3.6" stroke-linecap="round"/>
         <circle cx="30" cy="25" r="3" fill="#ffffff" opacity="0.85"/>
+      </svg>`;
+    case "doctor":
+      return `<svg viewBox="0 0 80 80" class="art-svg">
+        <rect width="80" height="80" rx="14" fill="#d1fae5"/>
+        <rect x="16" y="24" width="48" height="40" rx="10" fill="#ffffff" stroke="${INK}" stroke-width="3.4"/>
+        <path d="M31 24 V17 C31 14 33 12 36 12 H44 C47 12 49 14 49 17 V24" fill="none" stroke="${INK}" stroke-width="3.2"/>
+        <path d="M40 32 V56 M28 44 H52" stroke="#10b981" stroke-width="8" stroke-linecap="round"/>
+        <path d="M40 32 V56 M28 44 H52" stroke="${INK}" stroke-width="2" stroke-linecap="round" opacity="0.25"/>
+      </svg>`;
+    case "detective":
+      return `<svg viewBox="0 0 80 80" class="art-svg">
+        <rect width="80" height="80" rx="14" fill="#dbeafe"/>
+        <circle cx="35" cy="36" r="17" fill="#93c5fd" stroke="${INK}" stroke-width="3.4"/>
+        <circle cx="35" cy="36" r="10" fill="#eff6ff" stroke="${INK}" stroke-width="2.4"/>
+        <path d="M47 48 L63 64" stroke="#92400e" stroke-width="7.5" stroke-linecap="round"/>
+        <path d="M47 48 L63 64" stroke="${INK}" stroke-width="2.5" stroke-linecap="round"/>
+        <ellipse cx="31" cy="32" rx="4" ry="2.2" transform="rotate(-30 31 32)" fill="#ffffff"/>
       </svg>`;
     case "killer":
       return `<svg viewBox="0 0 80 80" class="art-svg">
@@ -354,6 +403,20 @@ export function getCardSvg(cardType) {
         <rect x="31" y="10" width="22" height="14" rx="4" transform="rotate(45 42 17)" fill="#fb923c" stroke="${INK}" stroke-width="3"/>
         <polygon points="15,18 23,14 21,23 28,26 19,29 14,24" fill="#ffe066" stroke="${INK}" stroke-width="2"/>
       </svg>`;
+    case "savage_assault":
+      return `<svg viewBox="0 0 64 64" class="card-svg">
+        <path d="M14 48 C14 31 24 22 40 22 C50 22 54 31 50 48 Z" fill="#f59e0b" stroke="${INK}" stroke-width="3.2" stroke-linejoin="round"/>
+        <path d="M19 36 C12 31 11 21 18 16 C21 21 21 27 25 30" fill="none" stroke="#fef08a" stroke-width="5.5" stroke-linecap="round"/>
+        <path d="M19 36 C12 31 11 21 18 16 C21 21 21 27 25 30" fill="none" stroke="${INK}" stroke-width="2.4" stroke-linecap="round"/>
+        <circle cx="33" cy="34" r="3" fill="${INK}"/>
+      </svg>`;
+    case "arrow_barrage":
+      return `<svg viewBox="0 0 64 64" class="card-svg">
+        <path d="M14 28 L34 10 M24 42 L48 18 M34 54 L54 34" stroke="#0284c7" stroke-width="4.5" stroke-linecap="round"/>
+        <polygon points="12,30 22,29 14,21" fill="#ffc312" stroke="${INK}" stroke-width="2"/>
+        <polygon points="22,44 32,43 24,35" fill="#ffc312" stroke="${INK}" stroke-width="2"/>
+        <polygon points="32,56 42,55 34,47" fill="#ffc312" stroke="${INK}" stroke-width="2"/>
+      </svg>`;
     default:
       return "";
   }
@@ -416,8 +479,34 @@ export function getFeedIconSvg(iconName) {
   }
 }
 
-const CARDS_KEYS = new Set(["strike", "dodge", "slash", "peach", "wine", "crossbow", "steal", "dismantle"]);
-const ROLES_KEYS = new Set(["mom", "guard", "loyalist", "cowboy", "knight", "killer", "assassin", "lord", "undead", "reaper", "demon", "bounty", "trickster"]);
+const CARDS_KEYS = new Set(["strike", "dodge", "slash", "peach", "wine", "crossbow", "steal", "dismantle", "savage_assault", "arrow_barrage"]);
+const ROLES_KEYS = new Set(["mom", "guard", "loyalist", "cowboy", "knight", "doctor", "detective", "killer", "assassin", "lord", "undead", "reaper", "demon", "bounty", "trickster"]);
+
+export class Spring1D {
+  constructor(value = 0, stiffness = 210, damping = 15) {
+    this.value = value;
+    this.target = value;
+    this.vel = 0;
+    this.stiffness = stiffness;
+    this.damping = damping;
+  }
+
+  impulse(dv) {
+    this.vel += dv;
+  }
+
+  step(dt) {
+    const clamped = Math.min(0.05, Math.max(0.001, dt));
+    const force = -this.stiffness * (this.value - this.target) - this.damping * this.vel;
+    this.vel += force * clamped;
+    this.value += this.vel * clamped;
+    return this.value;
+  }
+
+  isSettled() {
+    return Math.abs(this.value - this.target) < 0.002 && Math.abs(this.vel) < 0.002;
+  }
+}
 
 export class VFXCanvas {
   constructor(canvasEl, getSeatPosFn, options = {}) {
@@ -425,18 +514,96 @@ export class VFXCanvas {
     this.ctx = canvasEl.getContext("2d");
     this.getSeatPos = getSeatPosFn;
     this.isAndroid = Boolean(options.isAndroid);
+    this.quality = this.isAndroid ? "medium" : "high";
+    this.fpsLimit = 0;
+    this.shakeIntensity = 1.0;
     this.effects = [];
     this.particles = [];
+    this.motes = [];
+    this.seatSprings = new Map();
+    this.currentTurnSeat = null;
     this.raf = null;
+    this.lastFrameTime = 0;
+    this.lastSpringTime = 0;
     this.hitStopUntil = 0;
+    this.tableActive = false;
 
     this._resize = this._resize.bind(this);
     this._loop = this._loop.bind(this);
     window.addEventListener("resize", this._resize);
     this._resize();
+    this._initAmbientMotes();
+  }
+
+  _initAmbientMotes() {
+    this.motes = [];
+    const count = 16;
+    for (let i = 0; i < count; i++) {
+      this.motes.push({
+        u: Math.random(),
+        v: Math.random(),
+        r: 2 + Math.random() * 2.5,
+        speed: 0.008 + Math.random() * 0.015,
+        phase: Math.random() * Math.PI * 2,
+      });
+    }
+  }
+
+  applyGraphicsSettings({ quality, fpsLimit, shakeIntensity }) {
+    if (quality) this.quality = quality;
+    this.fpsLimit = Number(fpsLimit || 0);
+    this.shakeIntensity = Math.max(0, Math.min(1, Number(shakeIntensity ?? 100) / 100));
+    this._resize();
+    if (this.quality === "low") {
+      document.querySelectorAll("[data-seat-pod]").forEach((pod) => {
+        pod.style.removeProperty("--sp-x");
+        pod.style.removeProperty("--sp-rot");
+        pod.style.removeProperty("--sp-sx");
+        pod.style.removeProperty("--sp-sy");
+        pod.style.removeProperty("--sp-lag-x");
+      });
+    } else if (this.tableActive) {
+      this.ensureRunning();
+    }
+  }
+
+  setTableActive(active, currentSeat = null) {
+    this.tableActive = Boolean(active);
+    this.currentTurnSeat = currentSeat;
+    if (this.tableActive && this.quality !== "low") {
+      this.ensureRunning();
+    }
+  }
+
+  triggerSeatSpring(seat, strength = 1.0) {
+    if (!seat || this.quality === "low") return;
+    let sp = this.seatSprings.get(seat);
+    if (!sp) {
+      sp = {
+        x: new Spring1D(0, 220, 12),
+        rot: new Spring1D(0, 180, 11),
+        sx: new Spring1D(1, 260, 14),
+        lagX: new Spring1D(0, 130, 10),
+      };
+      this.seatSprings.set(seat, sp);
+    }
+    const dir = Math.random() > 0.5 ? 1 : -1;
+    sp.x.impulse(dir * 75 * strength);
+    sp.rot.impulse(dir * 42 * strength);
+    sp.sx.impulse(1.65 * strength);
+    sp.lagX.impulse(-dir * 52 * strength);
+    this.ensureRunning();
+  }
+
+  ensureRunning() {
+    if (!this.raf) {
+      this._resize();
+      this.raf = requestAnimationFrame(this._loop);
+    }
   }
 
   triggerHitStop(durationMs = 65) {
+    if (this.quality === "low") return;
     const until = performance.now() + durationMs;
     if (until > this.hitStopUntil) {
       this.hitStopUntil = until;
@@ -444,7 +611,9 @@ export class VFXCanvas {
   }
 
   _scaledCount(base) {
-    return this.isAndroid ? Math.max(4, Math.round(base * 0.6)) : base;
+    const qMult = this.quality === "low" ? 0.4 : this.quality === "medium" ? 0.72 : 1.0;
+    const platMult = this.isAndroid ? 0.75 : 1.0;
+    return Math.max(3, Math.round(base * qMult * platMult));
   }
 
   _spawnToonBurst(at, color, shape = "star", count = 12, speed = 155, size = 14, duration = 640) {
@@ -472,7 +641,8 @@ export class VFXCanvas {
   _resize() {
     if (!this.canvas || !this.canvas.parentElement) return;
     const rect = this.canvas.parentElement.getBoundingClientRect();
-    const maxDpr = this.isAndroid ? 1.65 : 2;
+    const qMax = this.quality === "low" ? 1.15 : this.quality === "medium" ? 1.5 : 2;
+    const maxDpr = this.isAndroid ? Math.min(qMax, 1.65) : qMax;
     const dpr = Math.min(window.devicePixelRatio || 1, maxDpr);
     this.canvas.width = Math.max(1, Math.floor(rect.width * dpr));
     this.canvas.height = Math.max(1, Math.floor(rect.height * dpr));
@@ -566,6 +736,31 @@ export class VFXCanvas {
       const center = { x: this.width / 2, y: this.height / 2 };
       this.effects.push({ kind: "shockwave", at: center, color: "#9c51ff", start: now, duration: 820 });
       this._spawnToonBurst(center, "#c084fc", "star", 14, 200, 16, 720);
+    } else if (evt.type === "card_savage_assault" || evt.type === "card_arrow_barrage") {
+      const origin = pos(evt.source_seat);
+      const color = evt.type === "card_savage_assault" ? "#f59e0b" : "#38bdf8";
+      this.effects.push({ kind: "shockwave", at: origin, color, start: now, duration: 880 });
+      this._spawnToonBurst(origin, color, "star", 16, 230, 16, 720);
+    } else if (evt.type === "skill_doctor") {
+      const from = pos(evt.source_seat);
+      const to = pos(evt.target_seat);
+      this.effects.push({ kind: "beam", from, to, color: "#10b981", start: now, duration: 820 });
+      this.effects.push({ kind: "heal", at: to, color: "#34d399", start: now + 100, duration: 860 });
+      this._spawnToonBurst(to, "#34d399", "star", 14, 140, 16, 740);
+    } else if (evt.type === "skill_detective") {
+      const from = pos(evt.source_seat);
+      const to = pos(evt.target_seat);
+      this.effects.push({ kind: "beam", from, to, color: "#60a5fa", start: now, duration: 760 });
+      this._spawnToonBurst(to, "#93c5fd", "diamond", 10, 140, 14, 640);
+    } else if (evt.type === "skill_assassin_hit") {
+      const from = pos(evt.source_seat);
+      const to = pos(evt.target_seat);
+      this.triggerHitStop(85);
+      this.effects.push({ kind: "comic_slash", from, to, color: "#ff2e4c", start: now, duration: 700 });
+      this._spawnToonBurst(to, "#ff2e4c", "star", 16, 220, 16, 720);
+    } else if (evt.type === "skill_assassin_miss") {
+      const at = pos(evt.source_seat);
+      this._spawnToonBurst(at, "#cbd5e1", "puff", 8, 110, 14, 520);
     } else if (evt.type === "role_revealed" || evt.type === "lord_triggered" || evt.type === "bounty_rogue") {
       const at = pos(evt.seat);
       this.effects.push({ kind: "ring", at, color: "#ffc312", start: now, duration: 760 });
@@ -591,14 +786,119 @@ export class VFXCanvas {
     }
   }
 
+  _drawAmbientLife(ctx, now) {
+    if (this.quality === "low" || !this.tableActive || !this.width || !this.height) return;
+    const sec = now * 0.001;
+
+    // 1. Soft breathing glow ripple beneath active turn player
+    if (this.currentTurnSeat) {
+      const tp = this.getSeatPos(this.currentTurnSeat);
+      if (tp) {
+        const pulse = (sec * 0.75) % 1;
+        ctx.save();
+        ctx.strokeStyle = `rgba(255, 195, 18, ${(1 - pulse) * 0.55})`;
+        ctx.lineWidth = 4;
+        ctx.beginPath();
+        ctx.ellipse(tp.x, tp.y + 34, 72 + pulse * 36, 22 + pulse * 12, 0, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+      }
+    }
+
+    // 2. Corner cartoon swaying foliage & festive pennants (sinusoidal wind field)
+    const drawCornerLeafCluster = (ox, oy, flipX) => {
+      ctx.save();
+      ctx.translate(ox, oy);
+      ctx.scale(flipX, 1);
+      for (let i = 0; i < 3; i++) {
+        const sway = Math.sin(sec * 1.9 + i * 0.9 + ox * 0.01) * 0.09;
+        ctx.save();
+        ctx.rotate(-0.35 + i * 0.36 + sway);
+        ctx.fillStyle = i % 2 === 0 ? "#2ed573" : "#6ce082";
+        ctx.strokeStyle = INK;
+        ctx.lineWidth = 2.4;
+        ctx.beginPath();
+        ctx.ellipse(18, 0, 20, 9, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        ctx.restore();
+      }
+      ctx.restore();
+    };
+    drawCornerLeafCluster(18, 18, 1);
+    drawCornerLeafCluster(this.width - 18, 18, -1);
+
+    // 3. Drifting floating warm dust motes (high quality renders more motes)
+    const moteLimit = this.quality === "high" ? this.motes.length : Math.min(7, this.motes.length);
+    ctx.save();
+    for (let i = 0; i < moteLimit; i++) {
+      const m = this.motes[i];
+      const mx = ((m.u + Math.sin(sec * 0.4 + m.phase) * 0.04) * this.width);
+      const my = (((m.v - sec * m.speed) % 1 + 1) % 1) * this.height;
+      const alpha = 0.24 + 0.22 * Math.sin(sec * 2.1 + m.phase);
+      ctx.fillStyle = `rgba(255, 249, 214, ${alpha.toFixed(2)})`;
+      ctx.beginPath();
+      ctx.arc(mx, my, m.r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  _stepSeatSprings(now) {
+    const dt = this.lastSpringTime ? Math.min(0.05, (now - this.lastSpringTime) / 1000) : 0.016;
+    this.lastSpringTime = now;
+    if (this.quality === "low" || this.seatSprings.size === 0) return;
+
+    for (const [seat, sp] of this.seatSprings.entries()) {
+      const x = sp.x.step(dt);
+      const rot = sp.rot.step(dt);
+      const sx = sp.sx.step(dt);
+      const sy = 2 - sx; // volume-preserving squash & stretch
+      const lagX = sp.lagX.step(dt);
+
+      const pod = document.querySelector(`[data-seat-pod="${seat}"]`);
+      if (pod) {
+        pod.style.setProperty("--sp-x", `${x.toFixed(2)}px`);
+        pod.style.setProperty("--sp-rot", `${(rot * 0.14).toFixed(2)}deg`);
+        pod.style.setProperty("--sp-sx", sx.toFixed(3));
+        pod.style.setProperty("--sp-sy", Math.max(0.84, sy).toFixed(3));
+        pod.style.setProperty("--sp-lag-x", `${(lagX * 0.45).toFixed(2)}px`);
+      }
+
+      if (sp.x.isSettled() && sp.rot.isSettled() && sp.sx.isSettled() && sp.lagX.isSettled()) {
+        if (pod) {
+          pod.style.removeProperty("--sp-x");
+          pod.style.removeProperty("--sp-rot");
+          pod.style.removeProperty("--sp-sx");
+          pod.style.removeProperty("--sp-sy");
+          pod.style.removeProperty("--sp-lag-x");
+        }
+        this.seatSprings.delete(seat);
+      }
+    }
+  }
+
   _loop(now) {
+    if (this.fpsLimit > 0 && this.lastFrameTime) {
+      const minDelta = 1000 / this.fpsLimit;
+      if (now - this.lastFrameTime < minDelta - 1) {
+        this.raf = requestAnimationFrame(this._loop);
+        return;
+      }
+    }
+    this.lastFrameTime = now;
+
     if (now < this.hitStopUntil) {
       this.raf = requestAnimationFrame(this._loop);
       return;
     }
 
+    this._stepSeatSprings(now);
+
     const ctx = this.ctx;
     ctx.clearRect(0, 0, this.width, this.height);
+
+    this._drawAmbientLife(ctx, now);
 
     const aliveFx = [];
     for (const fx of this.effects) {
@@ -632,7 +932,13 @@ export class VFXCanvas {
     }
     this.particles = aliveParticles;
 
-    if (this.effects.length > 0 || this.particles.length > 0) {
+    const keepRunning =
+      this.effects.length > 0 ||
+      this.particles.length > 0 ||
+      this.seatSprings.size > 0 ||
+      (this.tableActive && this.quality !== "low");
+
+    if (keepRunning) {
       this.raf = requestAnimationFrame(this._loop);
     } else {
       this.raf = null;

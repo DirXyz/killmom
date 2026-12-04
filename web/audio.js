@@ -21,11 +21,27 @@ const EVENT_SFX_MAP = {
   card_drawn: "draw",
   card_strike: "strike",
   card_slash: "slash",
+  card_crossbow: "strike",
+  card_savage_assault: "explode",
+  card_arrow_barrage: "slash",
+  card_aoe_defend: "dodge",
   card_dodge: "dodge",
   card_peach: "peach",
+  card_wine: "peach",
+  card_steal: "draw",
+  card_dismantle: "damage",
   skill_guard: "peach",
+  skill_doctor: "peach",
+  skill_detective: "reveal",
   skill_loyalist: "explode",
   skill_killer: "strike",
+  skill_assassin_hit: "slash",
+  skill_assassin_miss: "dodge",
+  skill_cowboy_lock: "reveal",
+  skill_cowboy_fire: "explode",
+  skill_knight: "duel",
+  skill_lord: "reveal",
+  skill_reaper: "slash",
   damage: "damage",
   role_revealed: "reveal",
   lord_triggered: "reveal",
@@ -38,8 +54,92 @@ export class SoundEngine {
   constructor() {
     this.ctx = null;
     this.muted = false;
+    this.masterVolume = 1.0;
+    this.bgmVolume = 0.45;
+    this.sfxVolume = 0.85;
+    this.bgmEnabled = true;
+    this.sfxEnabled = true;
     this.buffers = new Map();
     this._loading = false;
+    this._bgmTimer = null;
+    this._bgmStep = 0;
+    this._unlocked = false;
+  }
+
+  applySettings(cfg) {
+    if (!cfg) return;
+    this.muted = Boolean(cfg.muted);
+    this.bgmEnabled = cfg.bgm_enabled !== undefined ? Boolean(cfg.bgm_enabled) : true;
+    this.sfxEnabled = cfg.sfx_enabled !== undefined ? Boolean(cfg.sfx_enabled) : true;
+    this.masterVolume = Math.max(0, Math.min(1, Number(cfg.master_volume ?? 100) / 100));
+    this.bgmVolume = Math.max(0, Math.min(1, Number(cfg.bgm_volume ?? 45) / 100));
+    this.sfxVolume = Math.max(0, Math.min(1, Number(cfg.sfx_volume ?? 85) / 100));
+    this._syncBgmState();
+  }
+
+  unlockFromGesture() {
+    this._unlocked = true;
+    this._ensureCtx();
+    this._syncBgmState();
+  }
+
+  _effectiveSfxGain() {
+    if (this.muted || !this.sfxEnabled) return 0;
+    return this.masterVolume * this.sfxVolume;
+  }
+
+  _effectiveBgmGain() {
+    if (this.muted || !this.bgmEnabled) return 0;
+    return this.masterVolume * this.bgmVolume * 0.12;
+  }
+
+  _syncBgmState() {
+    const shouldPlay = this._unlocked && this._effectiveBgmGain() > 0.002;
+    if (shouldPlay && !this._bgmTimer) {
+      const notes = [523.25, 659.25, 783.99, 659.25, 587.33, 698.46, 880.0, 783.99];
+      this._bgmTimer = setInterval(() => {
+        if (!this.ctx || this.ctx.state !== "running") return;
+        const g = this._effectiveBgmGain();
+        if (g <= 0.002) return;
+        const f = notes[this._bgmStep % notes.length];
+        this._bgmStep++;
+        const now = this.ctx.currentTime;
+        const osc = this.ctx.createOscillator();
+        const gain = this.ctx.createGain();
+        osc.type = "triangle";
+        osc.frequency.setValueAtTime(f, now);
+        gain.gain.setValueAtTime(0.001, now);
+        gain.gain.linearRampToValueAtTime(g * 0.55, now + 0.03);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.36);
+        osc.connect(gain);
+        gain.connect(this.ctx.destination);
+        osc.start(now);
+        osc.stop(now + 0.38);
+      }, 460);
+    } else if (!shouldPlay && this._bgmTimer) {
+      clearInterval(this._bgmTimer);
+      this._bgmTimer = null;
+    }
+  }
+
+  playPreviewTone(channel = "sfx") {
+    const ctx = this._ensureCtx();
+    if (!ctx) return;
+    const base = channel === "bgm" ? this.masterVolume * this.bgmVolume : this.masterVolume * this.sfxVolume;
+    const g = this.muted ? 0 : Math.max(0.01, base * 0.16);
+    if (g <= 0) return;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = channel === "bgm" ? "triangle" : "sine";
+    osc.frequency.setValueAtTime(channel === "bgm" ? 587.33 : 740, now);
+    osc.frequency.exponentialRampToValueAtTime(channel === "bgm" ? 783.99 : 1046.5, now + 0.09);
+    gain.gain.setValueAtTime(g, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.13);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.14);
   }
 
   _ensureCtx() {
@@ -76,6 +176,8 @@ export class SoundEngine {
   }
 
   _playBuffer(key, gainVal = 0.55) {
+    const sfxMult = this._effectiveSfxGain();
+    if (sfxMult <= 0.001) return false;
     const ctx = this._ensureCtx();
     if (!ctx) return false;
     const buf = this.buffers.get(key);
@@ -83,7 +185,7 @@ export class SoundEngine {
     const src = ctx.createBufferSource();
     src.buffer = buf;
     const gain = ctx.createGain();
-    gain.gain.value = gainVal;
+    gain.gain.value = gainVal * sfxMult;
     src.connect(gain);
     gain.connect(ctx.destination);
     src.start(ctx.currentTime);
@@ -91,6 +193,10 @@ export class SoundEngine {
   }
 
   suspend() {
+    if (this._bgmTimer) {
+      clearInterval(this._bgmTimer);
+      this._bgmTimer = null;
+    }
     if (this.ctx && this.ctx.state === "running") {
       this.ctx.suspend().catch(() => {});
     }
@@ -98,12 +204,15 @@ export class SoundEngine {
 
   resume() {
     if (this.ctx && this.ctx.state === "suspended") {
-      this.ctx.resume().catch(() => {});
+      this.ctx.resume().then(() => this._syncBgmState()).catch(() => {});
+    } else {
+      this._syncBgmState();
     }
   }
 
   _tone(freq, endFreq, duration, type = "sine", gainVal = 0.14) {
-    if (this.muted) return;
+    const sfxMult = this._effectiveSfxGain();
+    if (sfxMult <= 0.001) return;
     const ctx = this._ensureCtx();
     if (!ctx) return;
     const now = ctx.currentTime;
@@ -114,7 +223,7 @@ export class SoundEngine {
     if (endFreq !== freq) {
       osc.frequency.exponentialRampToValueAtTime(Math.max(20, endFreq), now + duration);
     }
-    gain.gain.setValueAtTime(gainVal, now);
+    gain.gain.setValueAtTime(Math.max(0.001, gainVal * sfxMult), now);
     gain.gain.exponentialRampToValueAtTime(0.001, now + duration);
     osc.connect(gain);
     gain.connect(ctx.destination);
@@ -123,7 +232,7 @@ export class SoundEngine {
   }
 
   playEvent(evtType) {
-    if (this.muted) return;
+    if (this._effectiveSfxGain() <= 0.001) return;
     const mapped = EVENT_SFX_MAP[evtType];
     if (mapped && this._playBuffer(mapped, evtType === "damage" ? 0.35 : 0.55)) {
       return;
@@ -220,7 +329,7 @@ export class VoiceChat {
     }
     if (!this.stream) {
       if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-        throw new Error("当前环境不支持麦克风权限（请使用本地桌面客户端打开）。");
+        throw new Error("没拿到麦克风权限，检查下系统或应用设置再试麦吧。");
       }
       this.stream = await navigator.mediaDevices.getUserMedia({
         audio: {

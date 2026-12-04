@@ -163,7 +163,7 @@ class UpdateManager:
                             "ok": False,
                             "rate_limited": True,
                             "html_url": GITHUB_RELEASES_PAGE,
-                            "error": f"GitHub API 请求触发限流 HTTP {resp.status}{reset_tip}。请稍后再试，或使用加速镜像/手动打开 Releases 页面下载。",
+                            "error": f"GitHub 有点忙（限流 HTTP {resp.status}{reset_tip}），稍等会儿再试，或在设置里挑个加速镜像！",
                         }
                     if resp.status == 404:
                         return {
@@ -172,7 +172,7 @@ class UpdateManager:
                             "latest_version": APP_VERSION,
                             "tag_name": f"v{APP_VERSION}",
                             "has_update": False,
-                            "release_notes": "仓库暂未发布 Release 版本。",
+                            "release_notes": "仓库里还没有发布新版本呢。",
                             "html_url": GITHUB_RELEASES_PAGE,
                             "asset": None,
                         }
@@ -180,20 +180,20 @@ class UpdateManager:
                         return {
                             "ok": False,
                             "html_url": GITHUB_RELEASES_PAGE,
-                            "error": f"GitHub 返回异常状态码：HTTP {resp.status}",
+                            "error": f"GitHub 没接住请求：HTTP {resp.status}",
                         }
                     payload = await resp.json()
         except asyncio.TimeoutError:
             return {
                 "ok": False,
                 "html_url": GITHUB_RELEASES_PAGE,
-                "error": "连接 GitHub Releases 超时，请检查网络或配置 GitHub 加速镜像前缀后重试。",
+                "error": "去 GitHub 瞄新版超时了，换个加速镜像再试一下吧！",
             }
         except Exception as exc:
             return {
                 "ok": False,
                 "html_url": GITHUB_RELEASES_PAGE,
-                "error": f"检查更新失败：{exc}（可尝试配置加速镜像前缀）",
+                "error": f"检查更新卡壳了：{exc}（可以试试配置加速镜像）",
             }
 
         tag_name = str(payload.get("tag_name") or "").strip()

@@ -51,6 +51,9 @@ class PlayerState:
     bounty_joined_faction: Optional[str] = None
     bounty_rogue: bool = False
     reaper_skill_used: bool = False
+    doctor_skill_used: bool = False
+    detective_skill_used: bool = False
+    assassin_skill_used: bool = False
     wine_buff: bool = False
     wine_used_this_turn: bool = False
     dying_trigger_seat: Optional[int] = None
@@ -567,17 +570,6 @@ class GameEngine:
         if self._check_win_conditions():
             return
 
-        if target.role == "assassin" and target.lord_reveals_used < self.settings.lord_reveal_max_uses:
-            unrevealed = [p.seat for p in self.players if not p.revealed]
-            if unrevealed:
-                self.active_prompt = {
-                    "type": "lord_reveal",
-                    "actor_seat": target.seat,
-                    "candidates": unrevealed,
-                }
-                self._add_log(f"{target.seat}号是【刺客】，触发临终敕令，正在选择一名玩家公布真实身份！")
-                self._emit_event("lord_triggered", {"seat": target.seat})
-
     def _apply_damage(
         self,
         target_seat: int,
@@ -585,22 +577,33 @@ class GameEngine:
         source_seat: Optional[int],
         allow_self_save: bool = True,
         force_instant_dead: bool = False,
+        reduce_max_hp: int = 0,
     ) -> None:
         target = self._player_by_seat(target_seat)
         if target.status != "alive" or self.phase != "playing":
             return
 
+        if reduce_max_hp > 0:
+            target.max_hp = max(1, target.max_hp - reduce_max_hp)
         target.hp -= amount
+        if target.hp > target.max_hp:
+            target.hp = target.max_hp
+
         self._emit_event(
             "damage",
             {
                 "source_seat": source_seat,
                 "target_seat": target_seat,
                 "amount": amount,
+                "reduce_max_hp": reduce_max_hp,
                 "hp_after": max(0, target.hp),
+                "max_hp_after": target.max_hp,
             },
         )
-        self._add_log(f"{target.seat}号【{target.name}】受到 {amount} 点伤害（当前血量：{max(0, target.hp)}）。")
+        max_hp_note = f"，同时最大生命值 -{reduce_max_hp}（当前上限：{target.max_hp}）" if reduce_max_hp > 0 else ""
+        self._add_log(
+            f"{target.seat}号【{target.name}】受到 {amount} 点伤害（当前血量：{max(0, target.hp)}）{max_hp_note}。"
+        )
 
         if target.hp <= 0:
             can_save_cards = any(c["type"] in ("peach", "wine") for c in target.hand)
@@ -646,6 +649,31 @@ class GameEngine:
                     source_seat=eff.get("source_seat"),
                     allow_self_save=True,
                 )
+            elif etype == "aoe_step":
+                target = self._player_by_seat(eff["target_seat"])
+                if target.status != "alive":
+                    continue
+                needed = eff["card_needed"]
+                has_card = any(c["type"] == needed for c in target.hand)
+                if has_card and not target.sealed_active:
+                    self.active_prompt = {
+                        "type": "aoe_respond",
+                        "aoe_type": eff["aoe_type"],
+                        "card_needed": needed,
+                        "target_seat": target.seat,
+                        "source_seat": eff["source_seat"],
+                    }
+                    break
+                if target.sealed_active and has_card:
+                    self._add_log(
+                        f"{target.seat}号【{target.name}】处于【领主】威压封锁中，无法打出【{CARDS[needed]['name']}】响应！"
+                    )
+                self._apply_damage(
+                    target_seat=target.seat,
+                    amount=1,
+                    source_seat=eff.get("source_seat"),
+                    allow_self_save=True,
+                )
             elif etype == "damage":
                 self._apply_damage(
                     target_seat=eff["target_seat"],
@@ -653,6 +681,7 @@ class GameEngine:
                     source_seat=eff.get("source_seat"),
                     allow_self_save=eff.get("allow_self_save", True),
                     force_instant_dead=eff.get("force_instant_dead", False),
+                    reduce_max_hp=int(eff.get("reduce_max_hp", 0)),
                 )
             elif etype == "zero_hp":
                 t = self._player_by_seat(eff["target_seat"])
@@ -791,12 +820,18 @@ class GameEngine:
             self._action_play_steal(actor, action)
         elif atype == "play_dismantle":
             self._action_play_dismantle(actor, action)
+        elif atype == "play_savage_assault":
+            self._action_play_aoe(actor, action, "savage_assault", "strike")
+        elif atype == "play_arrow_barrage":
+            self._action_play_aoe(actor, action, "arrow_barrage", "dodge")
         elif atype == "end_turn":
             self._action_end_turn(actor)
         elif atype == "discard":
             self._action_discard(actor, action)
         elif atype == "respond_dodge":
             self._action_respond_dodge(actor, action)
+        elif atype == "respond_aoe":
+            self._action_respond_aoe(actor, action)
         elif atype == "respond_self_save":
             self._action_respond_self_save(actor, action)
         elif atype == "respond_lord_reveal":
@@ -813,8 +848,14 @@ class GameEngine:
             self._action_skill_cowboy_fire(actor)
         elif atype == "skill_knight":
             self._action_skill_knight(actor, action)
+        elif atype == "skill_doctor":
+            self._action_skill_doctor(actor, action)
+        elif atype == "skill_detective":
+            self._action_skill_detective(actor, action)
         elif atype == "skill_killer":
             self._action_skill_killer(actor, action)
+        elif atype == "skill_assassin":
+            self._action_skill_assassin(actor, action)
         elif atype == "skill_lord":
             self._action_skill_lord(actor, action)
         elif atype == "skill_reaper":
@@ -1294,6 +1335,48 @@ class GameEngine:
         )
         self._emit_event("card_dismantle", {"source_seat": actor.seat, "target_seat": target.seat})
 
+    def _action_play_aoe(
+        self, actor: PlayerState, action: Dict[str, Any], card_type: str, card_needed: str
+    ) -> None:
+        self._require_can_play_cards(actor)
+        if self._active_dueling_knight_for(actor) is not None:
+            raise GameError("你正在【骑士决斗】中，不能使用群体锦囊牌。")
+
+        card = self._pop_card(actor, str(action.get("card_id", "")), card_type)
+        self._discard_card(card)
+
+        cname = CARDS[card_type]["name"]
+        need_name = CARDS[card_needed]["name"]
+        self._add_log(
+            f"{actor.seat}号【{actor.name}】打出了【{cname}】！除其外所有存活玩家须顺时针打出【{need_name}】，否则 -1 血。"
+        )
+        self._add_feed(
+            kind=f"play_{card_type}",
+            icon=card_type,
+            badge=cname,
+            actor=actor,
+            target_text="全场存活角色",
+            accent="gold" if card_type == "arrow_barrage" else "orange",
+        )
+        self._emit_event(f"card_{card_type}", {"source_seat": actor.seat})
+
+        cw_seats = self._seats_in_cw_arc(actor.seat, actor.seat)
+        for s in cw_seats:
+            if s == actor.seat:
+                continue
+            p = self._player_by_seat(s)
+            if p.status == "alive":
+                self.effect_queue.append(
+                    {
+                        "type": "aoe_step",
+                        "aoe_type": card_type,
+                        "card_needed": card_needed,
+                        "source_seat": actor.seat,
+                        "target_seat": s,
+                    }
+                )
+        self._process_queue()
+
     def _action_end_turn(self, actor: PlayerState) -> None:
         self._require_own_action_phase(actor)
         excess = len(actor.hand) - self.settings.max_hand_size
@@ -1363,6 +1446,7 @@ class GameEngine:
                 self._add_log(f"{actor.seat}号【亡灵】未能打出【闪】，被【斩】彻底击杀出局！")
                 self._mark_thoroughly_dead(actor, badge="斩杀亡灵", target_text="濒死被斩彻底出局")
             else:
+                reduce_max_hp = int(prompt.get("reduce_max_hp", 0))
                 self._add_log(f"{actor.seat}号【{actor.name}】未打出【闪】，承受本次 {amount} 点伤害。")
                 self.effect_queue.insert(
                     0,
@@ -1370,10 +1454,65 @@ class GameEngine:
                         "type": "damage",
                         "target_seat": actor.seat,
                         "amount": amount,
+                        "reduce_max_hp": reduce_max_hp,
                         "source_seat": source_seat,
                         "allow_self_save": True,
                     },
                 )
+
+        self._process_queue()
+
+    def _action_respond_aoe(self, actor: PlayerState, action: Dict[str, Any]) -> None:
+        prompt = self.active_prompt
+        if not prompt or prompt["type"] != "aoe_respond" or prompt["target_seat"] != actor.seat:
+            raise GameError("当前不需要你响应群体锦囊牌。")
+
+        use_card = bool(action.get("use_card", False))
+        aoe_type = prompt["aoe_type"]
+        needed = prompt["card_needed"]
+        source_seat = prompt["source_seat"]
+        self.active_prompt = None
+
+        need_name = CARDS[needed]["name"]
+        aoe_name = CARDS[aoe_type]["name"]
+
+        if use_card:
+            if actor.sealed_active:
+                raise GameError(f"处于【领主】威压封锁状态，无法打出【{need_name}】！")
+            card_id = action.get("card_id")
+            if not card_id:
+                match = next((c for c in actor.hand if c["type"] == needed), None)
+                if not match:
+                    raise GameError(f"手牌中没有【{need_name}】。")
+                card_id = match["id"]
+            card = self._pop_card(actor, str(card_id), needed)
+            self._discard_card(card)
+            source_player = self._player_by_seat(source_seat)
+            self._add_log(f"{actor.seat}号【{actor.name}】打出【{need_name}】响应了【{aoe_name}】！")
+            self._add_feed(
+                kind=f"aoe_{needed}",
+                icon=needed,
+                badge=f"{need_name}·抵御",
+                actor=actor,
+                target=source_player,
+                accent="blue",
+            )
+            self._emit_event(
+                "card_dodge" if needed == "dodge" else "card_aoe_defend",
+                {"seat": actor.seat, "source_seat": source_seat, "card_needed": needed, "aoe_type": aoe_type},
+            )
+        else:
+            self._add_log(f"{actor.seat}号【{actor.name}】未打出【{need_name}】，承受【{aoe_name}】1点伤害！")
+            self.effect_queue.insert(
+                0,
+                {
+                    "type": "damage",
+                    "target_seat": actor.seat,
+                    "amount": 1,
+                    "source_seat": source_seat,
+                    "allow_self_save": True,
+                },
+            )
 
         self._process_queue()
 
@@ -1772,12 +1911,12 @@ class GameEngine:
 
         dodge_note = "可被【闪】躲避" if self.settings.killer_skill_dodgeable else "不可被【闪】躲避"
         self._add_log(
-            f"【技能暴露】{actor.seat}号【{actor.name}】（杀手）自爆身份对 {target.seat}号【{target.name}】打出 1 点伤害（{dodge_note}）！"
+            f"【技能暴露】{actor.seat}号【{actor.name}】（杀手）自爆身份对 {target.seat}号【{target.name}】造成 1 点伤害并扣除 1 点最大生命值（{dodge_note}）！"
         )
         self._add_feed(
             kind="skill_killer",
             icon="killer",
-            badge="暗杀",
+            badge="暗杀(-1上限)",
             actor=actor,
             target=target,
             accent="red",
@@ -1792,6 +1931,7 @@ class GameEngine:
                 "source_seat": actor.seat,
                 "kind": "killer_skill",
                 "amount": 1,
+                "reduce_max_hp": 1,
             }
             self._check_win_conditions()
         else:
@@ -1800,11 +1940,177 @@ class GameEngine:
                     "type": "damage",
                     "target_seat": target.seat,
                     "amount": 1,
+                    "reduce_max_hp": 1,
                     "source_seat": actor.seat,
                     "allow_self_save": True,
                 }
             )
             self._process_queue()
+
+    def _action_skill_doctor(self, actor: PlayerState, action: Dict[str, Any]) -> None:
+        if actor.role != "doctor":
+            raise GameError("只有【医生】可以发动起死回生。")
+        self._can_use_active_skill(actor)
+        if actor.doctor_skill_used:
+            raise GameError("医生的【起死回生】整局限使用一次。")
+
+        target_seat = int(action.get("target_seat", 0))
+        if target_seat == actor.seat:
+            raise GameError("不能对自己使用【起死回生】。")
+        self._assert_knight_duel_target(actor, target_seat)
+        target = self._player_by_seat(target_seat)
+        if target.status not in ("dead", "dying"):
+            raise GameError("只能复活已出局或濒死的玩家。")
+
+        actor.doctor_skill_used = True
+        self._reveal_skill_user(actor)
+        if target.role == "undead":
+            target.max_hp = max(1, self.settings.undead_revive_max_hp)
+        target.status = "alive"
+        target.dying_trigger_seat = None
+        target.dying_rounds_left = 0
+        target.hp = max(1, min(target.max_hp, self.settings.revive_hp))
+
+        self._add_log(
+            f"【技能暴露】{actor.seat}号【{actor.name}】（医生）施展【起死回生】，将 {target.seat}号【{target.name}】复活（恢复至 {target.hp} 血，保留原手牌）！"
+        )
+        self._add_feed(
+            kind="skill_doctor",
+            icon="doctor",
+            badge="起死回生",
+            actor=actor,
+            target=target,
+            detail=f"复活至{target.hp}♥",
+            accent="green",
+        )
+        self._emit_event("skill_doctor", {"source_seat": actor.seat, "target_seat": target.seat, "hp": target.hp})
+        self._check_win_conditions()
+
+    def _action_skill_detective(self, actor: PlayerState, action: Dict[str, Any]) -> None:
+        if actor.role != "detective":
+            raise GameError("只有【侦探】可以发动真相大白。")
+        self._can_use_active_skill(actor)
+        if actor.detective_skill_used:
+            raise GameError("侦探的【真相大白】整局限使用一次。")
+
+        target_seat = int(action.get("target_seat", 0))
+        if target_seat == actor.seat:
+            raise GameError("不能对自己使用【真相大白】。")
+        self._assert_knight_duel_target(actor, target_seat)
+        target = self._player_by_seat(target_seat)
+        if target.status not in ("alive", "dying"):
+            raise GameError("只能对存活或濒死玩家发动【真相大白】。")
+        if target.revealed:
+            raise GameError("该玩家的身份已经公开。")
+
+        actor.detective_skill_used = True
+        self._reveal_skill_user(actor)
+        target.revealed = True
+        role_name = ROLES[target.role]["name"]
+
+        self._add_log(
+            f"【技能暴露】{actor.seat}号【{actor.name}】（侦探）发动【真相大白】，揭露 {target.seat}号【{target.name}】是【{role_name}】！"
+        )
+        self._add_feed(
+            kind="skill_detective",
+            icon="detective",
+            badge="真相大白",
+            actor=actor,
+            target=target,
+            detail=role_name,
+            accent="blue",
+        )
+        self._emit_event("skill_detective", {"source_seat": actor.seat, "target_seat": target.seat, "role": target.role})
+        self._emit_event("role_revealed", {"seat": target.seat, "role": target.role, "by_detective": actor.seat})
+        self._check_win_conditions()
+
+    def _action_skill_assassin(self, actor: PlayerState, action: Dict[str, Any]) -> None:
+        if actor.role != "assassin":
+            raise GameError("只有【刺客】可以发动精准刺杀。")
+        self._can_use_active_skill(actor)
+        if actor.assassin_skill_used:
+            raise GameError("刺客的【精准刺杀】整局限使用一次。")
+
+        target_seat = int(action.get("target_seat", 0))
+        if target_seat == actor.seat:
+            raise GameError("不能刺杀自己。")
+        self._assert_knight_duel_target(actor, target_seat)
+        target = self._player_by_seat(target_seat)
+        if target.status != "alive":
+            raise GameError("只能刺杀存活玩家。")
+        if target.revealed:
+            raise GameError("只能猜测尚未公开身份的玩家。")
+
+        guessed_role = str(action.get("guessed_role", "")).strip()
+        if guessed_role not in ROLES:
+            raise GameError("请选择有效的猜测职业。")
+
+        actor.assassin_skill_used = True
+        self._reveal_skill_user(actor)
+        guess_name = ROLES[guessed_role]["name"]
+
+        if target.role == guessed_role:
+            if target.hp > 1:
+                dmg = target.hp - 1
+                self._add_log(
+                    f"【精准刺杀命中！】{actor.seat}号【{actor.name}】精准猜中 {target.seat}号【{target.name}】是【{guess_name}】，使其重创掉至 1 血！"
+                )
+                self._add_feed(
+                    kind="skill_assassin",
+                    icon="assassin",
+                    badge=f"猜中·{guess_name}",
+                    actor=actor,
+                    target=target,
+                    detail="降至1血",
+                    accent="red",
+                )
+                self._emit_event(
+                    "skill_assassin_hit",
+                    {"source_seat": actor.seat, "target_seat": target.seat, "guessed_role": guessed_role, "lethal": False},
+                )
+                self._apply_damage(target.seat, dmg, source_seat=actor.seat, allow_self_save=False)
+            else:
+                self._add_log(
+                    f"【精准刺杀毙命！】{actor.seat}号【{actor.name}】精准猜中 1 血的 {target.seat}号【{target.name}】是【{guess_name}】，{'令其进入亡灵濒死！' if target.role == 'undead' else '直接将其秒杀出局！'}"
+                )
+                self._add_feed(
+                    kind="skill_assassin",
+                    icon="assassin",
+                    badge=f"秒杀·{guess_name}",
+                    actor=actor,
+                    target=target,
+                    detail="直接出局" if target.role != "undead" else "打入濒死",
+                    accent="red",
+                )
+                self._emit_event(
+                    "skill_assassin_hit",
+                    {"source_seat": actor.seat, "target_seat": target.seat, "guessed_role": guessed_role, "lethal": True},
+                )
+                self._apply_damage(
+                    target.seat,
+                    1,
+                    source_seat=actor.seat,
+                    allow_self_save=False,
+                    force_instant_dead=(target.role != "undead"),
+                )
+        else:
+            self._add_log(
+                f"【精准刺杀落空】{actor.seat}号【{actor.name}】（刺客）猜测 {target.seat}号【{target.name}】为【{guess_name}】失败，刺客身份暴露且技能失效！"
+            )
+            self._add_feed(
+                kind="skill_assassin",
+                icon="assassin",
+                badge="刺杀猜错",
+                actor=actor,
+                target=target,
+                detail=f"非{guess_name}",
+                accent="pink",
+            )
+            self._emit_event(
+                "skill_assassin_miss",
+                {"source_seat": actor.seat, "target_seat": target.seat, "guessed_role": guessed_role},
+            )
+            self._check_win_conditions()
 
     def _action_skill_lord(self, actor: PlayerState, action: Dict[str, Any]) -> None:
         if actor.role != "lord":
@@ -1997,6 +2303,9 @@ class GameEngine:
             "knight_skill_used": p.knight_skill_used if (is_self or p.revealed or god_view) else False,
             "knight_duel_target_seat": p.knight_duel_target_seat,
             "reaper_skill_used": p.reaper_skill_used if (is_self or p.revealed or god_view) else False,
+            "doctor_skill_used": p.doctor_skill_used if (is_self or p.revealed or god_view) else False,
+            "detective_skill_used": p.detective_skill_used if (is_self or p.revealed or god_view) else False,
+            "assassin_skill_used": p.assassin_skill_used if (is_self or p.revealed or god_view) else False,
             "bounty_joined_faction": p.bounty_joined_faction if (is_self or god_view) else None,
             "bounty_rogue": p.bounty_rogue,
             "sealed_active": p.sealed_active,
@@ -2065,6 +2374,7 @@ class GameEngine:
             "discard_pile_count": len(self.discard_pile),
             "top_discard": self.discard_pile[-1] if self.discard_pile else None,
             "settings": self.settings.to_dict(),
+            "available_roles": list(self.settings.enabled_roles),
             "players": players_view,
             "active_prompt": prompt_view,
             "winner": self.winner,
@@ -2135,6 +2445,7 @@ class GameEngine:
             "discard_pile_count": len(self.discard_pile),
             "top_discard": self.discard_pile[-1] if self.discard_pile else None,
             "settings": self.settings.to_dict(),
+            "available_roles": list(self.settings.enabled_roles),
             "players": players_view,
             "active_prompt": prompt_view,
             "winner": self.winner,

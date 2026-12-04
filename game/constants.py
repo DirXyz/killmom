@@ -44,21 +44,37 @@ ROLES: Dict[str, Dict[str, str]] = {
         "skill_name": "骑士决斗",
         "description": "整局限1次，使用后暴露身份并选择一名存活玩家发起决斗：在骑士或目标任意一方进入濒死或死亡前，该目标只能对骑士或自己出牌/发动技能。",
     },
+    "doctor": {
+        "id": "doctor",
+        "name": "医生",
+        "faction": "mom",
+        "faction_name": "妈妈阵营",
+        "skill_name": "起死回生",
+        "description": "整局限1次，使用后暴露身份，选择任意一名已出局或濒死的玩家将其复活（恢复开局设定血量并保留原手牌；亡灵复活上限按规则调整）。",
+    },
+    "detective": {
+        "id": "detective",
+        "name": "侦探",
+        "faction": "mom",
+        "faction_name": "妈妈阵营",
+        "skill_name": "真相大白",
+        "description": "整局限1次，使用后暴露身份，主动选择一名未公开身份的存活或濒死玩家，将其真实身份公布于众。",
+    },
     "killer": {
         "id": "killer",
         "name": "杀手",
         "faction": "killer",
         "faction_name": "杀手阵营",
         "skill_name": "暗杀",
-        "description": "整局限1次，使用后暴露身份，对任意存活玩家造成1点伤害（能否被【闪】躲避取决于房主设置）。",
+        "description": "整局限1次，使用后暴露身份，对任意存活玩家造成1点伤害并同时扣除其1点最大生命值（最低减至1；能否被【闪】躲避取决于房主设置）。",
     },
     "assassin": {
         "id": "assassin",
         "name": "刺客",
         "faction": "killer",
         "faction_name": "杀手阵营",
-        "skill_name": "临终敕令",
-        "description": "死亡或进入濒死时可选择一名未暴露身份的玩家，将其真实身份公布于众（触发次数开局前可设）。",
+        "skill_name": "精准刺杀",
+        "description": "整局限1次，使用后暴露身份并猜测一名未公开玩家的职业：猜对令其降至1血（1血直接出局，亡灵进濒死）；猜错仅暴露身份且技能失效。",
     },
     "lord": {
         "id": "lord",
@@ -119,6 +135,8 @@ ALL_ROLE_ORDER = [
     "loyalist",
     "cowboy",
     "knight",
+    "doctor",
+    "detective",
     "killer",
     "assassin",
     "lord",
@@ -129,7 +147,7 @@ ALL_ROLE_ORDER = [
     "trickster",
 ]
 
-MOM_POOL_ROLES = ["mom", "guard", "loyalist", "cowboy", "knight"]
+MOM_POOL_ROLES = ["mom", "guard", "loyalist", "cowboy", "knight", "doctor", "detective"]
 KILLER_POOL_ROLES = ["killer", "assassin", "lord", "undead", "reaper"]
 THIRD_FACTION_ROLES = ["demon", "bounty", "trickster"]
 INDEPENDENT_WIN_FACTIONS = {"demon", "trickster", "bounty_solo", "third"}
@@ -184,6 +202,16 @@ CARDS: Dict[str, Dict[str, str]] = {
         "name": "过河拆墙",
         "description": "对任意一名有手牌的存活或濒死玩家使用，使其随机弃置1张手牌（不消耗攻击次数）。",
     },
+    "savage_assault": {
+        "id": "savage_assault",
+        "name": "南蛮入侵",
+        "description": "顺时针依次对除你外所有存活玩家结算：每名玩家须打出一张【杀】，否则受到1点伤害（不消耗攻击次数，不吃【酒】加成）。",
+    },
+    "arrow_barrage": {
+        "id": "arrow_barrage",
+        "name": "万箭齐发",
+        "description": "顺时针依次对除你外所有存活玩家结算：每名玩家须打出一张【闪】，否则受到1点伤害（不消耗攻击次数，不吃【酒】加成）。",
+    },
 }
 
 CARD_TYPES = [
@@ -195,6 +223,8 @@ CARD_TYPES = [
     "crossbow",
     "steal",
     "dismantle",
+    "savage_assault",
+    "arrow_barrage",
 ]
 RPS_CHOICES = ["rock", "paper", "scissors"]
 
@@ -230,6 +260,8 @@ DEFAULT_DECK_WEIGHTS = {
     "crossbow": 4,
     "steal": 6,
     "dismantle": 6,
+    "savage_assault": 4,
+    "arrow_barrage": 4,
 }
 
 
@@ -259,7 +291,7 @@ class RoomSettings:
     undead_revive_max_hp: int = 2
 
     def __post_init__(self) -> None:
-        self.player_count = max(4, min(11, int(self.player_count)))
+        self.player_count = max(4, min(13, int(self.player_count)))
         if self.role_pool_mode not in ("random", "custom"):
             self.role_pool_mode = "random"
         clean_roles = [r for r in self.enabled_roles if r in ROLES]
@@ -295,7 +327,7 @@ class RoomSettings:
             data.get("loyalist_damage"), max(1, initial_hp - 1), 1, 10
         )
         max_spectators = _clamp_int(data.get("max_spectators"), 8, 0, 20)
-        player_count = _clamp_int(data.get("player_count"), 6, 4, 11)
+        player_count = _clamp_int(data.get("player_count"), 6, 4, 13)
         undead_revive_max_hp = _clamp_int(data.get("undead_revive_max_hp"), 2, 1, 10)
 
         raw_mode = str(data.get("role_pool_mode", "random")).strip().lower()
