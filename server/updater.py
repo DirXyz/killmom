@@ -71,46 +71,75 @@ def generate_pc_updater_script(
     pid: int,
     restart_exe: Path,
     extra_args: Optional[List[str]] = None,
+    parent_pid: Optional[int] = None,
 ) -> Path:
-    """Generate a Windows batch script that waits for exit, overwrites binary/zip, and relaunches."""
+    """Generate a Windows batch script that cleanly exits PyInstaller onefile, overwrites binary/zip, and relaunches."""
     updates_dir = get_updates_dir()
     script_path = updates_dir / f"apply_update_{pid}.bat"
     src = str(downloaded_file.resolve())
     dst = str(target_path.resolve())
     relaunch = str(restart_exe.resolve())
+    restart_dir = str(restart_exe.resolve().parent)
     arg_str = " ".join(f'"{a}"' for a in (extra_args or []))
     is_zip = downloaded_file.suffix.lower() == ".zip"
 
+    parent_wait_block = ""
+    if parent_pid and int(parent_pid) > 0 and int(parent_pid) != int(pid):
+        ppid = int(parent_pid)
+        parent_wait_block = (
+            f"set /a ptries=0\r\n"
+            f":waitparent\r\n"
+            f"set /a ptries+=1\r\n"
+            f"if %ptries% gtr 20 goto waitparentdone\r\n"
+            f'tasklist /FI "PID eq {ppid}" /NH 2>nul | findstr /C:"{ppid}" >nul\r\n'
+            f"if not errorlevel 1 (\r\n"
+            f"  ping -n 2 127.0.0.1 >nul\r\n"
+            f"  goto waitparent\r\n"
+            f")\r\n"
+            f":waitparentdone\r\n"
+        )
+
     if is_zip:
         extract_dir = str(target_path.resolve())
-        replace_block = (
+        replace_cmd = (
             f'powershell -NoProfile -ExecutionPolicy Bypass -Command '
-            f'"Expand-Archive -Path \'{src}\' -DestinationPath \'{extract_dir}\' -Force"\r\n'
-            f'if errorlevel 1 (\r\n'
-            f'  exit /b 1\r\n'
-            f')\r\n'
+            f'"Expand-Archive -Path \'{src}\' -DestinationPath \'{extract_dir}\' -Force"'
         )
     else:
-        replace_block = (
-            f'copy /Y "{src}" "{dst}" >nul\r\n'
-            f'if errorlevel 1 (\r\n'
-            f'  exit /b 1\r\n'
-            f')\r\n'
-        )
+        replace_cmd = f'copy /Y "{src}" "{dst}" >nul'
 
     script_content = (
         "@echo off\r\n"
         "chcp 65001 >nul\r\n"
         "setlocal\r\n"
-        f":waitloop\r\n"
-        f'tasklist /FI "PID eq {int(pid)}" | find "{int(pid)}" >nul\r\n'
+        'set "_MEIPASS2="\r\n'
+        'set "_MEIPASS="\r\n'
+        'set "PYINSTALLER_RESET_ENVIRONMENT=1"\r\n'
+        "set /a tries=0\r\n"
+        ":waitloop\r\n"
+        "set /a tries+=1\r\n"
+        "if %tries% gtr 20 goto waitdone\r\n"
+        f'tasklist /FI "PID eq {int(pid)}" /NH 2>nul | findstr /C:"{int(pid)}" >nul\r\n'
         "if not errorlevel 1 (\r\n"
-        "  timeout /t 1 /nobreak >nul\r\n"
+        "  ping -n 2 127.0.0.1 >nul\r\n"
         "  goto waitloop\r\n"
         ")\r\n"
-        "timeout /t 1 /nobreak >nul\r\n"
-        f"{replace_block}"
-        f'start "" "{relaunch}" {arg_str}\r\n'
+        ":waitdone\r\n"
+        f"{parent_wait_block}"
+        "ping -n 2 127.0.0.1 >nul\r\n"
+        "set /a copy_tries=0\r\n"
+        ":copyloop\r\n"
+        "set /a copy_tries+=1\r\n"
+        f"{replace_cmd}\r\n"
+        "if errorlevel 1 (\r\n"
+        "  if %copy_tries% lss 15 (\r\n"
+        "    ping -n 2 127.0.0.1 >nul\r\n"
+        "    goto copyloop\r\n"
+        "  )\r\n"
+        "  exit /b 1\r\n"
+        ")\r\n"
+        "ping -n 2 127.0.0.1 >nul\r\n"
+        f'start "" /D "{restart_dir}" "{relaunch}" {arg_str}\r\n'
         'del "%~f0"\r\n'
     )
     script_path.write_text(script_content, encoding="utf-8")
@@ -289,16 +318,28 @@ class UpdateManager:
             target_path=target_path,
             pid=os.getpid(),
             restart_exe=exe_path,
+            parent_pid=os.getppid(),
         )
+
+        clean_env = os.environ.copy()
+        for k in ("_MEIPASS2", "_MEIPASS", "TCL_LIBRARY", "TK_LIBRARY"):
+            clean_env.pop(k, None)
+        clean_env["PYINSTALLER_RESET_ENVIRONMENT"] = "1"
 
         creation_flags = 0
         if sys.platform.startswith("win"):
-            creation_flags = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP  # type: ignore[attr-defined]
+            creation_flags = (
+                getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
+                | subprocess.CREATE_NEW_PROCESS_GROUP  # type: ignore[attr-defined]
+            )
         subprocess.Popen(
             ["cmd.exe", "/c", str(script_path)],
             creationflags=creation_flags,
+            env=clean_env,
+            stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
+            close_fds=True,
         )
         on_shutdown_cb()
-        return {"ok": True, "message": "外部更新程序已启动，游戏正在关闭并自动重启…"}
+        return {"ok": True, "message": "更新程序已启动，游戏正在关闭并自动重启…"}

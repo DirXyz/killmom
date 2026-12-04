@@ -199,7 +199,7 @@ CARDS: Dict[str, Dict[str, str]] = {
     },
     "dismantle": {
         "id": "dismantle",
-        "name": "过河拆墙",
+        "name": "过河拆桥",
         "description": "对任意一名有手牌的存活或濒死玩家使用，使其随机弃置1张手牌（不消耗攻击次数）。",
     },
     "savage_assault": {

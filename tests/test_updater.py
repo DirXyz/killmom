@@ -47,11 +47,15 @@ class TestVersionAndUpdater(unittest.IsolatedAsyncioTestCase):
             dl = Path(tmp) / "KillMom-new.exe"
             dl.write_bytes(b"mz")
             target = Path(tmp) / "KillMom.exe"
-            bat = generate_pc_updater_script(dl, target, 999999, target)
+            bat = generate_pc_updater_script(dl, target, 999999, target, parent_pid=888888)
             self.assertTrue(bat.exists())
             content = bat.read_text(encoding="utf-8")
+            self.assertIn('set "_MEIPASS2="', content)
+            self.assertIn('set "PYINSTALLER_RESET_ENVIRONMENT=1"', content)
+            self.assertIn("ping -n 2 127.0.0.1", content)
             self.assertIn("tasklist /FI", content)
-            self.assertIn('copy /Y', content)
+            self.assertIn("copy /Y", content)
+            self.assertNotIn("timeout /t", content)
             bat.unlink(missing_ok=True)
 
     async def test_update_check_normal_and_rate_limit(self):

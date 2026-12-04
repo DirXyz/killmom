@@ -189,7 +189,7 @@ export const CARD_META = {
     desc: "对任意有手牌的存活或濒死玩家使用，随机偷取其1张手牌。",
   },
   dismantle: {
-    name: "过河拆墙",
+    name: "过河拆桥",
     badge: "拆牌",
     color: "#c2410c",
     accent: "#fb923c",

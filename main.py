@@ -132,6 +132,15 @@ class DesktopControlApp:
         await self.cleanup()
 
     async def cleanup(self) -> None:
+        if self._exit_timer:
+            self._exit_timer.cancel()
+            self._exit_timer = None
+        for ws in list(self.local_clients):
+            try:
+                await ws.close()
+            except Exception:
+                pass
+        self.local_clients.clear()
         if self.hosted_room:
             await self.hosted_room.stop()
             self.hosted_room = None
@@ -206,7 +215,8 @@ class DesktopControlApp:
         return web.json_response(self.updater.download_state.to_dict())
 
     async def _handle_update_apply(self, _request: web.Request) -> web.Response:
-        res = self.updater.apply_and_restart(lambda: self._shutdown_event.set())
+        loop = asyncio.get_running_loop()
+        res = self.updater.apply_and_restart(lambda: loop.call_later(0.35, self._shutdown_event.set))
         return web.json_response(res)
 
     async def _handle_host_status(self, _request: web.Request) -> web.Response:

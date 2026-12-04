@@ -1307,11 +1307,11 @@ class GameEngine:
         self._require_can_play_cards(actor)
         target_seat = int(action.get("target_seat", 0))
         if target_seat == actor.seat:
-            raise GameError("不能对自己使用【过河拆墙】。")
+            raise GameError("不能对自己使用【过河拆桥】。")
         self._assert_knight_duel_target(actor, target_seat)
         target = self._player_by_seat(target_seat)
         if target.status not in ("alive", "dying"):
-            raise GameError("只能对存活或濒死玩家使用【过河拆墙】。")
+            raise GameError("只能对存活或濒死玩家使用【过河拆桥】。")
         if not target.hand:
             raise GameError("目标没有手牌可被弃置。")
 
@@ -1322,12 +1322,12 @@ class GameEngine:
         self._discard_card(dropped)
 
         self._add_log(
-            f"{actor.seat}号【{actor.name}】对 {target.seat}号【{target.name}】使用【过河拆墙】，随机弃置了【{CARDS[dropped['type']]['name']}】！"
+            f"{actor.seat}号【{actor.name}】对 {target.seat}号【{target.name}】使用【过河拆桥】，随机弃置了【{CARDS[dropped['type']]['name']}】！"
         )
         self._add_feed(
             kind="play_dismantle",
             icon="dismantle",
-            badge="过河拆墙",
+            badge="过河拆桥",
             actor=actor,
             target=target,
             detail="随机弃1牌",
