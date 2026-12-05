@@ -2854,6 +2854,557 @@ body.platform-pc .touch-controls-section {
   display: none;
 }
 
+/* Android portrait layout uses the shared panels, buttons and card art. */
+body:not(.platform-android) .android-only {
+  display: none;
+}
+
+.platform-android #screen-connect,
+.platform-android #screen-lobby,
+.platform-android #screen-game {
+  height: 100vh;
+  height: 100dvh;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: max(10px, env(safe-area-inset-top)) max(10px, env(safe-area-inset-right))
+    max(16px, env(safe-area-inset-bottom)) max(10px, env(safe-area-inset-left));
+}
+
+.platform-android #screen-connect,
+.platform-android #screen-lobby {
+  justify-content: flex-start;
+}
+
+.platform-android .connect-shell {
+  max-width: 540px;
+  flex: none;
+}
+
+.platform-android .connect-topbar,
+.platform-android .nick-row,
+.platform-android .topbar {
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.platform-android .connect-grid.android-single,
+.platform-android .lobby-main {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.platform-android .lobby-main {
+  flex: none;
+}
+
+.platform-android .nick-row input,
+.platform-android .chat-input-row input {
+  min-width: 0;
+}
+
+.platform-android .connect-box {
+  padding: 14px;
+}
+
+.platform-android #screen-game {
+  gap: 10px;
+}
+
+.platform-android .game-header {
+  flex: none;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 5px;
+  padding: 6px 8px 8px;
+}
+
+.platform-android .game-header-left,
+.platform-android .game-header-right {
+  gap: 5px;
+}
+
+.platform-android .game-header-right .btn-sm {
+  min-height: 34px;
+  padding-inline: 8px;
+}
+
+.platform-android .table-stage {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: 7px;
+  padding: 9px 6px 13px;
+  border-radius: 24px;
+}
+
+.platform-android #seats-layer {
+  order: -1;
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  align-items: start;
+  gap: 6px;
+  padding: 4px 5px 9px;
+}
+
+.platform-android #vfx-canvas {
+  z-index: 11;
+}
+
+.platform-android .seat-pod {
+  position: relative;
+  transform: none;
+  width: auto;
+  min-width: 0;
+  padding: 4px;
+  border-radius: 12px;
+}
+
+.platform-android .seat-pod.targetable:hover {
+  transform: none;
+}
+
+.platform-android .seat-pod.juice-bounce {
+  animation-name: portraitSeatBounce;
+}
+
+.platform-android .seat-pod.hit-flash {
+  animation-name: portraitSeatHit;
+}
+
+@keyframes portraitSeatBounce {
+  35% { transform: scale(1.05, 0.96); }
+  65% { transform: scale(0.98, 1.03); }
+}
+
+@keyframes portraitSeatHit {
+  25% { transform: translateX(-3px); filter: brightness(1.9); }
+  55% { transform: translateX(2px); filter: brightness(1.2); }
+}
+
+.platform-android .seat-top {
+  gap: 4px;
+}
+
+.platform-android .seat-avatar {
+  flex-shrink: 0;
+}
+
+.platform-android .seat-pod .seat-info {
+  min-width: 0;
+}
+
+.platform-android .seat-pod .seat-avatar {
+  width: clamp(17px, 5.4vw, 25px);
+  height: clamp(17px, 5.4vw, 25px);
+}
+
+.platform-android .seat-name-row {
+  gap: 3px;
+  font-size: 11px;
+}
+
+.platform-android .seat-num {
+  flex-shrink: 0;
+  padding-inline: 3px;
+  font-size: 10px;
+}
+
+.platform-android .seat-role-tag {
+  font-size: 10px;
+}
+
+.platform-android .seat-meta {
+  justify-content: flex-start;
+  flex-wrap: wrap;
+  gap: 2px 4px;
+  margin-top: 3px;
+}
+
+.platform-android .interactive-seat .seat-meta {
+  padding-right: 21px;
+}
+
+.platform-android .seat-meta .heart-dot {
+  display: none;
+}
+
+.platform-android .seat-meta .hp-num-pill {
+  margin: 0;
+  padding-inline: 3px;
+  font-size: 10px;
+}
+
+.platform-android .seat-pod .other-interact-anchor {
+  position: static;
+  transform: none;
+}
+
+.platform-android .seat-interact-btn {
+  position: absolute;
+  right: 3px;
+  bottom: 3px;
+  z-index: 1;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  font-size: 12px;
+}
+
+.platform-android .seat-interact-menu {
+  position: static;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  padding: 4px;
+  gap: 3px;
+  margin-bottom: 5px;
+  transform: none;
+  animation: none;
+}
+
+.platform-android .interact-choice-btn {
+  padding-inline: 2px;
+  font-size: 11px;
+  flex-direction: column;
+}
+
+.platform-android .seat-pod .peek-badge {
+  margin-top: 2px;
+  padding: 1px 3px;
+  font-size: 10px;
+}
+
+.platform-android .seat-peek-details {
+  padding-top: 2px;
+  font-size: 10px;
+  font-weight: 800;
+}
+
+.platform-android .table-stage .guard-amount-bar,
+.platform-android .table-stage .draw-popup,
+.platform-android .chat-panel {
+  position: relative;
+  inset: auto;
+  transform: none;
+  width: auto;
+  max-width: none;
+  margin-inline: 5px;
+}
+
+.platform-android .table-center {
+  display: contents;
+}
+
+.platform-android .gameover-center-bar {
+  margin-inline: 5px;
+}
+
+.platform-android .center-stats {
+  flex-wrap: wrap;
+  gap: 2px 8px;
+  margin-bottom: 4px;
+  padding: 3px 7px;
+  font-size: 11px;
+}
+
+.platform-android .csgo-feed {
+  height: auto;
+  max-height: 48vh;
+  max-height: 48dvh;
+}
+
+.platform-android .feed-item {
+  flex-wrap: wrap;
+  gap: 3px;
+  padding: 3px 5px;
+}
+
+.platform-android .feed-actor,
+.platform-android .feed-target {
+  max-width: none;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.platform-android .table-stage .draw-popup,
+.platform-android .table-stage .guard-amount-bar {
+  padding: 6px 8px 8px;
+  animation: none;
+}
+
+.platform-android .virtual-joystick {
+  position: relative;
+  inset: auto !important;
+  flex-direction: row;
+  justify-content: center;
+  transform: none;
+  z-index: 21;
+}
+
+.platform-android .vj-pad {
+  flex: none;
+  width: calc(44px * var(--vj-scale, 1));
+  height: calc(44px * var(--vj-scale, 1));
+  min-width: 38px;
+  min-height: 38px;
+}
+
+.platform-android .vj-ring { inset: 5px; }
+.platform-android .vj-knob { width: 23px; height: 23px; }
+.platform-android .vj-hint { display: none; }
+
+.platform-android #screen-game:not(.mobile-chat-open) .chat-panel {
+  display: none;
+}
+
+.platform-android .chat-panel {
+  order: 1;
+  height: 178px;
+}
+
+.platform-android .bottom-hud {
+  position: relative;
+  flex: none;
+  height: auto;
+  padding: 6px;
+  border-radius: 22px;
+}
+
+.platform-android #player-bottom-hud {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(112px, 38%);
+  grid-template-areas:
+    "hand hand"
+    "inspector role"
+    "controls role";
+  grid-template-rows: auto auto auto;
+  gap: 5px;
+  align-items: start;
+}
+
+.platform-android .hand-zone { grid-area: hand; margin-right: 39px; }
+.platform-android .hand-inspector { grid-area: inspector; }
+.platform-android .turn-controls { grid-area: controls; }
+.platform-android .my-role-panel { grid-area: role; }
+
+.platform-android #btn-mobile-game-feed {
+  position: absolute;
+  top: 8px;
+  right: 7px;
+  padding: 0;
+  color: var(--ink-text);
+}
+
+.platform-android .hand-cards {
+  min-height: 98px;
+  gap: 6px;
+  padding: 5px 4px 4px;
+}
+
+.platform-android .game-card {
+  width: 102px;
+  height: 90px;
+  border-radius: 15px;
+  padding: 4px 5px;
+  box-shadow: 0 3px 0 var(--outline);
+}
+
+.platform-android .game-card:hover:not(.disabled) {
+  transform: none;
+}
+
+.platform-android .game-card.selected,
+.platform-android .game-card.joy-focused {
+  transform: translateY(-2px);
+  box-shadow: 0 0 0 3px var(--gold), 0 3px 0 var(--outline);
+}
+
+.platform-android .game-card.disabled {
+  opacity: 0.83;
+}
+
+.platform-android .card-title-row {
+  font-size: 12px;
+  gap: 2px;
+}
+
+.platform-android .card-title-row span:last-child {
+  flex-shrink: 0;
+}
+
+.platform-android .card-svg {
+  width: 22px;
+  height: 22px;
+  flex-shrink: 0;
+}
+
+.platform-android .card-face-text {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+  width: 100%;
+  color: var(--ink-text);
+  font-size: 11px;
+  font-weight: 800;
+  line-height: 1.25;
+}
+
+.platform-android .hand-inspector,
+.platform-android .turn-controls,
+.platform-android .my-role-panel,
+.platform-android .spec-summary-col,
+.platform-android .spec-hand-col {
+  width: auto;
+  min-width: 0;
+  border: 0;
+  padding: 0;
+}
+
+.platform-android .target-prompt-box {
+  order: -1;
+  flex-wrap: wrap;
+  padding: 4px 6px;
+  min-height: 34px;
+}
+
+.platform-android .card-desc-box {
+  max-height: 57px;
+  overflow-y: auto;
+}
+
+.platform-android .turn-controls .btn {
+  min-height: 34px;
+  white-space: normal;
+  font-size: 12px;
+  padding: 4px 7px;
+}
+
+.platform-android .turn-controls {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 5px;
+}
+
+.platform-android #touch-ptt-label {
+  display: none;
+}
+
+.platform-android #btn-touch-ptt {
+  display: inline-grid;
+  place-items: center;
+  align-self: start;
+  min-width: 35px;
+  min-height: 35px;
+  padding: 4px;
+  touch-action: none;
+}
+
+.platform-android .my-role-head {
+  gap: 4px;
+}
+
+.platform-android .my-role-head > div:first-of-type {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.platform-android .my-role-head .seat-emoji-btn {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+}
+
+.platform-android .my-role-head .seat-avatar {
+  width: 28px;
+  height: 28px;
+}
+
+.platform-android .role-info-btn {
+  padding: 0;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.platform-android #btn-skill-use {
+  display: none;
+}
+
+.platform-android .my-hp-bar {
+  flex-wrap: wrap;
+  gap: 3px;
+}
+
+.platform-android .my-hp-bar .heart-dot {
+  font-size: 14px;
+}
+
+.platform-android .my-role-panel .self-emoji-anchor {
+  position: relative;
+  inset: auto;
+  margin-left: auto;
+  transform: none;
+  flex: none;
+}
+
+.platform-android .my-role-panel .seat-emoji-menu {
+  top: auto;
+  bottom: calc(100% + 6px);
+  right: 0;
+  width: max-content;
+  max-width: calc(100vw - 48px);
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  border-radius: 18px;
+  transform: none;
+  animation: none;
+}
+
+.platform-android #mobile-game-info::backdrop {
+  background: rgba(18, 28, 56, 0.65);
+}
+
+.platform-android .mobile-game-info-head {
+  display: flex;
+  align-items: start;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.platform-android .mobile-game-info-head h3 {
+  margin: 0;
+}
+
+.platform-android .spectator-hud {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-areas: "summary" "follow" "hand" "mic";
+  align-items: start;
+}
+
+.platform-android .spec-summary-col { grid-area: summary; padding-right: 39px; }
+.platform-android .spec-follow-col { grid-area: follow; }
+.platform-android .spec-hand-col { grid-area: hand; }
+.platform-android .spectator-hud #btn-touch-ptt { grid-area: mic; justify-self: start; }
+
+.platform-android .spec-follow-btns {
+  display: flex;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  padding: 2px 3px 6px;
+}
+
+.platform-android .spec-follow-btns .btn {
+  flex: none;
+  max-width: 180px;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+
+.platform-android .modal-card {
+  max-height: 88dvh;
+  overflow-y: auto;
+}
+
 /* Graceful low-quality performance mode */
 body.quality-low .game-title h1 {
   animation: none !important;

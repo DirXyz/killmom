@@ -50,6 +50,11 @@ const screens = {
   lobby: $("screen-lobby"),
   game: $("screen-game"),
 };
+const ACTIVE_ROLE_SKILLS = new Set([
+  "guard", "loyalist", "cowboy", "knight", "doctor", "detective",
+  "killer", "assassin", "lord", "reaper", "madman", "demon",
+]);
+let roleTapTimer;
 
 function showScreen(name) {
   const prevScreen = state.currentScreen;
@@ -58,7 +63,10 @@ function showScreen(name) {
     el.classList.toggle("hidden", k !== name);
   });
   if (name !== "game") {
+    clearTimeout(roleTapTimer);
+    roleTapTimer = undefined;
     $("gameover-banner-overlay")?.classList.add("hidden");
+    if ($("mobile-game-info").open) $("mobile-game-info").close();
   }
   if (inputMgr) {
     inputMgr.updateJoystickVisibility(name === "game");
@@ -147,12 +155,14 @@ const voice = new VoiceChat(
       pill.textContent = `正在喊麦中 (松开 ${pttKey} 闭麦)`;
       pill.classList.add("green");
       touchBtn?.classList.add("talking");
-      if (touchBtn) touchBtn.textContent = "正在喊麦…";
+      $("touch-ptt-label").textContent = "正在喊麦…";
+      touchBtn?.setAttribute("aria-label", "正在说话");
     } else {
       pill.textContent = `按住 ${pttKey} 开麦`;
       pill.classList.remove("green");
       touchBtn?.classList.remove("talking");
-      if (touchBtn) touchBtn.textContent = "按住喊麦";
+      $("touch-ptt-label").textContent = "按住喊麦";
+      touchBtn?.setAttribute("aria-label", "按住说话");
     }
     if (state.you) {
       const voiceSlot = state.you.is_spectator
@@ -560,6 +570,7 @@ async function bootstrapApp() {
   if (platformInfo.isAndroid) {
     $("host-connect-box").classList.add("hidden");
     $("connect-grid").classList.add("android-single");
+    $("mobile-game-feed").append($("center-stats"), $("csgo-feed"));
     $("join-box-desc").innerHTML =
       "手机端请蹭 <strong>PC 房主</strong> 开的局（推荐 PC 开“只开房当裁判”+ 樱花映射 TCP 隧道，贴上<strong>地址:端口</strong>就能丝滑直连）。";
   }
@@ -1515,6 +1526,12 @@ $("chat-input")?.addEventListener("keydown", (e) => {
   }
 });
 
+$("btn-mobile-chat").addEventListener("click", (event) => {
+  const open = screens.game.classList.toggle("mobile-chat-open");
+  event.currentTarget.setAttribute("aria-expanded", String(open));
+  if (open) $("chat-panel").scrollIntoView({ block: "nearest" });
+});
+
 document.addEventListener("click", () => {
   if (state.openEmojiMenu || state.openInteractSeat !== null) {
     state.openEmojiMenu = false;
@@ -2268,8 +2285,8 @@ function renderCsgoFeed(feedItems) {
   const feedEl = $("csgo-feed");
   if (!feedEl) return;
 
-  const wasNearBottom =
-    feedEl.scrollHeight - feedEl.scrollTop - feedEl.clientHeight < 36;
+  const scrollTop = feedEl.scrollTop;
+  const wasNearBottom = feedEl.scrollHeight - scrollTop - feedEl.clientHeight < 36;
 
   if (!feedItems || feedItems.length === 0) {
     feedEl.innerHTML = `<div style="color:var(--ink-muted);font-size:12px;text-align:center;padding:24px 0;">等待开局交互播报…</div>`;
@@ -2299,10 +2316,96 @@ function renderCsgoFeed(feedItems) {
     })
     .join("");
 
-  if (wasNearBottom || feedItems.length > state.lastFeedCount) {
+  if (wasNearBottom || (!platformInfo.isAndroid && feedItems.length > state.lastFeedCount)) {
     feedEl.scrollTop = feedEl.scrollHeight;
+  } else if (platformInfo.isAndroid) {
+    feedEl.scrollTop = scrollTop;
   }
   state.lastFeedCount = feedItems.length;
+}
+
+function openMobileGameInfo(role, canActivate = false) {
+  const dialog = $("mobile-game-info");
+  const skill = $("mobile-skill-desc");
+  $("mobile-game-feed").classList.toggle("hidden", Boolean(role));
+  skill.classList.toggle("hidden", !role);
+  $("mobile-skill-hint").classList.toggle("hidden", !canActivate);
+  $("mobile-game-info-title").textContent = role
+    ? `${role.name} · ${role.skillName || "技能"}`
+    : "对局播报";
+  skill.textContent = role?.desc || "";
+  dialog.showModal();
+  if (!role) {
+    const feed = $("csgo-feed");
+    feed.scrollTop = feed.scrollHeight;
+  }
+}
+
+$("btn-mobile-game-feed").addEventListener("click", () => openMobileGameInfo());
+
+$("my-role-panel").addEventListener("click", (event) => {
+  if (!event.target.closest(".role-info-btn")) return;
+  const game = state.game;
+  const me = game?.players.find((player) => player.seat === game.my_seat);
+  const role = ROLE_META[me?.role];
+  if (!role) return;
+  if (!ACTIVE_ROLE_SKILLS.has(me.role)) {
+    openMobileGameInfo(role);
+    return;
+  }
+  if (roleTapTimer !== undefined) {
+    clearTimeout(roleTapTimer);
+    roleTapTimer = undefined;
+    if (!canClickRoleSkill(me, game)) {
+      showToast("当前无法发动技能", true);
+      return;
+    }
+    $("btn-skill-use").click();
+    if (state.targetMode) $("seats-layer").scrollIntoView({ block: "nearest" });
+    return;
+  }
+  roleTapTimer = setTimeout(() => {
+    roleTapTimer = undefined;
+    if (state.currentScreen === "game" && !state.you?.is_spectator &&
+        $("prompt-modal").classList.contains("hidden") && !$("mobile-game-info").open) {
+      openMobileGameInfo(role, true);
+    }
+  }, 280);
+});
+
+function emojiControlHtml() {
+  const options = EMOJI_OPTIONS.map((em) =>
+    `<button type="button" class="emoji-choice-btn" data-send-emoji="${em.id}" aria-label="${em.label}" title="${em.label}">${em.glyph}</button>`
+  ).join("");
+  return `
+    <div class="seat-side-anchor self-emoji-anchor">
+      <button type="button" class="seat-side-btn seat-emoji-btn" aria-label="发送表情" aria-expanded="${state.openEmojiMenu}" title="发送表情">😊</button>
+      ${state.openEmojiMenu ? `<div class="seat-emoji-menu">${options}</div>` : ""}
+    </div>`;
+}
+
+function bindEmojiControls(root) {
+  root.querySelector(".seat-emoji-btn")?.addEventListener("click", (event) => {
+    event.stopPropagation();
+    state.openInteractSeat = null;
+    state.openEmojiMenu = !state.openEmojiMenu;
+    renderGame();
+  });
+  root.querySelector(".seat-emoji-menu")?.addEventListener("click", (event) => event.stopPropagation());
+  root.querySelectorAll("[data-send-emoji]").forEach((button) => {
+    button.addEventListener("click", (event) => {
+      event.stopPropagation();
+      state.openEmojiMenu = false;
+      const now = Date.now();
+      if (now >= state.lastEmojiSendTs) {
+        state.lastEmojiSendTs = now + 2500;
+        sendWs({ type: "send_emoji", emoji: button.dataset.sendEmoji });
+      } else {
+        showToast("表情冷却中，稍后再发~", true);
+      }
+      renderGame();
+    });
+  });
 }
 
 function renderDrawFeed(drawItems) {
@@ -2339,6 +2442,7 @@ function renderCardDescBox(cardType) {
   const box = $("card-desc-box");
   if (!box) return;
   const cm = cardType ? CARD_META[cardType] : null;
+  if (platformInfo.isAndroid) box.classList.toggle("hidden", !cm);
   if (!cm) {
     box.innerHTML = `
       <div class="card-desc-title">卡牌说明</div>
@@ -2521,7 +2625,7 @@ function renderGame() {
   const anchorSeat = g.my_seat || 1;
   for (const p of g.players) {
     const rel = (p.seat - anchorSeat + totalSeats) % totalSeats;
-    const dynPos = computeSeatPosition(rel, totalSeats);
+    const dynPos = platformInfo.isAndroid ? null : computeSeatPosition(rel, totalSeats);
     const isSelfSeat = !isSpectator && p.seat === g.my_seat;
     const isFollowedSeat = isSpectator && g.follow_seat === p.seat;
     const targetable = isSeatTargetable(p);
@@ -2531,7 +2635,8 @@ function renderGame() {
     pod.dataset.seatPod = String(p.seat);
     pod.className = [
       "seat-pod",
-      dynPos ? "" : `rel-${rel}`,
+      platformInfo.isAndroid && !isSpectator && !isSelfSeat ? "interactive-seat" : "",
+      dynPos || platformInfo.isAndroid ? "" : `rel-${rel}`,
       totalSeats > 6 ? "compact-seat" : "",
       knownFactionClass,
       g.phase === "playing" && g.current_seat === p.seat ? "active-turn" : "",
@@ -2578,6 +2683,10 @@ function renderGame() {
       (g.settings.show_peek_targets || isSelfSeat || g.god_view)
         ? `<div class="peek-badge target-peek">${isSelfSeat ? "你" : `${p.seat}号`}查看了 ${p.peeked_target}号</div>`
         : "";
+    const peekNotes = peekNote + peekTargetNote;
+    const peekHtml = platformInfo.isAndroid && peekNotes
+      ? `<details class="seat-peek-details"><summary>查验记录</summary>${peekNotes}</details>`
+      : peekNotes;
 
     const chips = [];
     if (p.sealed_active) chips.push(`<span class="mini-tag seal">领主封锁</span>`);
@@ -2617,7 +2726,7 @@ function renderGame() {
          </div>`
       : "";
 
-    const heartsHtml = isSelfSeat
+    const heartsHtml = isSelfSeat && !platformInfo.isAndroid
       ? `<span style="color:#5a678a;font-size:11px;font-weight:800;">我的座位</span>`
       : `<div class="hp-hearts" title="生命 ${p.hp}/${p.max_hp}">${renderHearts(p.hp, p.max_hp, true)}</div>`;
 
@@ -2625,19 +2734,7 @@ function renderGame() {
 
     let sideControlHtml = "";
     if (!isSpectator && isSelfSeat) {
-      const emojiItems = EMOJI_OPTIONS.map(
-        (em) =>
-          `<button type="button" class="emoji-choice-btn" data-send-emoji="${em.id}" title="${em.label}">${em.glyph}</button>`
-      ).join("");
-      const menuHtml = state.openEmojiMenu
-        ? `<div class="seat-emoji-menu">${emojiItems}</div>`
-        : "";
-      sideControlHtml = `
-        <div class="seat-side-anchor self-emoji-anchor">
-          <button type="button" class="seat-side-btn seat-emoji-btn" title="发送表情">😊</button>
-          ${menuHtml}
-        </div>
-      `;
+      if (!platformInfo.isAndroid) sideControlHtml = emojiControlHtml();
     } else if (!isSpectator && !isSelfSeat) {
       const interactItems = INTERACT_OPTIONS.map(
         (it) =>
@@ -2664,7 +2761,7 @@ function renderGame() {
         <div class="seat-info">
           <div class="seat-name-row">
             <span class="seat-num">${p.seat}号</span>
-            <span class="seat-name-text">${esc(p.name)}</span>
+            <span class="seat-name-text" title="${esc(p.name)}">${esc(p.name)}</span>
           </div>
           <div class="seat-role-tag">${roleLabel}${micIconHtml}</div>
         </div>
@@ -2674,33 +2771,11 @@ function renderGame() {
         <span style="color:var(--ink-muted);font-size:11px;font-weight:800;">${statusText}</span>
       </div>
       ${chipsHtml}
-      ${peekNote}
-      ${peekTargetNote}
+      ${peekHtml}
     `;
 
-    pod.querySelector(".seat-emoji-btn")?.addEventListener("click", (ev) => {
-      ev.stopPropagation();
-      state.openInteractSeat = null;
-      state.openEmojiMenu = !state.openEmojiMenu;
-      renderGame();
-    });
-    pod.querySelector(".seat-emoji-menu")?.addEventListener("click", (ev) => ev.stopPropagation());
-    pod.querySelectorAll("[data-send-emoji]").forEach((eb) => {
-      eb.addEventListener("click", (ev) => {
-        ev.stopPropagation();
-        const emojiId = eb.getAttribute("data-send-emoji");
-        state.openEmojiMenu = false;
-        const now = Date.now();
-        if (now < state.lastEmojiSendTs) {
-          showToast("表情冷却中，稍后再发~", true);
-          renderGame();
-          return;
-        }
-        state.lastEmojiSendTs = now + 2500;
-        sendWs({ type: "send_emoji", emoji: emojiId });
-        renderGame();
-      });
-    });
+    pod.querySelector(".seat-peek-details")?.addEventListener("click", (event) => event.stopPropagation());
+    if (isSelfSeat && !platformInfo.isAndroid) bindEmojiControls(pod);
 
     pod.querySelector("[data-toggle-interact]")?.addEventListener("click", (ev) => {
       ev.stopPropagation();
@@ -2734,9 +2809,16 @@ function renderGame() {
     }
     seatsLayer.appendChild(pod);
   }
-
   $("player-bottom-hud").classList.toggle("hidden", isSpectator);
   $("spectator-hud").classList.toggle("hidden", !isSpectator);
+  if (platformInfo.isAndroid) {
+    const hud = $(isSpectator ? "spectator-hud" : "player-bottom-hud");
+    const feedButton = $("btn-mobile-game-feed");
+    if (feedButton.parentElement !== hud) hud.appendChild(feedButton);
+    const mic = $("btn-touch-ptt");
+    const micArea = isSpectator ? hud : $("btn-skill-use").parentElement;
+    if (mic.parentElement !== micArea) micArea.appendChild(mic);
+  }
 
   if (isSpectator) {
     renderSpectatorHud(g);
@@ -2744,6 +2826,9 @@ function renderGame() {
   } else {
     renderBottomHud(me);
     renderPromptModal(me);
+    if ($("mobile-game-info").open && !$("prompt-modal").classList.contains("hidden")) {
+      $("mobile-game-info").close();
+    }
   }
   updateSpeakingRings();
 }
@@ -2836,20 +2921,28 @@ function renderBottomHud(me) {
         : "契约阵营：中立待绑定（偷看玩家后加入其阵营）";
     bountyLineHtml = `<div class="my-bounty-faction">${esc(bText)}</div>`;
   }
-  $("my-role-panel").innerHTML = `
+  const rolePanel = $("my-role-panel");
+  const avatar = getRoleSvg(me.role);
+  rolePanel.innerHTML = `
     <div class="my-role-head">
-      <div class="seat-avatar">${getRoleSvg(me.role)}</div>
+      ${platformInfo.isAndroid
+        ? `<button type="button" class="seat-avatar role-info-btn" aria-label="${ACTIVE_ROLE_SKILLS.has(me.role) ? "单点查看技能，双击发动技能" : "查看角色技能"}" aria-haspopup="dialog" aria-controls="mobile-game-info">${avatar}</button>`
+        : `<div class="seat-avatar">${avatar}</div>`}
       <div>
         <div style="font-weight:900;font-size:16px;color:${meta.color || "#1e2540"};">${meta.name || "未知"}</div>
-        <div style="font-size:12px;font-weight:800;color:#5a678a;">${factionNamesMap[me.faction] || meta.factionName || ""} · ${me.seat}号位</div>
+        <div style="font-size:12px;font-weight:800;color:#5a678a;">${factionNamesMap[me.faction] || meta.factionName || ""} · <span style="white-space:nowrap;">${me.seat}号位</span></div>
       </div>
+      ${platformInfo.isAndroid ? emojiControlHtml() : ""}
     </div>
     ${bountyLineHtml}
-    <div class="my-role-desc">${esc(meta.desc || "")}</div>
+    ${platformInfo.isAndroid ? "" : `<div class="my-role-desc">${esc(meta.desc || "")}</div>`}
     <div class="my-hp-bar" title="我的生命值 ${me.hp}/${me.max_hp}">
       ${renderHearts(me.hp, me.max_hp, true)}
     </div>
   `;
+  if (platformInfo.isAndroid) {
+    bindEmojiControls(rolePanel);
+  }
 
   const targetBox = $("target-prompt-box");
   const targetText = $("targeting-text");
@@ -2924,6 +3017,7 @@ function renderBottomHud(me) {
     me.status === "alive";
 
   const handEl = $("hand-cards");
+  const handScroll = handEl.scrollLeft;
   handEl.innerHTML = "";
   const hand = me.hand || [];
   if (state.joyCardIndex >= hand.length) {
@@ -2946,7 +3040,9 @@ function renderBottomHud(me) {
         <span style="font-size:11px;font-weight:900;color:#5a678a;">${cm.badge}</span>
       </div>
       ${getCardSvg(card.type)}
-      <div style="font-size:11px;font-weight:800;color:#5a678a;">${usable ? "点我出牌" : "先留着"}</div>
+      ${platformInfo.isAndroid
+        ? `<div class="card-face-text">${esc(cm.desc)}</div>`
+        : `<div style="font-size:11px;font-weight:800;color:#5a678a;">${usable ? "点我出牌" : "先留着"}</div>`}
     `;
     cardEl.addEventListener("mouseenter", () => {
       state.hoveredCardType = card.type;
@@ -2969,6 +3065,7 @@ function renderBottomHud(me) {
     });
     handEl.appendChild(cardEl);
   });
+  handEl.scrollLeft = handScroll;
 
   const activeCardType =
     state.hoveredCardType ||
@@ -3033,8 +3130,7 @@ function canClickRoleSkill(me, g) {
   if (me.role === "cowboy" && me.cowboy_target_seat) {
     return true; // Cowboy can fire anytime once locked
   }
-  const activeRoles = ["guard", "loyalist", "cowboy", "knight", "doctor", "detective", "killer", "assassin", "lord", "reaper", "madman", "demon"];
-  if (!activeRoles.includes(me.role)) return false;
+  if (!ACTIVE_ROLE_SKILLS.has(me.role)) return false;
   if (me.role === "madman" && me.madman_cooldown > 0) return false;
   if (me.role === "cowboy" && me.cowboy_skill_used) return false;
   if (me.role === "knight" && me.knight_skill_used) return false;

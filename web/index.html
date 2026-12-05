@@ -358,7 +358,14 @@
       </div>
       <div class="game-header-right">
         <button id="btn-toggle-joystick" class="btn btn-sm">摇杆：自动</button>
-        <button id="btn-touch-ptt" class="btn btn-sm btn-ptt">按住喊麦</button>
+        <button id="btn-touch-ptt" class="btn btn-sm btn-ptt" aria-label="按住说话" title="按住说话">
+          <svg class="mobile-mic-icon android-only" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+            <rect x="9" y="3" width="6" height="12" rx="3" />
+            <path d="M5 11v1a7 7 0 0 0 14 0v-1M12 19v3m-3 0h6" />
+          </svg>
+          <span id="touch-ptt-label">按住喊麦</span>
+        </button>
+        <button id="btn-mobile-chat" class="btn btn-sm android-only" aria-controls="chat-panel" aria-expanded="false">聊天</button>
         <span id="ptt-pill" class="pill pc-only-pill">按住 V 开麦</span>
         <button id="btn-game-mute" class="btn btn-sm">声音：开</button>
         <button id="btn-game-settings" class="btn btn-sm btn-gold">⚙️</button>
@@ -376,7 +383,7 @@
 
       <!-- CSGO-Style Center Combat & Skill Feed -->
       <div class="table-center">
-        <div class="center-stats">
+        <div id="center-stats" class="center-stats">
           <span id="pile-info">牌堆: 0 | 弃牌: 0</span>
           <span id="top-discard-info">最近弃牌: 无</span>
         </div>
@@ -427,6 +434,12 @@
 
     <!-- Player Bottom HUD -->
     <div class="bottom-hud" id="player-bottom-hud">
+      <button id="btn-mobile-game-feed" class="seat-side-btn android-only" type="button" aria-label="查看出牌与技能播报" aria-haspopup="dialog" aria-controls="mobile-game-info" title="对局播报">
+        <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+          <rect x="5" y="4" width="14" height="16" rx="2" />
+          <path d="M9 9h6m-6 3h6m-6 3h4" />
+        </svg>
+      </button>
       <!-- Bottom-left: Own role + large HP hearts beneath role description -->
       <div class="my-role-panel" id="my-role-panel"></div>
 
@@ -659,6 +672,18 @@
   </div>
 
   <!-- Interactive Game Prompt Modal -->
+  <dialog id="mobile-game-info" class="modal-card android-only" aria-labelledby="mobile-game-info-title">
+    <div class="mobile-game-info-head">
+      <h3 id="mobile-game-info-title"></h3>
+      <form method="dialog">
+        <button type="submit" class="btn btn-sm" autofocus>关闭</button>
+      </form>
+    </div>
+    <div id="mobile-game-feed"></div>
+    <p id="mobile-skill-desc"></p>
+    <p id="mobile-skill-hint" class="hidden">双击自己的头像发动主动技能。</p>
+  </dialog>
+
   <div id="prompt-modal" class="modal-backdrop hidden">
     <div class="modal-card" id="prompt-modal-content"></div>
   </div>
