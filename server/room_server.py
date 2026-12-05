@@ -142,6 +142,12 @@ class LobbySlot:
     conn: Optional[ClientConn] = None
     last_voice_ts: float = 0.0
     client_platform: str = "pc"
+    client_id: str = ""
+    original_name: str = ""
+    disconnected_human: bool = False
+    last_chat_ts: float = 0.0
+    last_emoji_ts: float = 0.0
+    last_interact_ts: float = 0.0
 
 
 @dataclass
@@ -153,6 +159,7 @@ class SpectatorSlot:
     follow_seat: Optional[int] = None
     last_voice_ts: float = 0.0
     client_platform: str = "pc"
+    last_chat_ts: float = 0.0
 
 
 class RoomServer:
@@ -172,6 +179,8 @@ class RoomServer:
         self.engine: Optional[GameEngine] = None
 
         self._conn_to_player: Dict[ClientConn, str] = {}
+        self.chat_history: List[Dict[str, Any]] = []
+        self._next_chat_id: int = 1
         self._prompt_id: Optional[str] = None
         self._prompt_started_at: float = 0.0
 
@@ -481,9 +490,11 @@ class RoomServer:
         name = raw_name[:16]
 
         client_platform = str(data.get("platform", "pc")).strip().lower() or "pc"
+        client_id = str(data.get("client_id") or "").strip()[:64]
         spectator_host = bool(data.get("spectator_host", False))
         as_spectator = bool(data.get("as_spectator", False)) or spectator_host
         is_host = not self._has_any_host()
+        reclaimed = False
 
         if spectator_host:
             if client_platform != "pc":
@@ -513,25 +524,69 @@ class RoomServer:
             self._conn_to_player[conn] = player_id
         else:
             if self.engine is not None:
-                await self._send_error(conn, "这把已经开打了！点“搬个小板凳围观”先看这局吧。")
-                return None
-            max_p = self.settings.player_count
-            if len(self.slots) >= max_p:
-                await self._send_error(
-                    conn, f"桌上坐满啦（{len(self.slots)}/{max_p}人），先去旁观席蹲下局？"
+                # Try to reclaim a disconnected human slot that fell into AI takeover
+                reclaim_slot: Optional[LobbySlot] = None
+                if client_id:
+                    reclaim_slot = next(
+                        (
+                            s
+                            for s in self.slots
+                            if s.disconnected_human and s.conn is None and s.client_id == client_id
+                        ),
+                        None,
+                    )
+                if reclaim_slot is None:
+                    reclaim_slot = next(
+                        (
+                            s
+                            for s in self.slots
+                            if s.disconnected_human
+                            and s.conn is None
+                            and (s.original_name == name or s.name == name)
+                        ),
+                        None,
+                    )
+                if reclaim_slot is None:
+                    await self._send_error(conn, "这把已经开打了！点“搬个小板凳围观”先看这局吧。")
+                    return None
+
+                reclaimed = True
+                player_id = reclaim_slot.player_id
+                reclaim_slot.conn = conn
+                reclaim_slot.is_bot = False
+                reclaim_slot.disconnected_human = False
+                reclaim_slot.client_platform = client_platform
+                if client_id:
+                    reclaim_slot.client_id = client_id
+                reclaim_slot.name = reclaim_slot.original_name or name
+                is_host = reclaim_slot.is_host
+                self._conn_to_player[conn] = player_id
+
+                ep = self.engine._id_to_player.get(player_id)
+                if ep:
+                    ep.is_bot = False
+                    ep.name = reclaim_slot.name
+                    self.engine._add_log(f"{ep.seat}号【{ep.name}】重新连回对局，已接管原AI托管席位！")
+            else:
+                max_p = self.settings.player_count
+                if len(self.slots) >= max_p:
+                    await self._send_error(
+                        conn, f"桌上坐满啦（{len(self.slots)}/{max_p}人），先去旁观席蹲下局？"
+                    )
+                    return None
+                player_id = f"p_{uuid.uuid4().hex[:8]}"
+                slot = LobbySlot(
+                    player_id=player_id,
+                    name=name,
+                    is_bot=False,
+                    is_host=is_host,
+                    conn=conn,
+                    client_platform=client_platform,
+                    client_id=client_id,
+                    original_name=name,
                 )
-                return None
-            player_id = f"p_{uuid.uuid4().hex[:8]}"
-            slot = LobbySlot(
-                player_id=player_id,
-                name=name,
-                is_bot=False,
-                is_host=is_host,
-                conn=conn,
-                client_platform=client_platform,
-            )
-            self.slots.append(slot)
-            self._conn_to_player[conn] = player_id
+                self.slots.append(slot)
+                self._conn_to_player[conn] = player_id
 
         await self._send_json(
             conn,
@@ -540,6 +595,7 @@ class RoomServer:
                 "player_id": player_id,
                 "is_host": is_host,
                 "is_spectator": as_spectator,
+                "reclaimed": reclaimed,
                 "role": "spectator" if as_spectator else "player",
                 "port": self.bound_port,
                 "local_ips": get_local_ips(),
@@ -574,7 +630,10 @@ class RoomServer:
             await self._broadcast_state()
         else:
             # Convert disconnected human mid-game to AI bot so the match doesn't stall
+            if not member.original_name:
+                member.original_name = member.name
             member.is_bot = True
+            member.disconnected_human = True
             ep = self.engine._id_to_player.get(player_id)
             if ep:
                 ep.is_bot = True
@@ -597,6 +656,104 @@ class RoomServer:
 
         if mtype == "voice_stop":
             await self._broadcast_json({"type": "voice_state", "player_id": player_id, "speaking": False})
+            return
+
+        if mtype == "chat_message":
+            text = str(data.get("text") or "").strip()[:140]
+            if not text:
+                return
+            if kind == "spectator" and not self.settings.allow_spectator_chat:
+                await self._send_error(conn, "房主已关闭旁观席打字聊天权限。")
+                return
+            now = time.monotonic()
+            if now - member.last_chat_ts < 0.6:
+                await self._send_error(conn, "消息发送太快啦，稍等半秒再发！")
+                return
+            member.last_chat_ts = now
+            sender_display = (
+                member.original_name or member.name
+                if isinstance(member, LobbySlot)
+                else member.name
+            )
+            seat_num: Optional[int] = None
+            if kind == "player" and self.engine is not None:
+                ep = self.engine._id_to_player.get(player_id)
+                if ep:
+                    seat_num = ep.seat
+            entry = {
+                "id": self._next_chat_id,
+                "player_id": player_id,
+                "sender_name": sender_display,
+                "seat": seat_num,
+                "is_spectator": kind == "spectator",
+                "text": text,
+                "ts": int(time.time() * 1000),
+            }
+            self._next_chat_id += 1
+            self.chat_history.append(entry)
+            if len(self.chat_history) > 80:
+                self.chat_history = self.chat_history[-80:]
+            await self._broadcast_json({"type": "chat_message", "message": entry})
+            return
+
+        if mtype == "send_emoji":
+            if kind == "spectator":
+                await self._send_error(conn, "旁观者暂不可发送表情。")
+                return
+            if self.engine is None:
+                return
+            assert isinstance(member, LobbySlot)
+            emoji = str(data.get("emoji") or "").strip()
+            if emoji not in ("like", "dislike", "laugh", "cry", "angry", "shock", "question"):
+                return
+            now = time.monotonic()
+            if now - member.last_emoji_ts < 2.5:
+                await self._send_error(conn, "表情发送冷却中，稍后再发~")
+                return
+            ep = self.engine._id_to_player.get(player_id)
+            if not ep:
+                return
+            member.last_emoji_ts = now
+            await self._broadcast_json(
+                {
+                    "type": "player_emoji",
+                    "seat": ep.seat,
+                    "player_id": player_id,
+                    "emoji": emoji,
+                }
+            )
+            return
+
+        if mtype == "send_interaction":
+            if kind == "spectator":
+                await self._send_error(conn, "旁观者暂不可发动玩家互动。")
+                return
+            if self.engine is None:
+                return
+            assert isinstance(member, LobbySlot)
+            ikind = str(data.get("kind") or "").strip()
+            if ikind not in ("pat", "egg", "tomato", "dislike", "like", "shit"):
+                return
+            try:
+                target_seat = int(data.get("target_seat") or 0)
+            except (TypeError, ValueError):
+                return
+            ep = self.engine._id_to_player.get(player_id)
+            if not ep or target_seat == ep.seat or target_seat not in self.engine._seat_to_player:
+                return
+            now = time.monotonic()
+            if now - member.last_interact_ts < 2.5:
+                await self._send_error(conn, "互动冷却中，请稍后再试~")
+                return
+            member.last_interact_ts = now
+            await self._broadcast_json(
+                {
+                    "type": "player_interaction",
+                    "from_seat": ep.seat,
+                    "target_seat": target_seat,
+                    "kind": ikind,
+                }
+            )
             return
 
         if mtype == "switch_role":
@@ -914,6 +1071,9 @@ class RoomServer:
             elif ptype == "damage_react":
                 t = self.engine._player_by_seat(p["target_seat"])
                 self.engine.perform_action(t.player_id, {"type": "respond_damage_react", "response_mode": "pass"})
+            elif ptype == "nullify_trick":
+                t = self.engine._player_by_seat(p["target_seat"])
+                self.engine.perform_action(t.player_id, {"type": "respond_nullify_trick", "use_nullify": False})
             elif ptype == "self_save":
                 t = self.engine._player_by_seat(p["target_seat"])
                 self.engine.perform_action(t.player_id, {"type": "respond_self_save", "use_peach": False})
@@ -1038,6 +1198,7 @@ class RoomServer:
             "app_version": APP_VERSION,
             "protocol_version": PROTOCOL_VERSION,
             "in_game": self.engine is not None,
+            "chat_history": list(self.chat_history),
         }
 
         for idx, s in enumerate(self.slots):

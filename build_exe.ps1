@@ -7,6 +7,7 @@ python -m PyInstaller `
   --onefile `
   --noconsole `
   --name KillMom `
+  --icon "web/assets/icon.ico" `
   --add-data "web;web" `
   main.py
 

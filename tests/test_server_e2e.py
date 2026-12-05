@@ -410,6 +410,119 @@ class TestRoomServerE2E(unittest.IsolatedAsyncioTestCase):
 
         await asyncio.wait_for(_run(), timeout=15.0)
 
+    async def test_reconnect_reclaim_ai_takeover_and_social_chat_emoji_interact(self):
+        async def _run():
+            web_dir = Path(__file__).resolve().parent.parent / "web"
+            srv = RoomServer(web_dir=web_dir, port=0, host="127.0.0.1")
+            port = await srv.start()
+            ws_url = f"ws://127.0.0.1:{port}/ws"
+            try:
+                timeout = aiohttp.ClientTimeout(total=5)
+                async with aiohttp.ClientSession(timeout=timeout) as session:
+                    ws1 = await session.ws_connect(ws_url)
+                    await ws1.send_str(
+                        json.dumps(
+                            {
+                                "type": "join",
+                                "name": "掉线重连侠",
+                                "client_id": "cid_reclaim_001",
+                                "app_version": APP_VERSION,
+                                "protocol_version": PROTOCOL_VERSION,
+                                "platform": "pc",
+                            }
+                        )
+                    )
+                    w1 = json.loads(await asyncio.wait_for(ws1.receive_str(), timeout=4.0))
+                    self.assertEqual(w1["type"], "welcome")
+                    orig_pid = w1["player_id"]
+
+                    ws_spec = await session.ws_connect(ws_url)
+                    await ws_spec.send_str(
+                        json.dumps(
+                            {
+                                "type": "join",
+                                "name": "围观打字员",
+                                "app_version": APP_VERSION,
+                                "protocol_version": PROTOCOL_VERSION,
+                                "platform": "pc",
+                                "as_spectator": True,
+                            }
+                        )
+                    )
+                    w_spec = json.loads(await asyncio.wait_for(ws_spec.receive_str(), timeout=4.0))
+                    self.assertTrue(w_spec["is_spectator"])
+
+                    await ws1.send_str(json.dumps({"type": "fill_bots"}))
+                    await asyncio.sleep(0.08)
+                    await ws1.send_str(json.dumps({"type": "start_game"}))
+                    await asyncio.sleep(0.12)
+
+                    # Drain initial messages and confirm game started
+                    self.assertIsNotNone(srv.engine)
+                    my_seat = srv.engine._player_by_id(orig_pid).seat
+                    other_seat = 2 if my_seat != 2 else 1
+
+                    # Chat allowed for both player & spectator (default True)
+                    await ws1.send_str(json.dumps({"type": "chat_message", "text": "大家好"}))
+                    await ws_spec.send_str(json.dumps({"type": "chat_message", "text": "旁观加油"}))
+                    # Emoji & interaction work for player, rejected for spectator
+                    await ws1.send_str(json.dumps({"type": "send_emoji", "emoji": "laugh"}))
+                    await ws1.send_str(json.dumps({"type": "send_interaction", "target_seat": other_seat, "kind": "pat"}))
+                    await ws_spec.send_str(json.dumps({"type": "send_emoji", "emoji": "like"}))
+
+                    seen_types = set()
+                    chat_texts = []
+                    deadline = asyncio.get_running_loop().time() + 3.0
+                    while asyncio.get_running_loop().time() < deadline and (
+                        "player_emoji" not in seen_types
+                        or "player_interaction" not in seen_types
+                        or len(chat_texts) < 2
+                    ):
+                        msg = await asyncio.wait_for(ws_spec.receive(), timeout=2.5)
+                        if msg.type == aiohttp.WSMsgType.TEXT:
+                            d = json.loads(msg.data)
+                            seen_types.add(d.get("type"))
+                            if d.get("type") == "chat_message":
+                                chat_texts.append(d["message"]["text"])
+                    self.assertIn("大家好", chat_texts)
+                    self.assertIn("旁观加油", chat_texts)
+                    self.assertIn("player_emoji", seen_types)
+                    self.assertIn("player_interaction", seen_types)
+
+                    # Simulate mid-game disconnect -> AI takeover
+                    await ws1.close()
+                    await asyncio.sleep(0.12)
+                    ep = srv.engine._player_by_id(orig_pid)
+                    self.assertTrue(ep.is_bot)
+                    self.assertIn("(托管)", ep.name)
+
+                    # Reconnect with same client_id -> reclaims exact seat & clears AI takeover!
+                    async with session.ws_connect(ws_url) as ws1_back:
+                        await ws1_back.send_str(
+                            json.dumps(
+                                {
+                                    "type": "join",
+                                    "name": "改名也认出",
+                                    "client_id": "cid_reclaim_001",
+                                    "app_version": APP_VERSION,
+                                    "protocol_version": PROTOCOL_VERSION,
+                                    "platform": "pc",
+                                }
+                            )
+                        )
+                        w_back = json.loads(await asyncio.wait_for(ws1_back.receive_str(), timeout=4.0))
+                        self.assertEqual(w_back["type"], "welcome")
+                        self.assertTrue(w_back.get("reclaimed"))
+                        self.assertEqual(w_back["player_id"], orig_pid)
+                        self.assertFalse(ep.is_bot)
+                        self.assertEqual(ep.name, "掉线重连侠")
+
+                    await ws_spec.close()
+            finally:
+                await asyncio.wait_for(srv.stop(), timeout=5.0)
+
+        await asyncio.wait_for(_run(), timeout=15.0)
+
 
 if __name__ == "__main__":
     unittest.main()

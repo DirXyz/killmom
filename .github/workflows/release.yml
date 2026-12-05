@@ -34,7 +34,7 @@ jobs:
 
       - name: Build KillMom.exe
         run: |
-          python -m PyInstaller --noconfirm --clean --onefile --noconsole --name KillMom --add-data "web;web" main.py
+          python -m PyInstaller --noconfirm --clean --onefile --noconsole --name KillMom --icon "web/assets/icon.ico" --add-data "web;web" main.py
 
       - uses: actions/upload-artifact@v4
         with:

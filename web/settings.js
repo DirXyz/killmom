@@ -11,6 +11,7 @@ export const MIRROR_PRESETS = [
 ];
 
 export const DEFAULT_CLIENT_SETTINGS = {
+  client_id: "",
   nickname: "",
   github_mirror_prefix: "",
   graphics_quality: "high", // "low" | "medium" | "high"
@@ -63,6 +64,7 @@ export function sanitizeSettings(raw, isAndroid = false) {
   if (!raw || typeof raw !== "object") return base;
   const out = { ...base };
 
+  out.client_id = String(raw.client_id ?? "").trim().slice(0, 64);
   out.nickname = String(raw.nickname ?? "").trim().slice(0, 16);
   out.github_mirror_prefix = String(raw.github_mirror_prefix ?? "").trim();
   out.graphics_quality = ["low", "medium", "high"].includes(raw.graphics_quality)
@@ -149,6 +151,9 @@ export async function initClientSettings(platformInfo) {
   }
 
   currentSettings = sanitizeSettings(merged, isAndroid);
+  if (!currentSettings.client_id) {
+    currentSettings.client_id = `km_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
+  }
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(currentSettings));
   } catch (_) {}
@@ -187,6 +192,7 @@ export function updateClientSettings(partial, platformInfo) {
 export function resetClientSettings(platformInfo, keepNickname = true) {
   const isAndroid = Boolean(platformInfo?.isAndroid);
   const defaults = getDefaultSettingsForPlatform(isAndroid);
+  defaults.client_id = currentSettings.client_id;
   if (keepNickname) {
     defaults.nickname = currentSettings.nickname;
   }

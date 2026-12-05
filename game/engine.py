@@ -69,6 +69,11 @@ class PlayerState:
     wine_used_this_turn: bool = False
     dying_trigger_seat: Optional[int] = None
     dying_rounds_left: int = 0
+    mom_passive_used: bool = False
+    cowboy_recover_turns: int = 0
+    knight_recover_turns: int = 0
+    lord_recover_turns: int = 0
+    lord_seal_source_seat: Optional[int] = None
 
 
 class GameError(ValueError):
@@ -98,38 +103,35 @@ def select_roles_for_game(
         rng.shuffle(chosen)
         return chosen
 
-    # Random balanced pool mode
-    # If the pool happens to have exact classic count=6 and classic roles enabled, respect them cleanly
-    max_possible = 1 + len(mom_candidates) + len(killer_candidates) + (1 if third_selected else 0)
-    if max_possible < player_count:
+    # Random balanced pool mode honoring per-faction counts
+    target_mom = max(1, int(settings.mom_faction_count or 3))
+    target_killer = max(1, int(settings.killer_faction_count or 2))
+    target_third = max(0, min(1, int(settings.third_faction_count if settings.third_faction_count is not None else 1)))
+
+    if target_mom + target_killer + target_third != player_count:
+        target_third = 1 if (target_third > 0 and third_selected and player_count >= 5) else 0
+        rem = player_count - target_third
+        target_killer = max(1 if killer_candidates else 0, min(target_killer, len(killer_candidates), rem - 1))
+        target_mom = rem - target_killer
+
+    if target_third > 0 and not third_selected:
+        raise GameError("已设置启用 1 名第三阵营玩家，但职业池中未勾选任何第三阵营职业。")
+    if 1 + len(mom_candidates) < target_mom:
         raise GameError(
-            f"当前职业池可出战职业仅 {max_possible} 个（第三阵营整局最多1个），无法凑齐 {player_count} 人开局，请在规则中多勾选几个职业。"
+            f"妈妈阵营人数设为 {target_mom}，但职业池仅启用了 {1 + len(mom_candidates)} 个妈妈阵营职业（含必选妈妈），请多勾选几个或调低人数。"
+        )
+    if len(killer_candidates) < target_killer:
+        raise GameError(
+            f"杀手阵营人数设为 {target_killer}，但职业池仅启用了 {len(killer_candidates)} 个杀手阵营职业，请多勾选几个或调低人数。"
         )
 
     chosen: List[str] = ["mom"]
-    target_third = 1 if third_selected and (player_count >= 5 or 1 + len(mom_candidates) + len(killer_candidates) < player_count) else 0
-    if target_third and third_selected:
-        chosen.append(rng.choice(third_selected))
-
-    remaining_slots = player_count - len(chosen)
-    target_killer = max(1 if killer_candidates else 0, (player_count // 2) - (1 if target_third else 0))
-    target_killer = min(target_killer, len(killer_candidates), remaining_slots)
-    target_mom_extra = remaining_slots - target_killer
-
-    if target_mom_extra > len(mom_candidates):
-        overflow = target_mom_extra - len(mom_candidates)
-        target_mom_extra = len(mom_candidates)
-        target_killer = min(len(killer_candidates), target_killer + overflow)
-
     rng.shuffle(mom_candidates)
     rng.shuffle(killer_candidates)
-    chosen.extend(mom_candidates[:target_mom_extra])
+    chosen.extend(mom_candidates[: target_mom - 1])
     chosen.extend(killer_candidates[:target_killer])
-
-    if len(chosen) < player_count:
-        leftover = [r for r in (mom_candidates + killer_candidates) if r not in chosen]
-        rng.shuffle(leftover)
-        chosen.extend(leftover[: player_count - len(chosen)])
+    if target_third > 0 and third_selected:
+        chosen.append(rng.choice(third_selected))
 
     rng.shuffle(chosen)
     return chosen
@@ -409,6 +411,96 @@ class GameEngine:
                     self._add_log(f"{p.seat}号【骑士】与 {old_seat}号 的决斗已结束。")
                     self._emit_event("knight_duel_ended", {"seat": p.seat, "target_seat": old_seat})
 
+    def _same_faction_excl_bounty(self, a: PlayerState, b: PlayerState) -> bool:
+        if a.seat == b.seat:
+            return False
+        if a.role == "bounty" or b.role == "bounty":
+            return False
+        return a.faction == b.faction and a.faction in ("mom", "killer")
+
+    def _reveal_player(self, target: PlayerState, **event_fields: Any) -> None:
+        was_revealed = target.revealed
+        target.revealed = True
+        if was_revealed:
+            return
+        self._emit_event("role_revealed", {"seat": target.seat, "role": target.role, **event_fields})
+
+        # Same-faction reveal auto-cancel for Cowboy lock, Knight duel, and Lord seal (incl. sealed_pending)
+        for cp in self.players:
+            if (
+                cp.role == "cowboy"
+                and cp.cowboy_target_seat == target.seat
+                and self._same_faction_excl_bounty(cp, target)
+            ):
+                cp.cowboy_target_seat = None
+                cp.cowboy_charge = 0
+                cp.cowboy_recover_turns = 2
+                self._add_log(
+                    f"【同阵营解锁】{target.seat}号【{target.name}】（{ROLES[target.role]['name']}）暴露身份并与 {cp.seat}号【牛仔】同阵营，午时蓄力自动解除，牛仔将在2回合后恢复技能！"
+                )
+                self._add_feed(
+                    kind="skill_lock_cancelled",
+                    icon="cowboy",
+                    badge="同阵营解锁",
+                    actor=cp,
+                    target=target,
+                    detail="2回合恢复",
+                    accent="blue",
+                )
+                self._emit_event(
+                    "skill_lock_cancelled",
+                    {"source_seat": cp.seat, "target_seat": target.seat, "role": "cowboy"},
+                )
+
+        for kp in self.players:
+            if (
+                kp.role == "knight"
+                and kp.knight_duel_target_seat == target.seat
+                and self._same_faction_excl_bounty(kp, target)
+            ):
+                kp.knight_duel_target_seat = None
+                kp.knight_recover_turns = 2
+                self._add_log(
+                    f"【同阵营解斗】{target.seat}号【{target.name}】（{ROLES[target.role]['name']}）暴露身份并与 {kp.seat}号【骑士】同阵营，骑士决斗自动解除，骑士将在2回合后恢复技能！"
+                )
+                self._add_feed(
+                    kind="skill_lock_cancelled",
+                    icon="knight",
+                    badge="同阵营解斗",
+                    actor=kp,
+                    target=target,
+                    detail="2回合恢复",
+                    accent="blue",
+                )
+                self._emit_event(
+                    "skill_lock_cancelled",
+                    {"source_seat": kp.seat, "target_seat": target.seat, "role": "knight"},
+                )
+
+        if (target.sealed_active or target.sealed_pending) and target.lord_seal_source_seat is not None:
+            lord = self._seat_to_player.get(target.lord_seal_source_seat)
+            if lord and self._same_faction_excl_bounty(lord, target):
+                target.sealed_active = False
+                target.sealed_pending = False
+                target.lord_seal_source_seat = None
+                lord.lord_recover_turns = 2
+                self._add_log(
+                    f"【同阵营解封】{target.seat}号【{target.name}】（{ROLES[target.role]['name']}）暴露身份并与 {lord.seat}号【领主】同阵营，威压封锁自动解除，领主将在2回合后恢复技能！"
+                )
+                self._add_feed(
+                    kind="skill_lock_cancelled",
+                    icon="lord",
+                    badge="同阵营解封",
+                    actor=lord,
+                    target=target,
+                    detail="2回合恢复",
+                    accent="blue",
+                )
+                self._emit_event(
+                    "skill_lock_cancelled",
+                    {"source_seat": lord.seat, "target_seat": target.seat, "role": "lord"},
+                )
+
     def _check_bounty_rogue(self, player: PlayerState) -> None:
         if (
             player.role == "bounty"
@@ -418,7 +510,6 @@ class GameEngine:
         ):
             player.bounty_rogue = True
             player.faction = "bounty_solo"
-            player.revealed = True
             self._add_log(
                 f"【独狼觉醒】{player.seat}号【{player.name}】（赏金猎人）仅剩1滴血，自动暴露身份并永久退出原阵营，成为独立独狼（仅剩自己存活即获胜）！"
             )
@@ -430,7 +521,7 @@ class GameEngine:
                 target_text="仅剩1血·退出阵营",
                 accent="purple",
             )
-            self._emit_event("role_revealed", {"seat": player.seat, "role": "bounty"})
+            self._reveal_player(player)
             self._emit_event("bounty_rogue", {"seat": player.seat})
 
     def _can_use_active_skill(self, actor: PlayerState) -> None:
@@ -544,6 +635,7 @@ class GameEngine:
             target.dying_rounds_left = 0
         target.sealed_active = False
         target.sealed_pending = False
+        target.lord_seal_source_seat = None
         target.anti_heal_turns = 0
         target.miracle_heal_buff = False
         target.poison_stage = None
@@ -554,9 +646,7 @@ class GameEngine:
 
         detail = ""
         if self.settings.reveal_on_death:
-            if not target.revealed:
-                target.revealed = True
-                self._emit_event("role_revealed", {"seat": target.seat, "role": target.role, "on_death": True})
+            self._reveal_player(target, on_death=True)
             detail = f"身份：{ROLES[target.role]['name']}"
         self._add_feed(
             kind="dead",
@@ -582,7 +672,7 @@ class GameEngine:
         else:
             target.status = "dying"
             target.dying_trigger_seat = self.current_seat
-            target.dying_rounds_left = 0 if target.role == "undead" else self.settings.dying_rounds
+            target.dying_rounds_left = self.settings.dying_rounds
             if target.role == "undead":
                 target.undead_dying_rounds_elapsed = 0
                 target.undead_immortal_revealed = False
@@ -590,10 +680,7 @@ class GameEngine:
             target.poison_ticks_remaining = 0
             target.poison_revealed = False
             self._clear_broken_duels_and_locks()
-            if target.role == "undead":
-                rounds_text = "亡灵不灭（仅限【斩】击杀）"
-            else:
-                rounds_text = "无限轮" if self.settings.dying_rounds == 0 else f"{self.settings.dying_rounds}轮"
+            rounds_text = "无限轮" if self.settings.dying_rounds == 0 else f"{self.settings.dying_rounds}轮"
             self._add_log(f"{target.seat}号【{target.name}】陷入濒死状态（{rounds_text}，等待【桃】救援）。")
             self._add_feed(
                 kind="dying",
@@ -608,23 +695,27 @@ class GameEngine:
         if self._check_win_conditions():
             return
 
-    def _revive_target(self, target: PlayerState, is_peach_card: bool) -> None:
+    def _revive_target(
+        self, target: PlayerState, is_peach_card: bool, fixed_hp: Optional[int] = None
+    ) -> None:
         if target.role == "undead":
-            if target.undead_dying_rounds_elapsed >= 1:
-                target.max_hp = max(1, self.settings.undead_revive_max_hp)
+            if target.undead_immortal_revealed or target.undead_dying_rounds_elapsed >= 1:
+                target.max_hp = max(1, target.max_hp - 1)
                 target.hp = target.max_hp
             else:
                 bonus = 1 if (is_peach_card and target.miracle_heal_buff) else 0
                 if bonus:
                     target.miracle_heal_buff = False
-                target.hp = max(1, min(target.max_hp, self.settings.revive_hp + bonus))
+                base_hp = fixed_hp if fixed_hp is not None else 1
+                target.hp = max(1, min(target.max_hp, base_hp + bonus))
             target.undead_dying_rounds_elapsed = 0
             target.undead_immortal_revealed = False
         else:
             bonus = 1 if (is_peach_card and target.miracle_heal_buff) else 0
             if bonus:
                 target.miracle_heal_buff = False
-            target.hp = max(1, min(target.max_hp, self.settings.revive_hp + bonus))
+            base_hp = fixed_hp if fixed_hp is not None else self.settings.revive_hp
+            target.hp = max(1, min(target.max_hp, base_hp + bonus))
         target.status = "alive"
         target.dying_trigger_seat = None
         target.dying_rounds_left = 0
@@ -717,7 +808,7 @@ class GameEngine:
                     "amount": 1,
                     "source_seat": defender.seat,
                     "kind": "cactus_reflect",
-                    "can_nullify": True,
+                    "can_nullify": False,
                     "can_cactus": False,
                     "allow_self_save": True,
                 },
@@ -737,7 +828,10 @@ class GameEngine:
                 dodge_count = sum(1 for c in target.hand if c["type"] == "dodge")
                 can_dodge = not target.sealed_active and dodge_count >= dodges_required
                 can_nullify = bool(
-                    is_other and not target.sealed_active and any(c["type"] == "nullify" for c in target.hand)
+                    eff.get("can_nullify", True)
+                    and is_other
+                    and not target.sealed_active
+                    and any(c["type"] == "nullify" for c in target.hand)
                 )
                 can_cactus = bool(
                     is_other
@@ -920,6 +1014,40 @@ class GameEngine:
                 t = self._player_by_seat(eff["target_seat"])
                 if t.status == "alive":
                     self._handle_zero_hp(t, force_instant_dead=eff.get("force_instant_dead", False))
+            elif etype == "trick_effect":
+                target = self._player_by_seat(eff["target_seat"])
+                source_seat = eff.get("source_seat")
+                trick_kind = eff["trick_kind"]
+                valid_target = (
+                    target.status == "alive"
+                    if trick_kind in ("anti_heal", "edict_anti_heal")
+                    else target.status in ("alive", "dying")
+                )
+                if not valid_target:
+                    continue
+                can_nullify = bool(
+                    source_seat is not None
+                    and source_seat != target.seat
+                    and not target.sealed_active
+                    and any(c["type"] == "nullify" for c in target.hand)
+                )
+                if can_nullify:
+                    trick_label_map = {
+                        "steal": "顺手牵羊",
+                        "dismantle": "过河拆桥",
+                        "swap_hand": "偷梁换柱",
+                        "anti_heal": "禁疗",
+                        "edict_anti_heal": "天子敕令·禁疗",
+                    }
+                    self.active_prompt = {
+                        "type": "nullify_trick",
+                        "target_seat": target.seat,
+                        "source_seat": source_seat,
+                        "trick_kind": trick_kind,
+                        "card_name": trick_label_map.get(trick_kind, trick_kind),
+                    }
+                    break
+                self._execute_trick_effect(eff)
             elif etype == "advance_turn_continue":
                 self._finish_advance_turn(int(eff["prev_seat"]))
                 break
@@ -949,6 +1077,21 @@ class GameEngine:
                 self._add_log(f"{player.seat}号【仙人掌】的【尖刺反伤】冷却已重置！")
         if player.madman_cooldown > 0:
             player.madman_cooldown -= 1
+        if player.cowboy_recover_turns > 0:
+            player.cowboy_recover_turns -= 1
+            if player.cowboy_recover_turns == 0 and player.role == "cowboy":
+                player.cowboy_skill_used = False
+                self._add_log(f"【技能恢复】{player.seat}号【牛仔】的【午时已到】已冷却完毕，可再次使用！")
+        if player.knight_recover_turns > 0:
+            player.knight_recover_turns -= 1
+            if player.knight_recover_turns == 0 and player.role == "knight":
+                player.knight_skill_used = False
+                self._add_log(f"【技能恢复】{player.seat}号【骑士】的【骑士决斗】已冷却完毕，可再次使用！")
+        if player.lord_recover_turns > 0:
+            player.lord_recover_turns -= 1
+            if player.lord_recover_turns == 0 and player.role == "lord":
+                player.lord_skill_used = False
+                self._add_log(f"【技能恢复】{player.seat}号【领主】的【威压封锁】已冷却完毕，可再次使用！")
 
         # Promote deferred Lord seal
         if player.sealed_pending:
@@ -1047,10 +1190,35 @@ class GameEngine:
             ):
                 p.dying_rounds_left -= 1
                 if p.dying_rounds_left <= 0:
-                    self._add_log(f"{p.seat}号【{p.name}】濒死救援轮数耗尽，彻底死亡出局！")
-                    self._mark_thoroughly_dead(p, badge="濒死出局", target_text="救援超时阵亡")
-                    if self._check_win_conditions():
-                        return
+                    if p.role == "mom" and not p.mom_passive_used:
+                        p.mom_passive_used = True
+                        p.status = "alive"
+                        p.hp = 1
+                        p.dying_trigger_seat = None
+                        p.dying_rounds_left = 0
+                        p.poison_stage = None
+                        p.poison_ticks_remaining = 0
+                        p.poison_revealed = False
+                        self._add_log(
+                            f"【母爱复苏】{p.seat}号【{p.name}】（妈妈）首次濒死救援轮数耗尽，触发被动回复 1 血复活并暴露身份！"
+                        )
+                        self._add_feed(
+                            kind="mom_passive",
+                            icon="mom",
+                            badge="母爱复苏",
+                            actor=p,
+                            target_text="1血复活·身份暴露",
+                            accent="green",
+                        )
+                        self._emit_event("mom_passive_revive", {"seat": p.seat})
+                        self._reveal_player(p)
+                        if self._check_win_conditions():
+                            return
+                    else:
+                        self._add_log(f"{p.seat}号【{p.name}】濒死救援轮数耗尽，彻底死亡出局！")
+                        self._mark_thoroughly_dead(p, badge="濒死出局", target_text="救援超时阵亡")
+                        if self._check_win_conditions():
+                            return
                 else:
                     self._add_log(f"{p.seat}号【{p.name}】濒死剩余 {p.dying_rounds_left} 轮。")
 
@@ -1066,9 +1234,9 @@ class GameEngine:
                     and not p.undead_immortal_revealed
                 ):
                     p.undead_immortal_revealed = True
-                    self._reveal_skill_user(p)
+                    p.dying_rounds_left = 0
                     self._add_log(
-                        f"【亡灵不灭】{p.seat}号【{p.name}】濒死超过 1 轮仍未消散，暴露【亡灵】身份并显现【不灭】效果！"
+                        f"【亡灵不灭】{p.seat}号【{p.name}】濒死超过 1 轮仍未消散，暴露【亡灵】身份并显现【不灭】效果（仅限【斩】击杀）！"
                     )
                     self._add_feed(
                         kind="undead_immortal",
@@ -1079,6 +1247,7 @@ class GameEngine:
                         accent="purple",
                     )
                     self._emit_event("undead_immortal", {"seat": p.seat})
+                    self._reveal_player(p)
 
         self._begin_turn(next_seat)
 
@@ -1088,6 +1257,7 @@ class GameEngine:
         prev_player = self._player_by_seat(prev_seat)
         if prev_player.sealed_active:
             prev_player.sealed_active = False
+            prev_player.lord_seal_source_seat = None
             self._add_log(f"{prev_player.seat}号【{prev_player.name}】的【领主】威压封锁效果已结束。")
         if prev_player.anti_heal_turns > 0:
             prev_player.anti_heal_turns -= 1
@@ -1185,6 +1355,8 @@ class GameEngine:
             self._action_respond_borrow_arrows(actor, action)
         elif atype == "respond_damage_react":
             self._action_respond_damage_react(actor, action)
+        elif atype == "respond_nullify_trick":
+            self._action_respond_nullify_trick(actor, action)
         elif atype == "respond_self_save":
             self._action_respond_self_save(actor, action)
         elif atype == "respond_lord_reveal":
@@ -1380,6 +1552,14 @@ class GameEngine:
             return self._player_by_seat(intended_seat)
         chosen = self.rng.choice(pool)
         self._add_log(f"【混沌作祟】{actor.seat}号【{actor.name}】出牌发生随机偏移！")
+        self._add_feed(
+            kind="chaos_triggered",
+            icon="chaos",
+            badge="混乱",
+            actor=actor,
+            target_text="出牌随机偏移",
+            accent="purple",
+        )
         self._emit_event("chaos_triggered", {"seat": actor.seat, "kind": "redirect"})
         return chosen
 
@@ -1440,9 +1620,13 @@ class GameEngine:
         self._assert_knight_duel_target(actor, target_seat)
         intended = self._player_by_seat(target_seat)
 
-        killing_dying_undead = intended.status == "dying" and intended.role == "undead"
+        killing_dying_undead = (
+            intended.status == "dying"
+            and intended.role == "undead"
+            and intended.undead_immortal_revealed
+        )
         if intended.status != "alive" and not killing_dying_undead:
-            raise GameError("只能对存活玩家或濒死【亡灵】使用【斩】。")
+            raise GameError("只能对存活玩家或已触发【不灭】的濒死【亡灵】使用【斩】。")
 
         card = self._pop_card(actor, str(action.get("card_id", "")), "slash")
         self._discard_card(card)
@@ -1709,6 +1893,92 @@ class GameEngine:
             )
         self._process_queue()
 
+    def _execute_trick_effect(self, eff: Dict[str, Any]) -> None:
+        trick_kind = eff["trick_kind"]
+        actor = self._player_by_seat(eff["source_seat"])
+        target = self._player_by_seat(eff["target_seat"])
+        if trick_kind == "steal":
+            if target.status not in ("alive", "dying") or not target.hand:
+                self._add_log(f"{actor.seat}号【{actor.name}】对 {target.seat}号使用【顺手牵羊】，但目标没有手牌！")
+                return
+            if target.seat == actor.seat:
+                self._add_log(f"{actor.seat}号【{actor.name}】在混沌影响下对自己使用【顺手牵羊】，摸了摸自己手牌。")
+                return
+            stolen_idx = self.rng.randrange(len(target.hand))
+            stolen = target.hand.pop(stolen_idx)
+            actor.hand.append(stolen)
+            self._add_log(f"{actor.seat}号【{actor.name}】对 {target.seat}号【{target.name}】使用【顺手牵羊】，随机偷取了 1 张手牌！")
+            self._add_feed(
+                kind="play_steal",
+                icon="steal",
+                badge="顺手牵羊",
+                actor=actor,
+                target=target,
+                detail="获得1张牌",
+                accent="blue",
+            )
+            self._emit_event("card_steal", {"source_seat": actor.seat, "target_seat": target.seat})
+        elif trick_kind == "dismantle":
+            if target.status not in ("alive", "dying") or not target.hand:
+                self._add_log(f"{actor.seat}号【{actor.name}】对 {target.seat}号使用【过河拆桥】，但目标没有手牌！")
+                return
+            drop_idx = self.rng.randrange(len(target.hand))
+            dropped = target.hand.pop(drop_idx)
+            self._discard_card(dropped)
+            self._add_log(
+                f"{actor.seat}号【{actor.name}】对 {target.seat}号【{target.name}】使用【过河拆桥】，随机弃置了【{CARDS[dropped['type']]['name']}】！"
+            )
+            self._add_feed(
+                kind="play_dismantle",
+                icon="dismantle",
+                badge="过河拆桥",
+                actor=actor,
+                target=target,
+                detail="随机弃1牌",
+                accent="orange",
+            )
+            self._emit_event("card_dismantle", {"source_seat": actor.seat, "target_seat": target.seat})
+        elif trick_kind == "swap_hand":
+            if target.status not in ("alive", "dying"):
+                return
+            if target.seat == actor.seat:
+                self._add_log(f"{actor.seat}号【{actor.name}】在混沌影响下对自己使用【偷梁换柱】，手牌毫无变化。")
+                self._emit_event("card_swap_hand", {"source_seat": actor.seat, "target_seat": actor.seat})
+                return
+            actor.hand, target.hand = target.hand, actor.hand
+            self._add_log(
+                f"{actor.seat}号【{actor.name}】对 {target.seat}号【{target.name}】使用【偷梁换柱】，双方互换了全部手牌！"
+            )
+            self._add_feed(
+                kind="play_swap_hand",
+                icon="swap_hand",
+                badge="偷梁换柱",
+                actor=actor,
+                target=target,
+                detail="互换手牌",
+                accent="purple",
+            )
+            self._emit_event("card_swap_hand", {"source_seat": actor.seat, "target_seat": target.seat})
+        elif trick_kind in ("anti_heal", "edict_anti_heal"):
+            if target.status != "alive":
+                return
+            target.anti_heal_turns = max(target.anti_heal_turns, 1)
+            if trick_kind == "anti_heal":
+                self._add_log(
+                    f"{actor.seat}号【{actor.name}】对 {target.seat}号【{target.name}】打出【禁疗】，1 回合内无法以任何形式回血！"
+                )
+                self._add_feed(
+                    kind="play_anti_heal",
+                    icon="anti_heal",
+                    badge="禁疗1回合",
+                    actor=actor,
+                    target=target,
+                    accent="orange",
+                )
+                self._emit_event("card_anti_heal", {"source_seat": actor.seat, "target_seat": target.seat})
+            else:
+                self._add_log(f"【天子敕令】{target.seat}号【{target.name}】受到敕令约束，禁疗 1 回合！")
+
     def _action_play_steal(self, actor: PlayerState, action: Dict[str, Any]) -> None:
         self._require_can_play_cards(actor)
         target_seat = int(action.get("target_seat", 0))
@@ -1726,27 +1996,11 @@ class GameEngine:
         self._mark_turn_acted(actor)
 
         target = self._resolve_chaos_target(actor, target_seat, allow_dying=True)
-        if not target.hand:
-            self._add_log(f"{actor.seat}号【{actor.name}】对 {target.seat}号使用【顺手牵羊】，但目标没有手牌！")
-            return
         if target.seat == actor.seat:
-            self._add_log(f"{actor.seat}号【{actor.name}】在混沌影响下对自己使用【顺手牵羊】，摸了摸自己手牌。")
+            self._execute_trick_effect({"trick_kind": "steal", "source_seat": actor.seat, "target_seat": target.seat})
             return
-        stolen_idx = self.rng.randrange(len(target.hand))
-        stolen = target.hand.pop(stolen_idx)
-        actor.hand.append(stolen)
-
-        self._add_log(f"{actor.seat}号【{actor.name}】对 {target.seat}号【{target.name}】使用【顺手牵羊】，随机偷取了 1 张手牌！")
-        self._add_feed(
-            kind="play_steal",
-            icon="steal",
-            badge="顺手牵羊",
-            actor=actor,
-            target=target,
-            detail="获得1张牌",
-            accent="blue",
-        )
-        self._emit_event("card_steal", {"source_seat": actor.seat, "target_seat": target.seat})
+        self.effect_queue.append({"type": "trick_effect", "trick_kind": "steal", "source_seat": actor.seat, "target_seat": target.seat})
+        self._process_queue()
 
     def _action_play_dismantle(self, actor: PlayerState, action: Dict[str, Any]) -> None:
         self._require_can_play_cards(actor)
@@ -1765,26 +2019,11 @@ class GameEngine:
         self._mark_turn_acted(actor)
 
         target = self._resolve_chaos_target(actor, target_seat, allow_dying=True)
-        if not target.hand:
-            self._add_log(f"{actor.seat}号【{actor.name}】对 {target.seat}号使用【过河拆桥】，但目标没有手牌！")
+        if target.seat == actor.seat:
+            self._execute_trick_effect({"trick_kind": "dismantle", "source_seat": actor.seat, "target_seat": target.seat})
             return
-        drop_idx = self.rng.randrange(len(target.hand))
-        dropped = target.hand.pop(drop_idx)
-        self._discard_card(dropped)
-
-        self._add_log(
-            f"{actor.seat}号【{actor.name}】对 {target.seat}号【{target.name}】使用【过河拆桥】，随机弃置了【{CARDS[dropped['type']]['name']}】！"
-        )
-        self._add_feed(
-            kind="play_dismantle",
-            icon="dismantle",
-            badge="过河拆桥",
-            actor=actor,
-            target=target,
-            detail="随机弃1牌",
-            accent="orange",
-        )
-        self._emit_event("card_dismantle", {"source_seat": actor.seat, "target_seat": target.seat})
+        self.effect_queue.append({"type": "trick_effect", "trick_kind": "dismantle", "source_seat": actor.seat, "target_seat": target.seat})
+        self._process_queue()
 
     def _action_play_aoe(
         self, actor: PlayerState, action: Dict[str, Any], card_type: str, card_needed: str
@@ -1875,24 +2114,10 @@ class GameEngine:
 
         target = self._resolve_chaos_target(actor, target_seat, allow_dying=True)
         if target.seat == actor.seat:
-            self._add_log(f"{actor.seat}号【{actor.name}】在混沌影响下对自己使用【偷梁换柱】，手牌毫无变化。")
-            self._emit_event("card_swap_hand", {"source_seat": actor.seat, "target_seat": actor.seat})
+            self._execute_trick_effect({"trick_kind": "swap_hand", "source_seat": actor.seat, "target_seat": target.seat})
             return
-
-        actor.hand, target.hand = target.hand, actor.hand
-        self._add_log(
-            f"{actor.seat}号【{actor.name}】对 {target.seat}号【{target.name}】使用【偷梁换柱】，双方互换了全部手牌！"
-        )
-        self._add_feed(
-            kind="play_swap_hand",
-            icon="swap_hand",
-            badge="偷梁换柱",
-            actor=actor,
-            target=target,
-            detail="互换手牌",
-            accent="purple",
-        )
-        self._emit_event("card_swap_hand", {"source_seat": actor.seat, "target_seat": target.seat})
+        self.effect_queue.append({"type": "trick_effect", "trick_kind": "swap_hand", "source_seat": actor.seat, "target_seat": target.seat})
+        self._process_queue()
 
     def _action_play_imperial_edict(self, actor: PlayerState, action: Dict[str, Any]) -> None:
         self._require_can_play_cards(actor)
@@ -1907,13 +2132,10 @@ class GameEngine:
         self._mark_turn_acted(actor)
 
         if mode == "anti_heal_others":
-            affected: List[int] = []
-            for p in self.players:
-                if p.seat != actor.seat and p.status == "alive":
-                    p.anti_heal_turns = max(p.anti_heal_turns, 1)
-                    affected.append(p.seat)
+            cw_seats = self._seats_in_cw_arc(actor.seat, actor.seat)
+            other_alive = [s for s in cw_seats if s != actor.seat and self._player_by_seat(s).status == "alive"]
             self._add_log(
-                f"{actor.seat}号【{actor.name}】宣读【天子敕令 · 断绝医道】！除其外所有存活玩家（{affected}）禁疗 1 回合！"
+                f"{actor.seat}号【{actor.name}】宣读【天子敕令 · 断绝医道】！除其外所有存活玩家将禁疗 1 回合（可用【无懈可击】抵消）！"
             )
             self._add_feed(
                 kind="play_imperial_edict",
@@ -1923,6 +2145,10 @@ class GameEngine:
                 target_text="其余玩家禁疗",
                 accent="gold",
             )
+            self._emit_event("card_imperial_edict", {"source_seat": actor.seat, "mode": mode})
+            for s in other_alive:
+                self.effect_queue.append({"type": "trick_effect", "trick_kind": "edict_anti_heal", "source_seat": actor.seat, "target_seat": s})
+            self._process_queue()
         else:
             cw_seats = self._seats_in_cw_arc(actor.seat, actor.seat)
             for s in cw_seats:
@@ -1940,7 +2166,7 @@ class GameEngine:
                 target_text="全场各摸1张",
                 accent="gold",
             )
-        self._emit_event("card_imperial_edict", {"source_seat": actor.seat, "mode": mode})
+            self._emit_event("card_imperial_edict", {"source_seat": actor.seat, "mode": mode})
 
     def _action_play_miracle_heal(self, actor: PlayerState, action: Dict[str, Any]) -> None:
         self._require_can_play_cards(actor)
@@ -1972,49 +2198,95 @@ class GameEngine:
         self._emit_event("card_miracle_heal", {"source_seat": actor.seat, "target_seat": target.seat})
 
     def _action_play_purify(self, actor: PlayerState, action: Dict[str, Any]) -> None:
-        self._require_can_play_cards(actor, allow_purify_break=True)
+        raw_target = action.get("target_seat")
+        target_seat = actor.seat if raw_target is None else int(raw_target)
+        self._require_can_play_cards(actor, allow_purify_break=(target_seat == actor.seat))
+        self._assert_knight_duel_target(actor, target_seat)
+        intended = self._player_by_seat(target_seat)
+        can_revive_dying = (
+            intended.status == "dying"
+            and intended.miracle_heal_buff
+            and intended.anti_heal_turns == 0
+        )
+        if intended.status != "alive" and not can_revive_dying:
+            raise GameError("【净化】只能对存活玩家，或身上带有【妙手回春】的濒死玩家使用。")
+
         card = self._pop_card(actor, str(action.get("card_id", "")), "purify")
         self._discard_card(card)
         self._mark_turn_acted(actor)
 
-        cleared: List[str] = []
-        if actor.anti_heal_turns > 0:
-            actor.anti_heal_turns = 0
-            cleared.append("禁疗")
-        if actor.poison_stage is not None:
-            actor.poison_stage = None
-            actor.poison_ticks_remaining = 0
-            actor.poison_revealed = False
-            cleared.append("毒药")
-        if actor.chaos_active:
-            actor.chaos_active = False
-            cleared.append("混沌")
+        target = self._resolve_chaos_target(actor, target_seat, allow_dying=True)
+        if target.status == "dying":
+            if target.miracle_heal_buff and target.anti_heal_turns == 0:
+                target.miracle_heal_buff = False
+                self._revive_target(target, is_peach_card=False, fixed_hp=1)
+                target.anti_heal_turns = 0
+                target.chaos_active = False
+                if self.settings.purify_cleans_skills:
+                    target.sealed_active = False
+                    target.sealed_pending = False
+                    target.lord_seal_source_seat = None
+                self._add_log(
+                    f"{actor.seat}号【{actor.name}】对濒死的 {target.seat}号【{target.name}】使用【净化】，消耗【妙手回春】将其救起（恢复至 {target.hp}/{target.max_hp} 血）！"
+                )
+                self._add_feed(
+                    kind="play_purify",
+                    icon="purify",
+                    badge="净化·回春救起",
+                    actor=actor,
+                    target=target,
+                    detail=f"回{target.hp}♥",
+                    accent="green",
+                )
+                self._emit_event("card_purify", {"source_seat": actor.seat, "target_seat": target.seat, "seat": target.seat, "revived": True})
+                self._check_bounty_rogue(target)
+                self._check_win_conditions()
+            else:
+                self._add_log(f"{actor.seat}号【{actor.name}】对 {target.seat}号【{target.name}】使用了【净化】。")
+                self._add_feed(
+                    kind="play_purify",
+                    icon="purify",
+                    badge="净化",
+                    actor=actor,
+                    target=target,
+                    accent="green",
+                )
+                self._emit_event("card_purify", {"source_seat": actor.seat, "target_seat": target.seat, "seat": target.seat, "revived": False})
+            return
+
+        # Clear visible poison, anti-heal, chaos (never pending unrevealed poison, never miracle_heal_buff)
+        if target.anti_heal_turns > 0:
+            target.anti_heal_turns = 0
+        if target.poison_revealed:
+            target.poison_stage = None
+            target.poison_ticks_remaining = 0
+            target.poison_revealed = False
+        if target.chaos_active:
+            target.chaos_active = False
 
         if self.settings.purify_cleans_skills:
-            if actor.sealed_active or actor.sealed_pending:
-                actor.sealed_active = False
-                actor.sealed_pending = False
-                cleared.append("领主封锁")
+            if target.sealed_active or target.sealed_pending:
+                target.sealed_active = False
+                target.sealed_pending = False
+                target.lord_seal_source_seat = None
             for p in self.players:
-                if p.role == "cowboy" and p.cowboy_target_seat == actor.seat:
+                if p.role == "cowboy" and p.cowboy_target_seat == target.seat:
                     p.cowboy_target_seat = None
                     p.cowboy_charge = 0
-                    cleared.append("牛仔锁定")
-                if p.role == "knight" and p.knight_duel_target_seat == actor.seat:
+                if p.role == "knight" and p.knight_duel_target_seat == target.seat:
                     p.knight_duel_target_seat = None
-                    cleared.append("骑士决斗")
 
-        detail = "解除" + "·".join(cleared) if cleared else "身无杂症"
-        self._add_log(f"{actor.seat}号【{actor.name}】打出【净化】，清除自身全部负面状态（{detail}）！")
+        # Deliberately do NOT reveal whether any hidden state (e.g. Chaos) was actually cleansed
+        self._add_log(f"{actor.seat}号【{actor.name}】对 {target.seat}号【{target.name}】打出了【净化】。")
         self._add_feed(
             kind="play_purify",
             icon="purify",
-            badge="净化清身",
+            badge="净化",
             actor=actor,
-            target_text=detail,
+            target=target,
             accent="green",
         )
-        self._emit_event("card_purify", {"seat": actor.seat, "cleared": cleared})
+        self._emit_event("card_purify", {"source_seat": actor.seat, "target_seat": target.seat, "seat": target.seat, "revived": False})
 
     def _action_play_anti_heal(self, actor: PlayerState, action: Dict[str, Any]) -> None:
         self._require_can_play_cards(actor)
@@ -2031,19 +2303,11 @@ class GameEngine:
         self._mark_turn_acted(actor)
 
         target = self._resolve_chaos_target(actor, target_seat, allow_dying=False)
-        target.anti_heal_turns = max(target.anti_heal_turns, 1)
-        self._add_log(
-            f"{actor.seat}号【{actor.name}】对 {target.seat}号【{target.name}】打出【禁疗】，1 回合内无法以任何形式回血！"
-        )
-        self._add_feed(
-            kind="play_anti_heal",
-            icon="anti_heal",
-            badge="禁疗1回合",
-            actor=actor,
-            target=target,
-            accent="orange",
-        )
-        self._emit_event("card_anti_heal", {"source_seat": actor.seat, "target_seat": target.seat})
+        if target.seat == actor.seat:
+            self._execute_trick_effect({"trick_kind": "anti_heal", "source_seat": actor.seat, "target_seat": target.seat})
+            return
+        self.effect_queue.append({"type": "trick_effect", "trick_kind": "anti_heal", "source_seat": actor.seat, "target_seat": target.seat})
+        self._process_queue()
 
     def _action_play_poison(self, actor: PlayerState, action: Dict[str, Any]) -> None:
         self._require_can_play_cards(actor)
@@ -2222,6 +2486,14 @@ class GameEngine:
 
             if actor.chaos_active:
                 actor.chaos_active = False
+                self._add_feed(
+                    kind="chaos_triggered",
+                    icon="chaos",
+                    badge="混乱",
+                    actor=actor,
+                    target_text="出闪偏移",
+                    accent="purple",
+                )
                 self._emit_event("chaos_triggered", {"seat": actor.seat, "kind": "dodge"})
                 if self.rng.random() >= 0.30:
                     self._add_log(
@@ -2425,6 +2697,14 @@ class GameEngine:
 
             if needed == "dodge" and actor.chaos_active:
                 actor.chaos_active = False
+                self._add_feed(
+                    kind="chaos_triggered",
+                    icon="chaos",
+                    badge="混乱",
+                    actor=actor,
+                    target_text="躲避失效",
+                    accent="purple",
+                )
                 self._emit_event("chaos_triggered", {"seat": actor.seat, "kind": "dodge"})
                 if self.rng.random() >= 0.30:
                     self._add_log(f"【混沌作祟】{actor.seat}号【{actor.name}】打出【闪】响应【{aoe_name}】，但未能闪避成功！")
@@ -2508,6 +2788,14 @@ class GameEngine:
 
             if actor.chaos_active:
                 actor.chaos_active = False
+                self._add_feed(
+                    kind="chaos_triggered",
+                    icon="chaos",
+                    badge="混乱",
+                    actor=actor,
+                    target_text="自救波动",
+                    accent="purple",
+                )
                 self._emit_event("chaos_triggered", {"seat": actor.seat, "kind": "self_save"})
                 if self.rng.random() >= 0.50:
                     self._add_log(
@@ -2548,6 +2836,44 @@ class GameEngine:
 
         self._process_queue()
 
+    def _action_respond_nullify_trick(self, actor: PlayerState, action: Dict[str, Any]) -> None:
+        prompt = self.active_prompt
+        if not prompt or prompt["type"] != "nullify_trick" or prompt["target_seat"] != actor.seat:
+            raise GameError("当前不需要你响应【无懈可击】。")
+
+        use_nullify = bool(action.get("use_nullify", False))
+        source_seat = prompt["source_seat"]
+        trick_kind = prompt["trick_kind"]
+        card_name = prompt.get("card_name", "锦囊牌")
+        source_player = self._player_by_seat(source_seat)
+
+        if use_nullify:
+            if actor.sealed_active:
+                raise GameError("处于【领主】威压封锁状态，无法打出【无懈可击】！")
+            match = next((c for c in actor.hand if c["type"] == "nullify"), None)
+            if not match:
+                raise GameError("手牌中没有【无懈可击】。")
+            self.active_prompt = None
+            self._discard_card(self._pop_card(actor, match["id"], "nullify"))
+            self._add_log(
+                f"{actor.seat}号【{actor.name}】打出【无懈可击】，抵消了 {source_seat}号 的【{card_name}】！"
+            )
+            self._add_feed(
+                kind="nullify",
+                icon="nullify",
+                badge="无懈可击",
+                actor=actor,
+                target=source_player,
+                detail=card_name,
+                accent="blue",
+            )
+            self._emit_event("card_nullify", {"seat": actor.seat, "source_seat": source_seat, "trick_kind": trick_kind})
+        else:
+            self.active_prompt = None
+            self._execute_trick_effect({"trick_kind": trick_kind, "source_seat": source_seat, "target_seat": actor.seat})
+
+        self._process_queue()
+
     def _action_respond_lord_reveal(self, actor: PlayerState, action: Dict[str, Any]) -> None:
         prompt = self.active_prompt
         if not prompt or prompt["type"] != "lord_reveal" or prompt["actor_seat"] != actor.seat:
@@ -2558,7 +2884,6 @@ class GameEngine:
             raise GameError("必须选择一名尚未暴露身份的玩家。")
 
         target = self._player_by_seat(target_seat)
-        target.revealed = True
         actor.lord_reveals_used += 1
         self.active_prompt = None
 
@@ -2574,7 +2899,7 @@ class GameEngine:
             detail=ROLES[target.role]["name"],
             accent="pink",
         )
-        self._emit_event("role_revealed", {"seat": target.seat, "role": target.role, "by_assassin": actor.seat})
+        self._reveal_player(target, by_assassin=actor.seat)
         if self._check_win_conditions():
             return
         self._process_queue()
@@ -2663,9 +2988,7 @@ class GameEngine:
     # ------------------------------------------------------------------
 
     def _reveal_skill_user(self, actor: PlayerState) -> None:
-        if not actor.revealed:
-            actor.revealed = True
-            self._emit_event("role_revealed", {"seat": actor.seat, "role": actor.role})
+        self._reveal_player(actor)
 
     def _action_skill_guard(self, actor: PlayerState, action: Dict[str, Any]) -> None:
         if actor.role != "guard":
@@ -2747,7 +3070,7 @@ class GameEngine:
                     "amount": dmg,
                     "source_seat": actor.seat,
                     "kind": "loyalist_skill",
-                    "can_nullify": True,
+                    "can_nullify": False,
                     "can_cactus": True,
                     "allow_self_save": True,
                 }
@@ -2840,7 +3163,7 @@ class GameEngine:
                 "amount": charge,
                 "source_seat": actor.seat,
                 "kind": "cowboy_fire",
-                "can_nullify": True,
+                "can_nullify": False,
                 "can_cactus": False,
                 "allow_self_save": True,
             }
@@ -2923,6 +3246,7 @@ class GameEngine:
                     "amount": 1,
                     "dodges_required": 1,
                     "reduce_max_hp": 1,
+                    "can_nullify": False,
                     "kind": "killer_skill",
                 }
             )
@@ -2935,7 +3259,7 @@ class GameEngine:
                     "reduce_max_hp": 1,
                     "source_seat": actor.seat,
                     "kind": "killer_skill",
-                    "can_nullify": True,
+                    "can_nullify": False,
                     "can_cactus": True,
                     "allow_self_save": True,
                 }
@@ -3000,7 +3324,6 @@ class GameEngine:
         self._mark_turn_acted(actor)
         actor.detective_skill_used = True
         self._reveal_skill_user(actor)
-        target.revealed = True
         role_name = ROLES[target.role]["name"]
 
         self._add_log(
@@ -3016,7 +3339,7 @@ class GameEngine:
             accent="blue",
         )
         self._emit_event("skill_detective", {"source_seat": actor.seat, "target_seat": target.seat, "role": target.role})
-        self._emit_event("role_revealed", {"seat": target.seat, "role": target.role, "by_detective": actor.seat})
+        self._reveal_player(target, by_detective=actor.seat)
         self._check_win_conditions()
 
     def _action_skill_assassin(self, actor: PlayerState, action: Dict[str, Any]) -> None:
@@ -3128,6 +3451,7 @@ class GameEngine:
         self._reveal_skill_user(actor)
 
         deferred = (self.current_seat == target.seat and self.current_turn_acted)
+        target.lord_seal_source_seat = actor.seat
         if deferred:
             target.sealed_pending = True
             self._add_log(
@@ -3343,16 +3667,24 @@ class GameEngine:
             "role_name": ROLES[role_id]["name"] if role_id else None,
             "faction": faction_id,
             "faction_name": faction_name,
-            "peeked_target": p.peeked_target if is_self else None,
+            "peeked_target": (
+                p.peeked_target
+                if (is_self or god_view or (self.phase != "peeking" and self.settings.show_peek_targets))
+                else None
+            ),
             "has_peeked": p.peeked_target is not None,
             "peeked_by": (
                 list(p.peeked_by)
-                if ((is_self or god_view) and self.settings.notify_peeked)
+                if (self.phase != "peeking" and (is_self or god_view) and self.settings.notify_peeked)
                 else []
             ),
             "killer_skill_used": p.killer_skill_used if (is_self or p.revealed or god_view) else False,
             "lord_reveals_used": p.lord_reveals_used if (is_self or p.revealed or god_view) else 0,
             "lord_skill_used": p.lord_skill_used if (is_self or p.revealed or god_view) else False,
+            "mom_passive_used": p.mom_passive_used if (is_self or p.revealed or god_view) else False,
+            "cowboy_recover_turns": p.cowboy_recover_turns if (is_self or p.revealed or god_view) else 0,
+            "knight_recover_turns": p.knight_recover_turns if (is_self or p.revealed or god_view) else 0,
+            "lord_recover_turns": p.lord_recover_turns if (is_self or p.revealed or god_view) else 0,
             "cowboy_skill_used": p.cowboy_skill_used if (is_self or p.revealed or god_view) else False,
             "cowboy_target_seat": p.cowboy_target_seat if (is_self or p.revealed or god_view) else None,
             "cowboy_charge": p.cowboy_charge if (is_self or p.revealed or god_view) else 0,
@@ -3378,7 +3710,9 @@ class GameEngine:
             "locked_by_cowboy_seat": locking_cowboy.seat if locking_cowboy else None,
             "locked_by_cowboy_charge": locking_cowboy.cowboy_charge if locking_cowboy else 0,
             "dueling_knight_seat": dueling_knight.seat if dueling_knight else None,
-            "dying_rounds_left": p.dying_rounds_left if p.status == "dying" else 0,
+            "dying_rounds_left": (
+                0 if (p.role == "undead" and p.undead_immortal_revealed) else (p.dying_rounds_left if p.status == "dying" else 0)
+            ),
         }
 
     def get_state_for(self, viewer_player_id: str) -> Dict[str, Any]:

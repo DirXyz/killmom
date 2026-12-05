@@ -7,8 +7,8 @@ export const ROLE_META = {
     factionName: "妈妈阵营",
     color: "#15994d",
     accent: "#2ed573",
-    skillName: "无主动技能",
-    desc: "无主动技能，可进入濒死并被【桃】救活。妈妈彻底阵亡且杀手阵营仍有活人，杀手阵营获胜！",
+    skillName: "母爱复苏",
+    desc: "被动：首次濒死救援轮数耗尽自然流血出局时，自动1血复活并暴露身份（整局限1次；被死神/恶魔/刺客秒杀不触发）。妈妈彻底阵亡且杀手阵营仍有活人，杀手阵营获胜！",
   },
   guard: {
     name: "守卫",
@@ -35,7 +35,7 @@ export const ROLE_META = {
     color: "#b45309",
     accent: "#f59e0b",
     skillName: "午时已到",
-    desc: "整局限1次锁定一名玩家蓄力（首轮1伤，每次自己回合+1直至目标当前血量）。蓄力时禁抽禁出，随时可开枪造成不可闪避伤害。",
+    desc: "整局限1次（若目标公开为同阵营自动解锁并在自身2回合后恢复）：锁定存活玩家蓄力（首轮1伤，每回合+1至目标当前血量），蓄力时禁抽禁出，随时开枪。",
   },
   knight: {
     name: "骑士",
@@ -44,7 +44,7 @@ export const ROLE_META = {
     color: "#0369a1",
     accent: "#38bdf8",
     skillName: "骑士决斗",
-    desc: "整局限1次暴露身份选择决斗目标：在任意一方濒死或死亡前，该目标只能对骑士或自己出牌或放技能。",
+    desc: "整局限1次（若目标公开为同阵营自动解斗并在自身2回合后恢复）：暴露身份挑战决斗，在任意一方濒死或死亡前，目标只能对骑士或自己出牌/放技能。",
   },
   doctor: {
     name: "医生",
@@ -89,7 +89,7 @@ export const ROLE_META = {
     color: "#9f1239",
     accent: "#fb7185",
     skillName: "威压封锁",
-    desc: "整局限1次暴露身份封锁一名玩家：直至其下回合结束前无法抽牌、出牌，且不能闪避或自救。",
+    desc: "整局限1次（若目标公开为同阵营自动解封并在自身2回合后恢复）：暴露身份封锁一名玩家，直至其下回合结束前禁抽禁出禁闪禁自救。",
   },
   undead: {
     name: "亡灵",
@@ -98,7 +98,7 @@ export const ROLE_META = {
     color: "#4338ca",
     accent: "#818cf8",
     skillName: "亡灵不灭",
-    desc: "进入濒死永不出局，唯有【斩】可杀死濒死亡灵（且亡灵可用【闪】躲【斩】）；复活后最大血量变更。",
+    desc: "第1轮濒死与常人无异不可被【斩】；超过1轮暴露身份触发可重复【不灭】并可被【斩】击杀（可用【闪】躲【斩】）；第1轮复活回1血不减上限，超1轮每次复活最大血量-1并回满。",
   },
   reaper: {
     name: "死神",
@@ -229,10 +229,10 @@ export const CARD_META = {
   },
   nullify: {
     name: "无懈可击",
-    badge: "免伤",
+    badge: "反制",
     color: "#0e7490",
     accent: "#22d3ee",
-    desc: "受到他人伤害牌（杀/斩/群体等）或常规伤害技能时打出，直接无视该次伤害。",
+    desc: "抵消他人对自己的伤害卡牌（杀/斩/连弩/南蛮/万箭）或指定/干扰锦囊（顺手/拆桥/偷梁/禁疗/天子敕令禁疗项）；不可抵消角色技能、毒药与混沌。",
   },
   ex_nihilo: {
     name: "无中生有",
@@ -274,7 +274,7 @@ export const CARD_META = {
     badge: "驱散",
     color: "#0d9488",
     accent: "#2dd4bf",
-    desc: "清除自身卡牌负面状态（禁疗、毒药、混沌；若开启规则亦可清技能控制）。",
+    desc: "指定任意存活玩家清除禁疗、显性中毒与未触发混沌（保密结果，不伤妙手回春与潜伏毒）；若濒死玩家带【妙手回春】可直接消耗回春1血救起。",
   },
   anti_heal: {
     name: "禁疗",
@@ -693,6 +693,83 @@ export class Spring1D {
   }
 }
 
+let _cachedFeltUrl = null;
+let _cachedPaperUrl = null;
+
+export function initSurfaceTextures(quality = "high") {
+  if (typeof document === "undefined") return;
+  const root = document.documentElement;
+  if (quality === "low") {
+    root.style.setProperty("--felt-noise-img", "none");
+    root.style.setProperty("--paper-grain-img", "none");
+    return;
+  }
+  if (!_cachedFeltUrl) {
+    try {
+      const c = document.createElement("canvas");
+      c.width = 96;
+      c.height = 96;
+      const g = c.getContext("2d");
+      const img = g.createImageData(96, 96);
+      let seed = 1337;
+      const rand = () => {
+        seed = (seed * 1664525 + 1013904223) >>> 0;
+        return seed / 4294967296;
+      };
+      for (let i = 0; i < img.data.length; i += 4) {
+        const n = rand();
+        const isWarm = n > 0.55;
+        img.data[i] = isWarm ? 255 : 22;
+        img.data[i + 1] = isWarm ? 250 : 48;
+        img.data[i + 2] = isWarm ? 210 : 88;
+        img.data[i + 3] = Math.floor(n * 18);
+      }
+      g.putImageData(img, 0, 0);
+      // Subtle woven grass tufts
+      g.strokeStyle = "rgba(255, 250, 214, 0.08)";
+      g.lineWidth = 1;
+      for (let k = 0; k < 22; k++) {
+        const x = rand() * 90;
+        const y = rand() * 90;
+        g.beginPath();
+        g.moveTo(x, y);
+        g.lineTo(x + (rand() - 0.5) * 4, y - 4);
+        g.stroke();
+      }
+      _cachedFeltUrl = `url("${c.toDataURL("image/png")}")`;
+    } catch (_) {
+      _cachedFeltUrl = "none";
+    }
+  }
+  if (!_cachedPaperUrl) {
+    try {
+      const c2 = document.createElement("canvas");
+      c2.width = 80;
+      c2.height = 80;
+      const g2 = c2.getContext("2d");
+      const img2 = g2.createImageData(80, 80);
+      let s2 = 7919;
+      const r2 = () => {
+        s2 = (s2 * 1664525 + 1013904223) >>> 0;
+        return s2 / 4294967296;
+      };
+      for (let i = 0; i < img2.data.length; i += 4) {
+        const n = r2();
+        img2.data[i] = n > 0.5 ? 255 : 46;
+        img2.data[i + 1] = n > 0.5 ? 248 : 58;
+        img2.data[i + 2] = n > 0.5 ? 232 : 96;
+        img2.data[i + 3] = Math.floor(n * 9);
+      }
+      g2.putImageData(img2, 0, 0);
+      _cachedPaperUrl = `url("${c2.toDataURL("image/png")}")`;
+    } catch (_) {
+      _cachedPaperUrl = "none";
+    }
+  }
+  root.style.setProperty("--felt-noise-img", _cachedFeltUrl);
+  root.style.setProperty("--paper-grain-img", _cachedPaperUrl);
+}
+
 export class VFXCanvas {
   constructor(canvasEl, getSeatPosFn, options = {}) {
     this.canvas = canvasEl;
@@ -941,11 +1018,32 @@ export class VFXCanvas {
       const from = pos(evt.source_seat);
       const to = pos(evt.target_seat);
       this.triggerHitStop(85);
-      this.effects.push({ kind: "comic_slash", from, to, color: "#ff2e4c", start: now, duration: 700 });
+      this.effects.push({ kind: "beam", from, to, color: "#ff2e4c", start: now, duration: 480 });
+      this.effects.push({ kind: "shockwave", at: to, color: "#ff2e4c", start: now + 90, duration: 640 });
       this._spawnToonBurst(to, "#ff2e4c", "star", 16, 220, 16, 720);
+      this._spawnToonBurst(to, "#1e2540", "puff", 7, 120, 14, 540);
     } else if (evt.type === "skill_assassin_miss") {
       const at = pos(evt.source_seat);
       this._spawnToonBurst(at, "#cbd5e1", "puff", 8, 110, 14, 520);
+    } else if (evt.type === "skill_reaper") {
+      const from = pos(evt.source_seat);
+      const to = pos(evt.target_seat);
+      this.triggerHitStop(80);
+      this.effects.push({ kind: "comic_slash", from, to, color: "#7e22ce", start: now, duration: 720 });
+      this.effects.push({ kind: "ring", at: to, color: "#1e1b4b", start: now + 80, duration: 680 });
+      this._spawnToonBurst(to, "#3b0764", "puff", 12, 165, 18, 680);
+      this._spawnToonBurst(to, "#c084fc", "star", 10, 195, 14, 640);
+    } else if (evt.type === "mom_passive_revive") {
+      const at = pos(evt.seat);
+      this.effects.push({ kind: "heal", at, color: "#2ed573", start: now, duration: 920 });
+      this.effects.push({ kind: "shockwave", at, color: "#ffc312", start: now, duration: 780 });
+      this._spawnToonBurst(at, "#2ed573", "star", 14, 150, 16, 760);
+    } else if (evt.type === "skill_lock_cancelled") {
+      const from = pos(evt.source_seat);
+      const to = pos(evt.target_seat);
+      this.effects.push({ kind: "beam", from, to, color: "#38bdf8", start: now, duration: 640 });
+      this._spawnToonBurst(from, "#38bdf8", "star", 9, 130, 13, 580);
+      this._spawnToonBurst(to, "#38bdf8", "star", 9, 130, 13, 580);
     } else if (evt.type === "role_revealed" || evt.type === "lord_triggered" || evt.type === "bounty_rogue") {
       const at = pos(evt.seat);
       this.effects.push({ kind: "ring", at, color: "#ffc312", start: now, duration: 760 });
@@ -998,7 +1096,10 @@ export class VFXCanvas {
       this._spawnToonBurst(at, "#c084fc", "puff", 10, 120, 15, 580);
     } else if (evt.type === "card_poison" || evt.type === "card_chaos" || evt.type === "chaos_triggered") {
       const at = pos(evt.source_seat || evt.seat);
-      this._spawnToonBurst(at, "#d946ef", "puff", 8, 110, 14, 520);
+      if (evt.type === "chaos_triggered") {
+        this.effects.push({ kind: "ring", at, color: "#c026d3", start: now, duration: 640 });
+      }
+      this._spawnToonBurst(at, "#d946ef", evt.type === "chaos_triggered" ? "star" : "puff", 10, 130, 14, 560);
     }
 
     if ((this.effects.length > 0 || this.particles.length > 0) && !this.raf) {
@@ -1007,9 +1108,51 @@ export class VFXCanvas {
     }
   }
 
+  triggerFireworks() {
+    if (!this.canvas || !this.width || !this.height) return;
+    const palette = ["#ffc312", "#ff4757", "#2ed573", "#38bdf8", "#a855f7", "#ff5ca8"];
+    const waves = this.quality === "low" ? 4 : 8;
+    for (let i = 0; i < waves; i++) {
+      setTimeout(() => {
+        if (!this.width || !this.height) return;
+        const pt = {
+          x: this.width * (0.18 + Math.random() * 0.64),
+          y: this.height * (0.16 + Math.random() * 0.44),
+        };
+        const col = palette[i % palette.length];
+        const col2 = palette[(i + 2) % palette.length];
+        const now = performance.now();
+        this.effects.push({ kind: "shockwave", at: pt, color: col, start: now, duration: 860 });
+        this._spawnToonBurst(pt, col, "star", 16, 235, 16, 980);
+        this._spawnToonBurst(pt, col2, "diamond", 10, 160, 13, 860);
+        if (!this.raf) {
+          this._resize();
+          this.raf = requestAnimationFrame(this._loop);
+        }
+      }, i * 240);
+    }
+  }
+
   _drawAmbientLife(ctx, now) {
     if (this.quality === "low" || !this.tableActive || !this.width || !this.height) return;
     const sec = now * 0.001;
+
+    // 0. Drifting soft cloud shadows & warm sunlight shift (depth & warm/cool contrast)
+    ctx.save();
+    for (let c = 0; c < 3; c++) {
+      const u = ((0.18 + c * 0.36 + sec * (0.012 + c * 0.004)) % 1.4) - 0.2;
+      const v = 0.25 + c * 0.24 + Math.sin(sec * 0.25 + c) * 0.04;
+      const rx = this.width * (0.18 + c * 0.04);
+      const ry = this.height * (0.13 + c * 0.03);
+      const grad = ctx.createRadialGradient(u * this.width, v * this.height, rx * 0.12, u * this.width, v * this.height, rx);
+      grad.addColorStop(0, "rgba(22, 42, 82, 0.14)");
+      grad.addColorStop(1, "rgba(22, 42, 82, 0)");
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.ellipse(u * this.width, v * this.height, rx, ry, -0.25, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
 
     // 1. Soft breathing glow ripple beneath active turn player
     if (this.currentTurnSeat) {

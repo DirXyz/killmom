@@ -9,8 +9,8 @@ ROLES: Dict[str, Dict[str, str]] = {
         "name": "妈妈",
         "faction": "mom",
         "faction_name": "妈妈阵营",
-        "skill_name": "无技能",
-        "description": "没有主动技能，可进入濒死并被【桃】救活。妈妈死亡且杀手阵营仍有成员存活时，杀手阵营获胜。",
+        "skill_name": "母爱复苏",
+        "description": "被动技能：首次濒死因救援轮数耗尽自然流血出局时，自动1血复活并暴露身份（整局限1次；死神/恶魔单挑/刺客秒杀直接出局不触发）。妈妈彻底死亡且杀手阵营仍有成员存活时，杀手阵营获胜。",
     },
     "guard": {
         "id": "guard",
@@ -34,7 +34,7 @@ ROLES: Dict[str, Dict[str, str]] = {
         "faction": "mom",
         "faction_name": "妈妈阵营",
         "skill_name": "午时已到",
-        "description": "整局限1次，使用后暴露身份并锁定一名存活玩家开始蓄力（第1轮1点，每次回到牛仔回合+1，上限为目标当前血量）。蓄力期间无法抽牌或出牌，随时可开枪造成当前蓄力点数的不可闪避伤害；双方濒死或死亡则蓄力中断。",
+        "description": "整局限1次（若锁定目标公开为同阵营则自动解除并在自身2回合后恢复技能）：暴露身份并锁定一名存活玩家开始蓄力（第1轮1点，每次回到牛仔回合+1，上限为目标当前血量）。蓄力期间无法抽牌或出牌，随时可开枪造成当前蓄力点数的不可闪避伤害。",
     },
     "knight": {
         "id": "knight",
@@ -42,7 +42,7 @@ ROLES: Dict[str, Dict[str, str]] = {
         "faction": "mom",
         "faction_name": "妈妈阵营",
         "skill_name": "骑士决斗",
-        "description": "整局限1次，使用后暴露身份并选择一名存活玩家发起决斗：在骑士或目标任意一方进入濒死或死亡前，该目标只能对骑士或自己出牌/发动技能。",
+        "description": "整局限1次（若目标公开为同阵营则自动解除并在自身2回合后恢复技能）：暴露身份并选择一名存活玩家发起决斗，在任意一方濒死或死亡前，该目标只能对骑士或自己出牌/发动技能。",
     },
     "doctor": {
         "id": "doctor",
@@ -82,7 +82,7 @@ ROLES: Dict[str, Dict[str, str]] = {
         "faction": "killer",
         "faction_name": "杀手阵营",
         "skill_name": "威压封锁",
-        "description": "整局限1次，使用后暴露身份并封锁一名存活玩家：若目标尚未结束当前行动或不在其回合，立即禁闪禁自救禁技能并持续至其下回合结束；若目标本回合已行动，则推迟到其下个回合全程生效。",
+        "description": "整局限1次（若目标公开为同阵营则自动解除封锁与待发状态，并在自身2回合后恢复技能）：暴露身份并封锁一名存活玩家，禁闪禁自救禁技能持续至其回合结束（本回合已行动则推迟至下回合）。",
     },
     "undead": {
         "id": "undead",
@@ -90,7 +90,7 @@ ROLES: Dict[str, Dict[str, str]] = {
         "faction": "killer",
         "faction_name": "杀手阵营",
         "skill_name": "亡灵不灭",
-        "description": "被动技能：进入濒死不会自然超时出局，仅能被【斩】杀死（且亡灵濒死时仍可用【闪】躲避【斩】，技能无法杀死濒死亡灵）；1轮内复活保持原上限并按复活血量恢复，超过1轮将暴露身份并显示【不灭】，此后复活上限缩减并直接回满。",
+        "description": "被动技能：第1轮濒死与普通玩家无异且不可被【斩】击杀，此时复活保持原上限并回1血；超过1轮将触发可重复【不灭】并暴露身份，此时仅可被【斩】击杀（可用【闪】躲【斩】），且此后每次不灭复活均会扣除1点最大生命值并回满血。",
     },
     "reaper": {
         "id": "reaper",
@@ -233,7 +233,7 @@ CARDS: Dict[str, Dict[str, str]] = {
     "nullify": {
         "id": "nullify",
         "name": "无懈可击",
-        "description": "受到其他玩家的非裁决类伤害卡牌（杀、斩、连弩、南蛮、万箭）或常规伤害技能时打出，直接无视本次伤害。",
+        "description": "对他人打出的伤害卡牌（杀、斩、连弩、南蛮、万箭）或指定/干扰锦囊（顺手、拆桥、偷梁、禁疗、天子敕令禁疗项）打出，抵消对自己的效果（不可抵消角色技能、毒药与混沌）。",
     },
     "ex_nihilo": {
         "id": "ex_nihilo",
@@ -263,7 +263,7 @@ CARDS: Dict[str, Dict[str, str]] = {
     "purify": {
         "id": "purify",
         "name": "净化",
-        "description": "消除自身全部卡牌负面状态（禁疗、毒药、混沌等；若房主开启，亦可解除领主封锁、牛仔锁定与骑士决斗）。",
+        "description": "指定任意存活玩家清除禁疗、已显性中毒与未触发混沌（保密不提示结果，不清除未显性毒药与妙手回春；若开启则同时解除技能封锁/锁定）；若濒死玩家带有【妙手回春】，可消耗回春直接将其1血救起。",
     },
     "anti_heal": {
         "id": "anti_heal",
@@ -374,13 +374,18 @@ class RoomSettings:
     demon_duel_revivable: bool = False
     dying_rounds: int = 1
     revive_hp: int = 1
-    allow_dead_voice: bool = False
+    allow_dead_voice: bool = True
     loyalist_damage: int | None = None
     reveal_on_death: bool = False
     max_spectators: int = 8
     spectator_god_view: bool = True
     allow_spectator_voice: bool = False
+    allow_spectator_chat: bool = True
+    show_peek_targets: bool = False
     player_count: int = 6
+    mom_faction_count: int | None = None
+    killer_faction_count: int | None = None
+    third_faction_count: int | None = None
     role_pool_mode: str = "random"  # "random" | "custom"
     enabled_roles: List[str] = field(default_factory=lambda: list(ALL_ROLE_ORDER))
     undead_revive_max_hp: int = 2
@@ -388,6 +393,36 @@ class RoomSettings:
 
     def __post_init__(self) -> None:
         self.player_count = max(4, min(15, int(self.player_count)))
+        if (
+            self.mom_faction_count is None
+            and self.killer_faction_count is None
+            and self.third_faction_count is None
+        ):
+            if self.player_count == 6:
+                self.mom_faction_count = 3
+                self.killer_faction_count = 2
+                self.third_faction_count = 1
+            else:
+                third = 1 if self.player_count >= 5 else 0
+                killer = max(1, min(7, (self.player_count // 2) - third))
+                mom = max(1, min(7, self.player_count - killer - third))
+                total = mom + killer + third
+                if total < self.player_count:
+                    killer = min(7, killer + (self.player_count - total))
+                self.mom_faction_count = mom
+                self.killer_faction_count = killer
+                self.third_faction_count = third
+        else:
+            mom = max(1, min(7, int(self.mom_faction_count if self.mom_faction_count is not None else 3)))
+            killer = max(1, min(7, int(self.killer_faction_count if self.killer_faction_count is not None else 2)))
+            third = max(0, min(1, int(self.third_faction_count if self.third_faction_count is not None else 1)))
+            if mom + killer + third < 4:
+                mom = min(7, 4 - killer - third)
+            self.mom_faction_count = mom
+            self.killer_faction_count = killer
+            self.third_faction_count = third
+            self.player_count = max(4, min(15, mom + killer + third))
+
         if self.role_pool_mode not in ("random", "custom"):
             self.role_pool_mode = "random"
         clean_roles = [r for r in self.enabled_roles if r in ROLES]
@@ -426,6 +461,18 @@ class RoomSettings:
         player_count = _clamp_int(data.get("player_count"), 6, 4, 15)
         undead_revive_max_hp = _clamp_int(data.get("undead_revive_max_hp"), 2, 1, 10)
 
+        has_faction_keys = any(
+            k in data for k in ("mom_faction_count", "killer_faction_count", "third_faction_count")
+        )
+        if has_faction_keys:
+            mom_cnt: int | None = _clamp_int(data.get("mom_faction_count"), 3, 1, 7)
+            killer_cnt: int | None = _clamp_int(data.get("killer_faction_count"), 2, 1, 7)
+            third_cnt: int | None = _clamp_int(data.get("third_faction_count"), 1, 0, 1)
+        else:
+            mom_cnt = None
+            killer_cnt = None
+            third_cnt = None
+
         raw_mode = str(data.get("role_pool_mode", "random")).strip().lower()
         role_pool_mode = raw_mode if raw_mode in ("random", "custom") else "random"
 
@@ -456,13 +503,18 @@ class RoomSettings:
             demon_duel_revivable=_to_bool(data.get("demon_duel_revivable"), False),
             dying_rounds=dying_rounds,
             revive_hp=revive_hp,
-            allow_dead_voice=_to_bool(data.get("allow_dead_voice"), False),
+            allow_dead_voice=_to_bool(data.get("allow_dead_voice"), True),
             loyalist_damage=loyalist_damage,
             reveal_on_death=_to_bool(data.get("reveal_on_death"), False),
             max_spectators=max_spectators,
             spectator_god_view=_to_bool(data.get("spectator_god_view"), True),
             allow_spectator_voice=_to_bool(data.get("allow_spectator_voice"), False),
+            allow_spectator_chat=_to_bool(data.get("allow_spectator_chat"), True),
+            show_peek_targets=_to_bool(data.get("show_peek_targets"), False),
             player_count=player_count,
+            mom_faction_count=mom_cnt,
+            killer_faction_count=killer_cnt,
+            third_faction_count=third_cnt,
             role_pool_mode=role_pool_mode,
             enabled_roles=enabled_roles,
             undead_revive_max_hp=undead_revive_max_hp,
@@ -489,7 +541,12 @@ class RoomSettings:
             "max_spectators": self.max_spectators,
             "spectator_god_view": self.spectator_god_view,
             "allow_spectator_voice": self.allow_spectator_voice,
+            "allow_spectator_chat": self.allow_spectator_chat,
+            "show_peek_targets": self.show_peek_targets,
             "player_count": self.player_count,
+            "mom_faction_count": self.mom_faction_count,
+            "killer_faction_count": self.killer_faction_count,
+            "third_faction_count": self.third_faction_count,
             "role_pool_mode": self.role_pool_mode,
             "enabled_roles": list(self.enabled_roles),
             "undead_revive_max_hp": self.undead_revive_max_hp,

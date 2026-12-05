@@ -55,7 +55,10 @@ def _pick_attack_target(
         p
         for p in engine.players
         if p.seat != bot.seat
-        and (p.status == "alive" or (include_dying_undead and p.status == "dying" and p.role == "undead"))
+        and (
+            p.status == "alive"
+            or (include_dying_undead and p.status == "dying" and p.role == "undead" and p.undead_immortal_revealed)
+        )
     ]
     others = _apply_knight_duel_filter(bot, others, engine)
     if not others:
@@ -66,7 +69,10 @@ def _pick_attack_target(
         dying_undead = [
             p
             for p in others
-            if p.status == "dying" and p.role == "undead" and _is_enemy(bot, _known_role_for(bot, p.seat, engine) or "undead")
+            if p.status == "dying"
+            and p.role == "undead"
+            and p.undead_immortal_revealed
+            and _is_enemy(bot, _known_role_for(bot, p.seat, engine) or "undead")
         ]
         if dying_undead:
             return dying_undead[0].seat
@@ -179,6 +185,12 @@ def find_pending_bot_action(
                 return target.player_id, {"type": "respond_damage_react", "response_mode": "pass"}
             return None
 
+        if ptype == "nullify_trick":
+            target = engine._player_by_seat(prompt["target_seat"])
+            if target.is_bot:
+                return target.player_id, {"type": "respond_nullify_trick", "use_nullify": True}
+            return None
+
         if ptype == "aoe_respond":
             target = engine._player_by_seat(prompt["target_seat"])
             if target.is_bot:
@@ -228,7 +240,7 @@ def find_pending_bot_action(
         if engine.sub_phase == "action" and engine.settings.purify_cleans_skills:
             purify = next((c for c in cur.hand if c["type"] == "purify"), None)
             if purify:
-                return cur.player_id, {"type": "play_purify", "card_id": purify["id"]}
+                return cur.player_id, {"type": "play_purify", "card_id": purify["id"], "target_seat": cur.seat}
         if engine.sub_phase == "discard":
             needed = len(cur.hand) - engine.settings.max_hand_size
             return cur.player_id, {
@@ -291,10 +303,25 @@ def find_pending_bot_action(
     if engine.sub_phase != "action":
         return None
 
-    # 0. Purify visible debuffs & Ex Nihilo draw immediately
+    # 0. Purify visible debuffs or revive miracle_heal teammate & Ex Nihilo draw immediately
     purify = next((c for c in cur.hand if c["type"] == "purify"), None)
-    if purify and (cur.anti_heal_turns > 0 or cur.poison_revealed):
-        return cur.player_id, {"type": "play_purify", "card_id": purify["id"]}
+    if purify:
+        dying_miracle_mates = _apply_knight_duel_filter(
+            cur,
+            [
+                p
+                for p in engine.players
+                if p.status == "dying"
+                and p.miracle_heal_buff
+                and p.anti_heal_turns == 0
+                and _is_teammate(cur, _known_role_for(cur, p.seat, engine))
+            ],
+            engine,
+        )
+        if dying_miracle_mates:
+            return cur.player_id, {"type": "play_purify", "card_id": purify["id"], "target_seat": dying_miracle_mates[0].seat}
+        if cur.anti_heal_turns > 0 or cur.poison_revealed:
+            return cur.player_id, {"type": "play_purify", "card_id": purify["id"], "target_seat": cur.seat}
 
     ex_nihilo = next((c for c in cur.hand if c["type"] == "ex_nihilo"), None)
     if ex_nihilo:
