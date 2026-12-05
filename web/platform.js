@@ -1,6 +1,6 @@
 // Cross-platform bridge abstracting PC desktop server vs Android WebView native shell
 
-export const CLIENT_APP_VERSION = "1.1.1";
+export const CLIENT_APP_VERSION = "1.3.1";
 export const CLIENT_PROTOCOL_VERSION = 2;
 
 const native = typeof window !== "undefined" ? window.KillMomNative || null : null;

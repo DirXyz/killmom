@@ -13,8 +13,8 @@ android {
         applicationId = "com.dirxyz.killmom"
         minSdk = 24
         targetSdk = 34
-        versionCode = 6
-        versionName = "1.3.0"
+        versionCode = 7
+        versionName = "1.3.1"
 
         buildConfigField("int", "PROTOCOL_VERSION", "2")
         buildConfigField("String", "GITHUB_REPO", "\"DirXyz/killmom\"")

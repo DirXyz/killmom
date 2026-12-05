@@ -36,10 +36,15 @@ jobs:
         run: |
           python -m PyInstaller --noconfirm --clean --onefile --noconsole --name KillMom --icon "web/assets/icon.ico" --add-data "web;web" main.py
 
+      - name: Package the portable Windows ZIP
+        run: Compress-Archive -LiteralPath dist/KillMom.exe -DestinationPath dist/KillMom-windows.zip
+
       - uses: actions/upload-artifact@v4
         with:
           name: KillMom-windows
-          path: dist/KillMom.exe
+          path: |
+            dist/KillMom.exe
+            dist/KillMom-windows.zip
 
   build-android:
     runs-on: ubuntu-latest
@@ -112,6 +117,8 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           generate_release_notes: true
+          fail_on_unmatched_files: true
           files: |
             release_assets/KillMom-windows/KillMom.exe
+            release_assets/KillMom-windows/KillMom-windows.zip
             release_assets/KillMom-android/KillMom-android.apk
