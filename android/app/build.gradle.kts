@@ -13,7 +13,7 @@ android {
         applicationId = "com.dirxyz.killmom"
         minSdk = 24
         targetSdk = 34
-        versionCode = 5
+        versionCode = 6
         versionName = "1.3.0"
 
         buildConfigField("int", "PROTOCOL_VERSION", "2")
