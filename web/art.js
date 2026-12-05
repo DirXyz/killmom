@@ -330,9 +330,11 @@ export function getRoleSvg(roleId) {
     case "loyalist":
       return `<svg viewBox="0 0 80 80" class="art-svg">
         <rect width="80" height="80" rx="14" fill="#fef3c7"/>
-        <polygon points="40,8 48,25 67,19 57,36 72,49 53,53 56,71 40,61 24,71 27,53 8,49 23,36 13,19 32,25" fill="#ffc312" stroke="${INK}" stroke-width="3.2" stroke-linejoin="round"/>
-        <circle cx="40" cy="42" r="14" fill="#ff7f50" stroke="${INK}" stroke-width="3"/>
-        <circle cx="35" cy="37" r="4" fill="#ffffff" opacity="0.9"/>
+        <path d="M17 62 22 31 40 24 58 31 63 62Z" fill="#d97706" stroke="${INK}" stroke-width="3"/>
+        <path d="M28 32V18L40 10 52 18V32L40 41Z" fill="#fbbf24" stroke="${INK}" stroke-width="3"/>
+        <path d="M31 22H49L45 29H35Z" fill="${INK}"/>
+        <path d="M18 61V48L40 38 62 48V61L40 70Z" fill="#fff0ba" stroke="${INK}" stroke-width="3"/>
+        <path d="M40 46V60M34 53H46" stroke="#b45309" stroke-width="3" stroke-linecap="round"/>
       </svg>`;
     case "cowboy":
       return `<svg viewBox="0 0 80 80" class="art-svg">
@@ -917,10 +919,10 @@ export class VFXCanvas {
     const now = performance.now();
     const pos = (s) => this.getSeatPos(s) || { x: this.width / 2, y: this.height / 2 };
 
-    if (evt.type === "card_strike" || evt.type === "skill_killer") {
+    if (evt.type === "card_strike") {
       const from = pos(evt.source_seat);
       const to = pos(evt.target_seat);
-      const color = evt.type === "skill_killer" ? "#ff6b81" : "#ff4757";
+      const color = "#ff4757";
       this.effects.push({ kind: "projectile", from, to, color, start: now, duration: 540 });
       setTimeout(() => {
         this._spawnToonBurst(to, color, "diamond", 10, 175, 13, 560);
@@ -934,10 +936,10 @@ export class VFXCanvas {
         this.effects.push({ kind: "projectile", from, to, color: "#ef4444", start: now + i * 110, duration: 420 });
       }
       setTimeout(() => this._spawnToonBurst(to, "#ef4444", "diamond", 14, 190, 14, 620), 360);
-    } else if (evt.type === "card_slash" || evt.type === "skill_reaper") {
+    } else if (evt.type === "card_slash") {
       const from = pos(evt.source_seat);
       const to = pos(evt.target_seat);
-      const color = evt.type === "skill_reaper" ? "#a855f7" : "#ffb800";
+      const color = "#ffb800";
       this.triggerHitStop(75);
       this.effects.push({ kind: "comic_slash", from, to, color, start: now, duration: 680 });
       setTimeout(() => {
@@ -955,10 +957,10 @@ export class VFXCanvas {
     } else if (evt.type === "skill_cowboy_lock" || evt.type === "cowboy_charge") {
       const at = pos(evt.target_seat);
       this.effects.push({ kind: "ring", at, color: "#ff2e4c", start: now, duration: 640 });
-    } else if (evt.type === "skill_knight" || evt.type === "skill_lord") {
+    } else if (evt.type === "skill_lord") {
       const from = pos(evt.source_seat);
       const to = pos(evt.target_seat);
-      const color = evt.type === "skill_knight" ? "#38bdf8" : "#be123c";
+      const color = "#be123c";
       this.effects.push({ kind: "beam", from, to, color, start: now, duration: 780 });
       this._spawnToonBurst(to, color, "diamond", 10, 140, 14, 640);
     } else if (evt.type === "card_steal" || evt.type === "card_dismantle") {
@@ -984,16 +986,11 @@ export class VFXCanvas {
       const to = pos(evt.target_seat);
       this.effects.push({ kind: "beam", from, to, color: "#2ed573", start: now, duration: 820 });
       this._spawnToonBurst(to, "#2ed573", "star", 10, 115, 14, 680);
-    } else if (evt.type === "skill_loyalist") {
+    } else if (evt.type === "damage" && evt.damage_kind === "loyalist_skill") {
       const origin = pos(evt.source_seat);
-      this.triggerHitStop(75);
-      this.effects.push({ kind: "shockwave", at: origin, color: "#ffc312", start: now, duration: 920 });
-      this._spawnToonBurst(origin, "#ffe066", "puff", 12, 210, 20, 740);
-      this._spawnToonBurst(origin, "#ff7f50", "star", 14, 245, 16, 760);
-      for (const t of evt.targets || []) {
-        const tp = pos(t);
-        this.effects.push({ kind: "comic_slash", from: origin, to: tp, color: "#ffc312", start: now + 90, duration: 680 });
-      }
+      const target = pos(evt.target_seat);
+      this.effects.push({ kind: "projectile", from: origin, to: target, color: "#ffc312", start: now, duration: 300 });
+      this.effects.push({ kind: "shockwave", at: target, color: "#ffe066", start: now + 220, duration: 620 });
     } else if (evt.type === "skill_demon" || evt.type === "duel_resolved") {
       const center = { x: this.width / 2, y: this.height / 2 };
       this.effects.push({ kind: "shockwave", at: center, color: "#9c51ff", start: now, duration: 820 });

@@ -158,6 +158,22 @@ class TestGameEngineRules(unittest.TestCase):
         # Circular neighbors of 1 skipping dead 6 are 2 and 5; damage = 4 - 1 = 3
         self.assertEqual(s2.hp, 1)
         self.assertEqual(s5.hp, 1)
+        hits = [e for e in eng.events if e.get("damage_kind") == "loyalist_skill"]
+        self.assertEqual({e["target_seat"] for e in hits}, {2, 5})
+
+    def test_loyalist_effect_excludes_cactus_that_reflects(self):
+        eng = start_playing_engine(classic_settings(initial_hp=4, skills_anytime=True))
+        loyalist = seat_of(eng, "loyalist")
+        cactus_seat, other_seat = eng._nearest_alive_neighbors(loyalist.seat)
+        cactus = eng._player_by_seat(cactus_seat)
+        cactus.role = "cactus"
+        cactus.hand = []
+        eng._player_by_seat(other_seat).hand = []
+        eng.perform_action(loyalist.player_id, {"type": "skill_loyalist"})
+        self.assertEqual(eng.active_prompt["target_seat"], cactus_seat)
+        eng.perform_action(cactus.player_id, {"type": "respond_damage_react", "response_mode": "cactus"})
+        hits = [e for e in eng.events if e.get("damage_kind") == "loyalist_skill"]
+        self.assertEqual([e["target_seat"] for e in hits], [other_seat])
 
     def test_killer_skill_once_and_dodge_setting(self):
         eng = start_playing_engine(classic_settings(initial_hp=4, killer_skill_dodgeable=True))
@@ -171,6 +187,8 @@ class TestGameEngineRules(unittest.TestCase):
         eng.perform_action(guard.player_id, {"type": "respond_dodge", "use_dodge": True, "card_id": "d1"})
         self.assertEqual(guard.hp, 4)
         self.assertEqual(guard.max_hp, 4)
+        resolved = [e for e in eng.events if e.get("damage_kind") == "killer_skill"]
+        self.assertEqual([e["type"] for e in resolved], ["card_dodge"])
 
         with self.assertRaises(GameError):
             eng.perform_action(killer.player_id, {"type": "skill_killer", "target_seat": guard.seat})
@@ -182,6 +200,8 @@ class TestGameEngineRules(unittest.TestCase):
         eng2.perform_action(k2.player_id, {"type": "skill_killer", "target_seat": g2.seat})
         self.assertEqual(g2.hp, 3)
         self.assertEqual(g2.max_hp, 3)
+        resolved = [e for e in eng2.events if e.get("damage_kind") == "killer_skill"]
+        self.assertEqual([(e["type"], e["target_seat"]) for e in resolved], [("damage", g2.seat)])
 
     def test_detective_active_reveal_and_assassin_guess(self):
         roles = ["mom", "guard", "detective", "killer", "assassin", "undead"]
@@ -528,6 +548,12 @@ class TestGameEngineRules(unittest.TestCase):
             eng.perform_action(p.player_id, {"type": "peek", "target_seat": t})
         self.assertEqual(bounty.faction, "killer")
         self.assertEqual(bounty.bounty_joined_faction, "killer")
+        own = eng.get_state_for(bounty.player_id)
+        other = eng.get_state_for(killer.player_id)
+        self.assertTrue(any(e["type"] == "bounty_contract" for e in own["events"]))
+        self.assertFalse(any(e["type"] == "bounty_contract" for e in other["events"]))
+        self.assertFalse(any(e["type"] == "bounty_contract" for e in eng.get_state_for_spectator(god_view=True)["events"]))
+        self.assertFalse(any("秘密加入" in log for log in other["logs"]))
 
         # Drop Bounty to 1 HP -> reveals, becomes bounty_solo, cannot join again
         eng._apply_damage(bounty.seat, 2, source_seat=None, allow_self_save=False)
@@ -741,12 +767,25 @@ class TestGameEngineRules(unittest.TestCase):
         seen_by_killer = killer.known_roles[trickster.seat]
         self.assertNotEqual(seen_by_killer, "trickster")
 
+        def shown_role(snapshot):
+            return next(p["role"] for p in snapshot["players"] if p["seat"] == trickster.seat)
+
+        self.assertEqual(shown_role(eng.get_state_for(guard.player_id)), seen_by_guard)
+        self.assertEqual(shown_role(eng.get_state_for(trickster.player_id)), "trickster")
+        self.assertIsNone(shown_role(eng.get_state_for(mom.player_id)))
+        self.assertIsNone(shown_role(eng.get_state_for_spectator(follow_seat=trickster.seat, god_view=False)))
+        self.assertEqual(shown_role(eng.get_state_for_spectator(god_view=True)), "trickster")
+        trickster.revealed = True
+        self.assertEqual(shown_role(eng.get_state_for(guard.player_id)), "trickster")
+        trickster.revealed = False
+
         # Trickster wins as "trickster" when all others die
         for p in (mom, guard, killer):
             p.status = "dead"
             p.hp = 0
         self.assertTrue(eng._check_win_conditions())
         self.assertEqual(eng.winner, "trickster")
+        self.assertEqual(shown_role(eng.get_state_for(guard.player_id)), "trickster")
 
     def test_wine_crossbow_steal_dismantle_cards(self):
         eng = start_playing_engine(classic_settings(initial_hp=4))

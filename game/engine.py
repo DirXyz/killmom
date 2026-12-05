@@ -731,6 +731,7 @@ class GameEngine:
         allow_self_save: bool = True,
         force_instant_dead: bool = False,
         reduce_max_hp: int = 0,
+        damage_kind: Optional[str] = None,
     ) -> None:
         target = self._player_by_seat(target_seat)
         if target.status != "alive" or self.phase != "playing":
@@ -751,6 +752,7 @@ class GameEngine:
                 "reduce_max_hp": reduce_max_hp,
                 "hp_after": max(0, target.hp),
                 "max_hp_after": target.max_hp,
+                "damage_kind": damage_kind,
             },
         )
         max_hp_note = f"，同时最大生命值 -{reduce_max_hp}（当前上限：{target.max_hp}）" if reduce_max_hp > 0 else ""
@@ -863,6 +865,7 @@ class GameEngine:
                     source_seat=source_seat,
                     allow_self_save=True,
                     reduce_max_hp=int(eff.get("reduce_max_hp", 0)),
+                    damage_kind=eff.get("kind"),
                 )
             elif etype == "incoming_damage":
                 target = self._player_by_seat(eff["target_seat"])
@@ -904,6 +907,7 @@ class GameEngine:
                     allow_self_save=bool(eff.get("allow_self_save", True)),
                     force_instant_dead=bool(eff.get("force_instant_dead", False)),
                     reduce_max_hp=int(eff.get("reduce_max_hp", 0)),
+                    damage_kind=eff.get("kind"),
                 )
             elif etype == "borrow_arrows_check":
                 aoe_ctx = eff["aoe_ctx"]
@@ -1009,6 +1013,7 @@ class GameEngine:
                     allow_self_save=eff.get("allow_self_save", True),
                     force_instant_dead=eff.get("force_instant_dead", False),
                     reduce_max_hp=int(eff.get("reduce_max_hp", 0)),
+                    damage_kind=eff.get("kind"),
                 )
             elif etype == "zero_hp":
                 t = self._player_by_seat(eff["target_seat"])
@@ -1432,9 +1437,7 @@ class GameEngine:
             if joined_faction in ("mom", "killer", "demon", "trickster"):
                 actor.faction = joined_faction
                 actor.bounty_joined_faction = joined_faction
-                self._add_log(
-                    f"【契约生效】{actor.seat}号【赏金猎人】查看了 {target.seat}号，已秘密加入{FACTION_NAMES[joined_faction]}！"
-                )
+                self._emit_event("bounty_contract", {"seat": actor.seat, "faction": joined_faction})
 
         if self.settings.notify_peeked:
             target.peeked_by.append(actor.seat)
@@ -2510,6 +2513,7 @@ class GameEngine:
                                 "amount": amount,
                                 "reduce_max_hp": reduce_max_hp,
                                 "source_seat": source_seat,
+                                "kind": kind,
                                 "allow_self_save": True,
                             },
                         )
@@ -2525,7 +2529,7 @@ class GameEngine:
                 target=source_player,
                 accent="blue",
             )
-            self._emit_event("card_dodge", {"seat": actor.seat, "source_seat": source_seat})
+            self._emit_event("card_dodge", {"seat": actor.seat, "source_seat": source_seat, "damage_kind": kind})
         else:
             self.active_prompt = None
             if kind == "undead_slash":
@@ -2541,6 +2545,7 @@ class GameEngine:
                         "amount": amount,
                         "reduce_max_hp": reduce_max_hp,
                         "source_seat": source_seat,
+                        "kind": kind,
                         "allow_self_save": True,
                     },
                 )
@@ -2634,6 +2639,7 @@ class GameEngine:
                     "source_seat": source_seat,
                     "allow_self_save": allow_self_save,
                     "force_instant_dead": force_instant_dead,
+                    "kind": prompt.get("kind"),
                 },
             )
 
@@ -3286,6 +3292,7 @@ class GameEngine:
         self._mark_turn_acted(actor)
         actor.doctor_skill_used = True
         self._reveal_skill_user(actor)
+        previous_hp = max(0, target.hp)
         self._revive_target(target, is_peach_card=False)
 
         self._add_log(
@@ -3300,7 +3307,10 @@ class GameEngine:
             detail=f"复活至{target.hp}♥",
             accent="green",
         )
-        self._emit_event("skill_doctor", {"source_seat": actor.seat, "target_seat": target.seat, "hp": target.hp})
+        self._emit_event("skill_doctor", {
+            "source_seat": actor.seat, "target_seat": target.seat,
+            "hp": target.hp, "restored": target.hp - previous_hp,
+        })
         self._check_bounty_rogue(target)
         self._check_win_conditions()
 
@@ -3519,7 +3529,9 @@ class GameEngine:
                 target=target,
                 accent="purple",
             )
-            self._emit_event("skill_reaper", {"source_seat": actor.seat, "target_seat": target.seat})
+            self._emit_event("skill_reaper", {
+                "source_seat": actor.seat, "target_seat": target.seat, "outcome": "dying",
+            })
             self._handle_zero_hp(target, force_instant_dead=False)
         else:
             self._add_log(
@@ -3534,7 +3546,9 @@ class GameEngine:
                 detail="1血强杀",
                 accent="red",
             )
-            self._emit_event("skill_reaper", {"source_seat": actor.seat, "target_seat": target.seat})
+            self._emit_event("skill_reaper", {
+                "source_seat": actor.seat, "target_seat": target.seat, "outcome": "dead",
+            })
             self._handle_zero_hp(target, force_instant_dead=True)
         self._process_queue()
 
@@ -3631,7 +3645,7 @@ class GameEngine:
         # Note: if viewer peeked trickster, show disguised role unless revealed/god_view
         if god_view or is_self or p.revealed:
             role_id = p.role
-            faction_id = p.faction
+            faction_id = "third" if p.role == "bounty" and not (is_self or god_view or p.bounty_rogue) else p.faction
             faction_name = FACTION_NAMES.get(faction_id, faction_id)
         elif viewer_known_role:
             role_id = viewer_known_role
@@ -3739,6 +3753,8 @@ class GameEngine:
 
         projected_events: List[Dict[str, Any]] = []
         for evt in self.events[-20:]:
+            if evt.get("type") == "bounty_contract" and evt.get("seat") != viewer.seat:
+                continue
             if evt.get("type") == "card_drawn" and evt.get("seat") != viewer.seat:
                 redacted = dict(evt)
                 redacted["card_type"] = None
@@ -3788,7 +3804,7 @@ class GameEngine:
         players_view: List[Dict[str, Any]] = []
         for p in self.players:
             is_followed = normalized_follow is not None and p.seat == normalized_follow
-            can_see_role = effective_god_view or p.revealed or is_followed
+            can_see_role = effective_god_view or p.revealed
             players_view.append(
                 self._project_player(
                     p=p,
@@ -3803,6 +3819,8 @@ class GameEngine:
 
         projected_events: List[Dict[str, Any]] = []
         for evt in self.events[-20:]:
+            if evt.get("type") == "bounty_contract":
+                continue
             if evt.get("type") == "card_drawn" and not effective_god_view:
                 redacted = dict(evt)
                 redacted["card_type"] = None

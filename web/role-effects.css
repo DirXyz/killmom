@@ -1,0 +1,267 @@
+.role-card-art {
+  position: absolute;
+  inset: 4px 6px 4px auto;
+  width: 42%;
+  display: grid;
+  place-items: center;
+  opacity: .32;
+  pointer-events: none;
+  transition: opacity 150ms ease;
+}
+
+.seat-pod.role-effect-active > .role-card-art { opacity: .05 !important; }
+
+.seat-pod:not(.dead, .dying):is(
+  [data-role-art="mom"], [data-role-art="guard"], [data-role-art="doctor"], [data-role-art="loyalist"],
+  [data-role-art="cactus"], [data-role-art="cowboy"], [data-role-art="knight"], [data-role-art="detective"],
+  [data-role-art="killer"], [data-role-art="assassin"], [data-role-art="lord"], [data-role-art="reaper"],
+  [data-role-art="bounty"], [data-role-art="madman"], [data-role-art="demon"]
+) {
+  background-image: var(--role-card-fill);
+}
+
+[data-role-art="mom"] { --role-card-fill: linear-gradient(140deg, #fff8de, #f7e6bc); --role-motif: #ad653f; }
+[data-role-art="guard"] { --role-card-fill: linear-gradient(140deg, #fce7ef, #edc1d4); --role-motif: #b45081; }
+[data-role-art="doctor"] { --role-card-fill: linear-gradient(140deg, #eefaf0, #cfe9dc); --role-motif: #329268; }
+[data-role-art="loyalist"] { --role-card-fill: linear-gradient(140deg, #eff8fb, #bedcf0); }
+[data-role-art="cactus"] { --role-card-fill: linear-gradient(140deg, #ebf9d8, #c0e4a6); --role-motif: #53862f; }
+[data-role-art="cowboy"] { --role-card-fill: linear-gradient(140deg, #ffe0dc, #f4867b); --role-motif: #953839; }
+[data-role-art="knight"] { --role-card-fill: linear-gradient(140deg, #ffeed5, #f5bf8f); --role-motif: #8c5336; }
+[data-role-art="detective"] { --role-card-fill: linear-gradient(140deg, #fffad7, #f3dc96); --role-motif: #966b29; }
+[data-role-art="killer"] { --role-card-fill: linear-gradient(140deg, #f9bab9, #d97880); --role-motif: #711c30; }
+[data-role-art="assassin"] { --role-card-fill: linear-gradient(140deg, #f6d3dc, #bc819d); }
+[data-role-art="lord"] { --role-card-fill: linear-gradient(140deg, #edf5f1, #bfd6d1); }
+[data-role-art="reaper"] { --role-card-fill: linear-gradient(140deg, #514467, #2e2747); --role-motif: #cba1f2; }
+[data-role-art="bounty"] { --role-card-fill: linear-gradient(140deg, #ffefbe, #edb758); --role-motif: #895921; }
+[data-role-art="madman"] { --role-card-fill: linear-gradient(140deg, #ffedf0, #ebc1ce); --role-motif: #a65572; }
+[data-role-art="demon"] { --role-card-fill: linear-gradient(130deg, #512836 20%, #653240 58%, #9d4852); --role-motif: #ffa0a4; }
+
+.seat-pod:is([data-role-art="reaper"], [data-role-art="demon"]):not(.dead, .dying) {
+  --ink-text: #fff4e8;
+  --ink-muted: #f1d9e6;
+}
+
+.seat-pod:is([data-role-art="reaper"], [data-role-art="demon"]):not(.dead, .dying) .seat-role-name {
+  color: #fff4e8 !important;
+}
+
+.role-card-art .role-card-motif {
+  fill: var(--role-motif, #704768);
+  fill-opacity: .42;
+  stroke: var(--role-motif, #704768);
+  stroke-width: 3.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.role-card-art svg,
+.seat-chain-art svg,
+.seat-undead-fire svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.role-card-wanted {
+  inset: 5px 5px auto auto;
+  width: auto;
+  padding: 3px 4px;
+  border: 2px solid #92400e;
+  border-radius: 5px;
+  background: #ffe4a4;
+  color: #78350f;
+  font-size: 10px;
+  font-weight: 900;
+  writing-mode: vertical-rl;
+  transform: rotate(8deg);
+  opacity: .75;
+}
+
+.seat-top, .seat-meta, .status-chips-row,
+.my-role-panel, .my-role-head, .my-hp-bar { position: relative; }
+
+.my-role-title, .seat-role-tag {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 2px 4px;
+}
+
+.my-role-title { font-size: 15px; font-weight: 900; }
+.seat-role-name { font-weight: 900; }
+
+.role-faction {
+  padding: 1px 4px;
+  border: 1px solid currentColor;
+  border-radius: 6px;
+  color: #593887;
+  background: #f2e9ff;
+  font-size: 10px;
+  font-weight: 900;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+
+.role-faction-mom { background: #d1fae5; color: #14532d; }
+.role-faction-killer { background: #ffe4e6; color: #9f1239; }
+.role-faction-demon { background: #f3e8ff; color: #6b21a8; }
+.role-faction-bounty_solo,
+.role-faction-third { background: #fff1c2; color: #854d0e; }
+
+.seat-chain-art, .seat-undead-fire {
+  position: absolute;
+  pointer-events: none;
+  width: 40%;
+  height: 45%;
+}
+
+.seat-chain-art { bottom: 3px; right: 3px; opacity: .76; }
+.seat-chain-art.pending { opacity: .34; }
+.seat-undead-fire { bottom: 0; left: 0; opacity: .55; }
+.hand-cards.hand-sealed { box-shadow: inset 0 3px #7a516f; }
+.hand-sealed .game-card { position: relative; }
+.hand-sealed .game-card::after {
+  content: "🔒";
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  font-size: 11px;
+  pointer-events: none;
+}
+
+.deadeye-overlay {
+  inset: 0;
+  align-items: flex-end;
+  justify-content: flex-end;
+  border: 2px solid #e73a46;
+  border-radius: inherit;
+  background: none;
+}
+.deadeye-overlay .deadeye-svg { width: 28px; height: 28px; }
+.deadeye-overlay .deadeye-dmg-pill { top: -8px; right: 3px; padding: 1px 5px; font-size: 10px; }
+
+.role-reveal-pending .seat-avatar,
+.role-reveal-pending .seat-role-tag { animation: revealInspectedRole 460ms both; }
+.role-reveal-pending .role-card-art { animation: revealInspectedBackground 460ms both; }
+
+@keyframes revealInspectedRole {
+  0%, 64% { opacity: 0; }
+  65% { transform: scaleX(.16); }
+  100% { opacity: 1; }
+}
+
+@keyframes revealInspectedBackground {
+  0%, 64% { opacity: 0; }
+  100% { opacity: .28; }
+}
+
+.skill-art {
+  display: block;
+  overflow: hidden;
+  mask-image: radial-gradient(ellipse at center, #000 49%, transparent 76%);
+}
+
+.skill-art-doctor,
+.skill-art-madman {
+  clip-path: polygon(0 0, 68% 0, 68% 29%, 100% 29%, 100% 100%, 0 100%);
+}
+
+.skill-art-loyalist { filter: hue-rotate(210deg) saturate(1.45); }
+
+.role-effect {
+  position: absolute;
+  display: grid;
+  place-items: center;
+  width: 58px;
+  min-height: 24px;
+  pointer-events: none;
+  animation: roleEffectPop 1.25s both;
+}
+
+.role-effect svg { width: 58px; height: 48px; }
+.role-effect strong {
+  padding: 1px 4px;
+  border-radius: 6px;
+  background: #fff7df;
+  color: #38233d;
+  border: 1px solid currentColor;
+  white-space: nowrap;
+  font-size: 11px;
+}
+
+.role-effect-knight { width: 32px; }
+.role-effect-knight svg { width: 32px; height: 29px; }
+.role-effect-killer-dodge strong { background: #dbeafe; color: #164e75; }
+.role-effect-detective { animation-name: roleLensScan; }
+.role-effect-reaper { animation-name: roleReaperSweep; }
+.role-effect-cowboy { animation-duration: .34s; }
+
+.role-effect-flight {
+  position: fixed;
+  z-index: 90;
+  pointer-events: none;
+  color: #ff4d87;
+  font-size: 30px;
+  text-shadow: 0 2px 1px #8c2748;
+}
+
+.role-effect-flight-draw { color: #ffc312; text-shadow: 0 2px 1px #302554; }
+.role-effect-flight-cactus { color: #15803d; font-size: 15px; text-shadow: 1px 1px 0 #fff; }
+
+@keyframes roleEffectPop {
+  0% { opacity: 0; transform: translate(-50%, -50%) scale(.7); }
+  18%, 74% { opacity: 1; transform: translate(-50%, -50%); }
+  100% { opacity: 0; transform: translate(-50%, -65%) scale(.95); }
+}
+
+@keyframes roleLensScan {
+  0% { opacity: 0; transform: translate(-125%, -50%); }
+  15% { opacity: 1; }
+  55%, 78% { opacity: 1; transform: translate(-50%, -50%); }
+  100% { opacity: 0; transform: translate(-50%, -65%); }
+}
+
+@keyframes roleReaperSweep {
+  0% { opacity: 0; transform: translate(-85%, -50%) rotate(-28deg); }
+  25%, 75% { opacity: 1; transform: translate(-50%, -50%); }
+  100% { opacity: 0; transform: translate(-25%, -65%) rotate(12deg); }
+}
+
+.platform-android .seat-role-tag {
+  gap: 2px;
+}
+
+.platform-android .role-faction { padding: 1px 2px; font-size: 9px; }
+.platform-android .seat-role-tag .seat-mic-icon { display: none; }
+.platform-android .seat-pod.speaking .seat-mic-icon {
+  position: absolute;
+  top: 0;
+  right: 0;
+  display: inline-flex;
+}
+
+.platform-android .skill-cutin {
+  top: auto;
+  bottom: 7px;
+  width: max-content;
+  max-width: calc(100% - 28px);
+  gap: 5px;
+  padding: 3px 7px;
+  border-width: 2px;
+  border-radius: 12px;
+  animation-name: portraitSkillCaption;
+}
+
+.platform-android .skill-cutin svg { width: 24px; height: 24px; }
+
+@keyframes portraitSkillCaption {
+  0%, 100% { opacity: 0; transform: translate(-50%, 3px); }
+  14%, 85% { opacity: 1; transform: translate(-50%, 0); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .role-effect { animation: none; transform: translate(-50%, -50%); }
+  .role-reveal-pending .seat-avatar,
+  .role-reveal-pending .seat-role-tag,
+  .role-reveal-pending .role-card-art { animation: none; }
+}

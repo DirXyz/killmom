@@ -10,6 +10,7 @@ import {
   initSurfaceTextures,
 } from "./art.js";
 import { SoundEngine, VoiceChat } from "./audio.js";
+import { roleCardArt, skillArt } from "./role-art.js";
 import { InputManager } from "./input.js";
 import {
   applyDownloadedUpdate,
@@ -55,6 +56,7 @@ const ACTIVE_ROLE_SKILLS = new Set([
   "killer", "assassin", "lord", "reaper", "madman", "demon",
 ]);
 let roleTapTimer;
+const seatEffectTimers = new Map();
 
 function showScreen(name) {
   const prevScreen = state.currentScreen;
@@ -65,6 +67,8 @@ function showScreen(name) {
   if (name !== "game") {
     clearTimeout(roleTapTimer);
     roleTapTimer = undefined;
+    for (const timer of seatEffectTimers.values()) clearTimeout(timer);
+    seatEffectTimers.clear();
     $("gameover-banner-overlay")?.classList.add("hidden");
     if ($("mobile-game-info").open) $("mobile-game-info").close();
   }
@@ -1102,6 +1106,7 @@ function processNewEvents(events) {
       spawnSeatPlayedCard(evt.seat, "dodge");
       triggerSeatJuice(evt.seat, "juice-bounce");
       spawnFloatText(evt.seat, "闪避!", "#26b7ff");
+      if (evt.damage_kind === "killer_skill") spawnSkillAccent(evt.seat, "killer-dodge", "闪避");
     } else if (evt.type === "card_peach") {
       spawnSeatPlayedCard(evt.source_seat, "peach");
       triggerSeatJuice(evt.source_seat, "juice-bounce");
@@ -1169,21 +1174,25 @@ function processNewEvents(events) {
     } else if (evt.type === "skill_cactus") {
       triggerCameraPunch(true);
       triggerSeatJuice(evt.source_seat, "juice-bounce");
-      spawnRoleSkillVfx("cactus", evt.source_seat, evt.target_seat);
+      spawnSkillAccent(evt.source_seat, "cactus", "免伤");
+      if (evt.target_seat) flySkillEffect(evt.source_seat, evt.target_seat, "cactus", "反伤");
       showCutIn(getRoleSvg("cactus"), "仙人掌 · 尖刺反伤", `${seatName(evt.source_seat)} 免伤并反伤 1 血`, "#22c55e");
     } else if (evt.type === "skill_madman") {
       triggerSeatJuice(evt.seat, "juice-bounce");
-      spawnRoleSkillVfx("madman", evt.seat, null);
-      spawnFloatText(evt.seat, "-1♥ +2牌", "#b91c1c");
-      showCutIn(getRoleSvg("madman"), "疯子 · 疯狂抽牌", `${seatName(evt.seat)} 自扣 1 血连抽 2 牌`, "#fb7185");
+      spawnSkillAccent(evt.seat, "madman", `+${evt.drawn} 牌`);
+      const ownHand = !isSpectator && evt.seat === g.my_seat ? $("hand-cards") : null;
+      for (let index = 0; index < evt.drawn; index++) {
+        flySkillEffect(ownHand ? evt.seat : null, ownHand || evt.seat, "draw", "🂠", 220 + index * 110);
+      }
+      showCutIn(getRoleSvg("madman"), "疯子 · 疯狂抽牌", `${seatName(evt.seat)} 自扣 1 血，抽 ${evt.drawn} 牌`, "#fb7185");
     } else if (evt.type === "undead_immortal") {
       triggerSeatJuice(evt.seat, "juice-bounce");
-      spawnRoleSkillVfx("undead", evt.seat, null);
+      spawnSkillAccent(evt.seat, "undead");
       showCutIn(getRoleSvg("undead"), "亡灵 · 不灭显现", `${seatName(evt.seat)} 濒死超1轮暴露身份！`, "#6366f1");
     } else if (evt.type === "mom_passive_revive") {
       triggerCameraPunch(false);
       triggerSeatJuice(evt.seat, "juice-bounce");
-      spawnRoleSkillVfx("mom", evt.seat, null);
+      spawnSkillAccent(evt.seat, "mom");
       spawnFloatText(evt.seat, "母爱复苏 +1♥", "#15994d");
       showCutIn(getRoleSvg("mom"), "妈妈 · 母爱复苏", `${seatName(evt.seat)} 首次流血自动1血复活！`, "#2ed573");
     } else if (evt.type === "skill_lock_cancelled") {
@@ -1225,7 +1234,16 @@ function processNewEvents(events) {
       triggerCameraPunch(false);
       triggerSeatJuice(evt.target_seat, "hit-flash");
       const maxNote = evt.reduce_max_hp ? ` (-${evt.reduce_max_hp}上限)` : "";
-      spawnFloatText(evt.target_seat, `-${evt.amount}♥${maxNote}`, "#ff4757");
+      const amountText = evt.source_seat === evt.target_seat &&
+        g.players.some((p) => p.seat === evt.target_seat && p.role === "madman")
+        ? `−${evt.amount} 血`
+        : `-${evt.amount}♥${maxNote}`;
+      spawnFloatText(evt.target_seat, amountText, "#ff4757");
+      if (evt.damage_kind === "loyalist_skill") {
+        spawnSkillAccent(evt.target_seat, "loyalist");
+      } else if (evt.damage_kind === "killer_skill") {
+        spawnSkillAccent(evt.target_seat, "killer", "命中");
+      }
     } else if (evt.type === "player_dead") {
       triggerCameraPunch(true);
       triggerSeatJuice(evt.seat, "hit-flash");
@@ -1237,74 +1255,87 @@ function processNewEvents(events) {
     } else if (evt.type === "skill_guard") {
       triggerSeatJuice(evt.source_seat, "juice-bounce");
       triggerSeatJuice(evt.target_seat, "juice-bounce");
-      spawnRoleSkillVfx("guard", evt.source_seat, evt.target_seat);
+      spawnSkillAccent(evt.source_seat, "guard");
+      flySkillEffect(evt.source_seat, evt.target_seat, "guard", "♥");
+      spawnFloatText(evt.source_seat, `-${evt.amount}♥`, "#db2777");
       spawnFloatText(evt.target_seat, `+${evt.amount}♥`, "#2ed573");
       showCutIn(getRoleSvg("guard"), "守卫 · 生命转移", `${seatName(evt.source_seat)} 为 ${seatName(evt.target_seat)} 转移 ${evt.amount} 血`, "#1e90ff");
     } else if (evt.type === "skill_loyalist") {
       triggerCameraPunch(true);
       triggerSeatJuice(evt.source_seat, "hit-flash");
-      spawnRoleSkillVfx("loyalist", evt.source_seat, null);
-      showCutIn(getRoleSvg("loyalist"), "忠臣 · 忠烈自爆", `${seatName(evt.source_seat)} 引爆自身重创邻座`, "#ffc312");
+      showCutIn(getRoleSvg("loyalist"), "忠臣 · 忠烈自爆", `${seatName(evt.source_seat)} 引爆炸药包`, "#ffc312");
     } else if (evt.type === "skill_cowboy_lock") {
       triggerSeatJuice(evt.source_seat, "juice-bounce");
       showCutIn(getRoleSvg("cowboy"), "牛仔 · 午时已到", `${seatName(evt.source_seat)} 锁定 ${seatName(evt.target_seat)} 开始蓄力！`, "#f59e0b");
     } else if (evt.type === "skill_cowboy_fire") {
       triggerCameraPunch(true);
       triggerSeatJuice(evt.source_seat, "juice-bounce");
-      showCutIn(getRoleSvg("cowboy"), `神射手 · 午时开枪 (${evt.damage}伤)`, `${seatName(evt.source_seat)} 击中 ${seatName(evt.target_seat)}`, "#ff2e4c");
+      spawnSkillAccent(evt.target_seat, "cowboy");
+      showCutIn(getRoleSvg("cowboy"), `牛仔 · 午时开枪 (${evt.damage}伤)`, `${seatName(evt.source_seat)} → ${seatName(evt.target_seat)}`, "#ff2e4c");
     } else if (evt.type === "skill_knight") {
       triggerSeatJuice(evt.source_seat, "juice-bounce");
-      spawnRoleSkillVfx("knight", evt.source_seat, evt.target_seat);
+      spawnSkillAccent(evt.source_seat, "knight");
+      spawnSkillAccent(evt.target_seat, "knight");
       showCutIn(getRoleSvg("knight"), "骑士 · 骑士决斗", `${seatName(evt.source_seat)} 锁定 ${seatName(evt.target_seat)} 展开决斗`, "#38bdf8");
     } else if (evt.type === "skill_doctor") {
       triggerSeatJuice(evt.source_seat, "juice-bounce");
       triggerSeatJuice(evt.target_seat, "juice-bounce");
-      spawnRoleSkillVfx("doctor", evt.source_seat, evt.target_seat);
-      spawnFloatText(evt.target_seat, `起死回生 +${evt.hp || 1}♥`, "#10b981");
+      spawnSkillAccent(evt.target_seat, "doctor", `+${evt.restored ?? evt.hp} 血`);
+      spawnFloatText(evt.target_seat, `复活至 ${evt.hp}♥`, "#10b981");
       showCutIn(getRoleSvg("doctor"), "医生 · 起死回生", `${seatName(evt.source_seat)} 救活了 ${seatName(evt.target_seat)}`, "#10b981");
     } else if (evt.type === "skill_detective") {
       triggerSeatJuice(evt.source_seat, "juice-bounce");
-      spawnRoleSkillVfx("detective", evt.source_seat, evt.target_seat);
+      spawnSkillAccent(evt.target_seat, "detective");
       showCutIn(getRoleSvg("detective"), "侦探 · 真相大白", `${seatName(evt.source_seat)} 查明并公开 ${seatName(evt.target_seat)} 身份`, "#60a5fa");
     } else if (evt.type === "skill_assassin_hit") {
       triggerCameraPunch(true);
       triggerSeatJuice(evt.source_seat, "juice-bounce");
       triggerSeatJuice(evt.target_seat, "hit-flash");
-      spawnRoleSkillVfx("assassin_hit", evt.source_seat, evt.target_seat);
+      spawnSkillAccent(evt.target_seat, "assassin", "命中");
       showCutIn(getRoleSvg("assassin"), "刺客 · 精准刺杀命中", `${seatName(evt.source_seat)} 猜中 ${seatName(evt.target_seat)} 身份！`, "#ff2e4c");
     } else if (evt.type === "skill_assassin_miss") {
       triggerSeatJuice(evt.source_seat, "juice-bounce");
-      spawnRoleSkillVfx("assassin_miss", evt.source_seat, evt.target_seat);
+      spawnSkillAccent(evt.source_seat, "assassin-miss", "未中");
       showCutIn(getRoleSvg("assassin"), "刺客 · 猜错失效", `${seatName(evt.source_seat)} 刺杀判断失误，身份已暴露`, "#ff6b81");
     } else if (evt.type === "skill_killer") {
       triggerCameraPunch(true);
       triggerSeatJuice(evt.source_seat, "juice-bounce");
-      spawnRoleSkillVfx("killer", evt.source_seat, evt.target_seat);
-      showCutIn(getRoleSvg("killer"), "杀手 · 自爆暗杀", `${seatName(evt.source_seat)} 突袭 ${seatName(evt.target_seat)}`, "#ff4757");
+      spawnSkillAccent(evt.source_seat, "killer", "出手");
+      showCutIn(getRoleSvg("killer"), "杀手 · 暗杀", `${seatName(evt.source_seat)} 突袭 ${seatName(evt.target_seat)}`, "#ff4757");
     } else if (evt.type === "skill_lord") {
       triggerCameraPunch(false);
       triggerSeatJuice(evt.source_seat, "juice-bounce");
-      spawnRoleSkillVfx("lord", evt.source_seat, evt.target_seat);
-      showCutIn(getRoleSvg("lord"), "领主 · 威压封锁", `${seatName(evt.target_seat)} 被封锁（禁抽禁出禁闪）`, "#be123c");
+      showCutIn(getRoleSvg("lord"), "领主 · 威压封锁",
+        evt.deferred ? `${seatName(evt.target_seat)} 下回合生效` : `${seatName(evt.target_seat)} 已被封锁`, "#be123c");
     } else if (evt.type === "skill_reaper") {
       triggerCameraPunch(true);
       triggerSeatJuice(evt.source_seat, "juice-bounce");
       triggerSeatJuice(evt.target_seat, "hit-flash");
-      spawnRoleSkillVfx("reaper", evt.source_seat, evt.target_seat);
-      showCutIn(getRoleSvg("reaper"), "死神 · 灵魂收割", `${seatName(evt.source_seat)} 收割了 1血的 ${seatName(evt.target_seat)}`, "#a855f7");
+      spawnSkillAccent(evt.target_seat, "reaper", evt.outcome === "dying" ? "亡灵濒死" : "出局");
+      showCutIn(getRoleSvg("reaper"), "死神 · 灵魂收割", `${seatName(evt.source_seat)} → ${seatName(evt.target_seat)}`, "#a855f7");
+    } else if (evt.type === "bounty_contract" && !isSpectator && evt.seat === g.my_seat) {
+      showCutIn(getRoleSvg("bounty"), "赏金猎人 · 契约生效", `已加入${g.players.find((p) => p.seat === evt.seat)?.faction_name || ""}`, "#ca8a04");
     } else if (evt.type === "bounty_rogue") {
       triggerCameraPunch(false);
       triggerSeatJuice(evt.seat, "juice-bounce");
-      spawnRoleSkillVfx("bounty", evt.seat, null);
-      showCutIn(getRoleSvg("bounty"), "赏金猎人 · 独狼觉醒", `${seatName(evt.seat)} 仅剩1血，退出阵营自立为王！`, "#14b8a6");
+      spawnSkillAccent(evt.seat, "bounty", "赏金令");
+      showCutIn(getRoleSvg("bounty"), "赏金猎人 · 赏金令", `${seatName(evt.seat)} 已公开转为独狼`, "#ca8a04");
     } else if (evt.type === "lord_triggered") {
       triggerSeatJuice(evt.seat, "juice-bounce");
       showCutIn(getRoleSvg("assassin"), "刺客 · 临终敕令", `${seatName(evt.seat)} 即将公布一名玩家真实身份`, "#ff6b81");
     } else if (evt.type === "skill_demon") {
       triggerCameraPunch(false);
       triggerSeatJuice(evt.source_seat, "juice-bounce");
-      spawnRoleSkillVfx("demon", evt.source_seat, evt.target_seat);
       showCutIn(getRoleSvg("demon"), "恶魔之子 · 生死单挑", `${seatName(evt.source_seat)} 挑战 ${seatName(evt.target_seat)}`, "#9c51ff");
+    } else if (evt.type === "duel_tie" || evt.type === "duel_resolved") {
+      const choices = { rock: "✊ 石头", paper: "✋ 布", scissors: "✌ 剪刀" };
+      const tied = evt.type === "duel_tie";
+      const first = choices[tied ? evt.choice : evt.challenger_choice];
+      const second = choices[tied ? evt.choice : evt.target_choice];
+      spawnSkillAccent(evt.challenger_seat, "duel-choice", first);
+      spawnSkillAccent(evt.target_seat, "duel-choice", second);
+      showCutIn(skillArt("demon"), tied ? "平局，重新猜拳" : "生死单挑 · 揭晓",
+        `${evt.challenger_seat}号 ${first} · ${evt.target_seat}号 ${second}${tied ? "" : ` · ${evt.winner_seat}号胜`}`, "#9c51ff");
     }
   }
 }
@@ -1416,65 +1447,53 @@ function spawnSeatDizzyStars(seat) {
   setTimeout(() => el.remove(), 1850);
 }
 
-function spawnRoleSkillVfx(roleKey, sourceSeat, targetSeat) {
+function spawnSkillAccent(seat, key, label = "") {
   const layer = $("vfx-dom-layer");
-  if (!layer) return;
-  const srcPos = sourceSeat ? getSeatStagePos(sourceSeat) : null;
-  const tgtPos = targetSeat ? getSeatStagePos(targetSeat) : null;
+  const pod = document.querySelector(`[data-seat-pod="${seat}"]`);
+  if (!layer || !pod) return;
+  const bounds = layer.getBoundingClientRect();
+  const card = pod.getBoundingClientRect();
+  const accent = document.createElement("div");
+  accent.className = `role-effect role-effect-${key}`;
+  accent.style.left = `${Math.min(bounds.width - 24, card.right - bounds.left - 21)}px`;
+  accent.style.top = `${card.top - bounds.top + Math.min(30, card.height / 2)}px`;
+  accent.innerHTML = `${skillArt(key)}${label ? `<strong>${esc(label)}</strong>` : ""}`;
+  layer.appendChild(accent);
+  setTimeout(() => accent.remove(), 1300);
+  pod.classList.add("role-effect-active");
+  clearTimeout(seatEffectTimers.get(seat));
+  seatEffectTimers.set(seat, setTimeout(() => {
+    seatEffectTimers.delete(seat);
+    document.querySelector(`[data-seat-pod="${seat}"]`)?.classList.remove("role-effect-active");
+  }, key === "cowboy" ? 380 : 1300));
+}
 
-  const addPodFx = (pos, cls, html, ttl = 1400) => {
-    if (!pos) return;
-    const el = document.createElement("div");
-    el.className = `pod-skill-vfx ${cls}`;
-    el.style.left = `${pos.x}px`;
-    el.style.top = `${pos.y}px`;
-    el.innerHTML = html;
-    layer.appendChild(el);
-    setTimeout(() => el.remove(), ttl);
-  };
+function flySkillEffect(fromSeat, to, key, label, delay = 0) {
+  if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  const getBounds = (seat) => document.querySelector(`[data-seat-pod="${seat}"]`)?.getBoundingClientRect();
+  const target = typeof to === "number" ? getBounds(to) : to?.getBoundingClientRect();
+  const source = fromSeat == null ? $("table-stage").getBoundingClientRect() : getBounds(fromSeat);
+  if (!source || !target) return;
+  const effect = document.createElement("div");
+  effect.className = `role-effect-flight role-effect-flight-${key}`;
+  effect.textContent = label;
+  effect.style.left = `${source.left + source.width / 2}px`;
+  effect.style.top = `${source.top + source.height / 2}px`;
+  const dx = target.left + target.width / 2 - source.left - source.width / 2;
+  const dy = target.top + target.height / 2 - source.top - source.height / 2;
+  document.body.appendChild(effect);
+  const motion = effect.animate([
+    { transform: "translate(-50%, -50%) scale(.75)", opacity: 0 },
+    { transform: `translate(calc(-50% + ${dx * .5}px),calc(-50% + ${dy * .5 - 28}px)) scale(1)`, opacity: 1 },
+    { transform: `translate(calc(-50% + ${dx}px),calc(-50% + ${dy}px)) scale(.55)`, opacity: 0 },
+  ], { duration: 620, delay, easing: "ease-in-out", fill: "both" });
+  motion.onfinish = () => effect.remove();
+}
 
-  if (roleKey === "reaper") {
-    addPodFx(srcPos, "vfx-reaper-cast", `<div class="reaper-mist"></div>`);
-    addPodFx(tgtPos, "vfx-reaper-reap", `<div class="reaper-mist"></div><svg class="reaper-scythe" viewBox="0 0 120 120"><path d="M18 96 Q58 20 104 26 Q72 44 62 72" fill="none" stroke="#1e1b4b" stroke-width="11" stroke-linecap="round"/><path d="M18 96 Q58 20 104 26 Q72 44 62 72" fill="none" stroke="#c084fc" stroke-width="6" stroke-linecap="round"/><path d="M40 22 Q92 8 108 42 Q82 32 40 22 Z" fill="#e9d5ff" stroke="#1e2540" stroke-width="3.5"/></svg>`, 1550);
-  } else if (roleKey === "assassin_hit") {
-    addPodFx(srcPos, "vfx-assassin-aim", `<div class="assassin-scope"></div>`, 1100);
-    addPodFx(tgtPos, "vfx-assassin-hit", `<div class="assassin-crosshair">🎯</div><div class="assassin-hole">💥</div>`, 1450);
-  } else if (roleKey === "assassin_miss") {
-    addPodFx(srcPos, "vfx-assassin-miss", `<div class="miss-puff">💨 未中!</div>`, 1300);
-  } else if (roleKey === "guard") {
-    addPodFx(srcPos, "vfx-guard-halo", `<div class="aura-ring green">🛡️</div>`);
-    addPodFx(tgtPos, "vfx-guard-heal", `<div class="aura-ring green">💚</div>`);
-  } else if (roleKey === "loyalist") {
-    addPodFx(srcPos, "vfx-loyalist-boom", `<div class="boom-crest">🔥💥</div>`, 1450);
-  } else if (roleKey === "knight") {
-    addPodFx(srcPos, "vfx-knight-duel", `<div class="duel-crest">⚔️</div>`);
-    addPodFx(tgtPos, "vfx-knight-duel", `<div class="duel-crest">🛡️⚔️</div>`);
-  } else if (roleKey === "doctor") {
-    addPodFx(srcPos, "vfx-doctor-cast", `<div class="aura-ring emerald">🩺</div>`);
-    addPodFx(tgtPos, "vfx-doctor-revive", `<div class="doc-cross">✚✨</div>`, 1500);
-  } else if (roleKey === "detective") {
-    addPodFx(srcPos, "vfx-detective-cast", `<div class="det-lens">🔍</div>`);
-    addPodFx(tgtPos, "vfx-detective-spot", `<div class="det-spotlight">💡 真相!</div>`, 1500);
-  } else if (roleKey === "killer") {
-    addPodFx(srcPos, "vfx-killer-cast", `<div class="aura-ring red">🗡️</div>`);
-    addPodFx(tgtPos, "vfx-killer-strike", `<div class="killer-mark">🩸🗡️</div>`, 1400);
-  } else if (roleKey === "lord") {
-    addPodFx(srcPos, "vfx-lord-cast", `<div class="aura-ring crimson">👑</div>`);
-    addPodFx(tgtPos, "vfx-lord-seal", `<div class="lord-chains">⛓️🔒</div>`, 1500);
-  } else if (roleKey === "cactus") {
-    addPodFx(srcPos, "vfx-cactus-thorns", `<div class="cactus-burst">🌵💢</div>`, 1400);
-  } else if (roleKey === "madman") {
-    addPodFx(srcPos, "vfx-madman-frenzy", `<div class="madman-bolt">⚡🃏</div>`, 1350);
-  } else if (roleKey === "demon") {
-    addPodFx(srcPos, "vfx-demon-cast", `<div class="demon-vortex">😈</div>`);
-    addPodFx(tgtPos, "vfx-demon-target", `<div class="demon-vortex">⚡🎲</div>`, 1450);
-  } else if (roleKey === "mom") {
-    addPodFx(srcPos, "vfx-mom-revive", `<div class="mom-aura">💖✨</div>`, 1600);
-  } else if (roleKey === "undead") {
-    addPodFx(srcPos, "vfx-undead-flame", `<div class="undead-aura">👻🔥</div>`, 1600);
-  } else if (roleKey === "bounty") {
-    addPodFx(srcPos, "vfx-bounty-rogue", `<div class="bounty-aura">🐺🎯</div>`, 1500);
-  }
+function factionBadge(player, role) {
+  const label = player.faction_name || role.factionName;
+  const shortLabel = player.faction === "bounty_solo" ? "独狼" : label;
+  return label ? `<span class="role-faction role-faction-${esc(player.faction)}" title="${esc(label)}">${esc(shortLabel)}</span>` : "";
 }
 
 function renderChatMessages() {
@@ -2633,8 +2652,12 @@ function renderGame() {
 
     const pod = document.createElement("div");
     pod.dataset.seatPod = String(p.seat);
+    if (p.role) pod.dataset.roleArt = p.role;
     pod.className = [
       "seat-pod",
+      seatEffectTimers.has(p.seat) ? "role-effect-active" : "",
+      g.events?.some((event) => event.id > state.lastEventId &&
+        event.type === "skill_detective" && event.target_seat === p.seat) ? "role-reveal-pending" : "",
       platformInfo.isAndroid && !isSpectator && !isSelfSeat ? "interactive-seat" : "",
       dynPos || platformInfo.isAndroid ? "" : `rel-${rel}`,
       totalSeats > 6 ? "compact-seat" : "",
@@ -2656,9 +2679,8 @@ function renderGame() {
     }
 
     const roleMeta = p.role ? ROLE_META[p.role] : null;
-    const rogueSuffix = p.role === "bounty" && p.bounty_rogue ? "（独狼）" : "";
     const roleLabel = roleMeta
-      ? `<span style="color:${roleMeta.color};">${roleMeta.name}${rogueSuffix}${p.revealed ? "（已公开）" : ""}</span>`
+      ? `<span class="seat-role-name" style="color:${roleMeta.color};" title="${p.revealed ? "身份已公开" : "当前视角已知"}">${roleMeta.name}</span>${factionBadge(p, roleMeta)}`
       : `<span style="color:#64748b;">未知身份</span>`;
 
     let statusText = `${p.hand_count} 张牌`;
@@ -2696,7 +2718,9 @@ function renderGame() {
     if (p.miracle_heal_buff) chips.push(`<span class="mini-tag miracle">妙手回春</span>`);
     if (p.poison_visible) chips.push(`<span class="mini-tag poison">中毒</span>`);
     if (p.chaos_visible) chips.push(`<span class="mini-tag chaos">混沌</span>`);
-    if (p.dueling_knight_seat) chips.push(`<span class="mini-tag duel">决斗#${p.dueling_knight_seat}</span>`);
+    if (p.dueling_knight_seat || p.knight_duel_target_seat) {
+      chips.push(`<span class="mini-tag duel">⚔ 决斗 #${p.dueling_knight_seat || p.knight_duel_target_seat}</span>`);
+    }
     if (p.wine_buff) chips.push(`<span class="mini-tag wine">酒+1伤</span>`);
     if (p.cowboy_target_seat) chips.push(`<span class="mini-tag wine">蓄力:${p.cowboy_charge}</span>`);
     if (p.cactus_cooldown > 0 && (isSelfSeat || p.revealed || g.god_view)) {
@@ -2753,6 +2777,9 @@ function renderGame() {
     }
 
     pod.innerHTML = `
+      ${roleCardArt(p)}
+      ${p.sealed_active || p.sealed_pending ? `<span class="seat-chain-art ${p.sealed_pending ? "pending" : ""}" aria-hidden="true">${skillArt("lord")}</span>` : ""}
+      ${p.undead_immortal ? `<span class="seat-undead-fire" aria-hidden="true">${skillArt("undead")}</span>` : ""}
       ${sideControlHtml}
       ${deadeyeHtml}
       ${tumbleweedHtml}
@@ -2922,15 +2949,17 @@ function renderBottomHud(me) {
     bountyLineHtml = `<div class="my-bounty-faction">${esc(bText)}</div>`;
   }
   const rolePanel = $("my-role-panel");
+  rolePanel.dataset.roleArt = me.role || "";
   const avatar = getRoleSvg(me.role);
   rolePanel.innerHTML = `
+    ${roleCardArt(me)}
     <div class="my-role-head">
       ${platformInfo.isAndroid
         ? `<button type="button" class="seat-avatar role-info-btn" aria-label="${ACTIVE_ROLE_SKILLS.has(me.role) ? "单点查看技能，双击发动技能" : "查看角色技能"}" aria-haspopup="dialog" aria-controls="mobile-game-info">${avatar}</button>`
         : `<div class="seat-avatar">${avatar}</div>`}
       <div>
-        <div style="font-weight:900;font-size:16px;color:${meta.color || "#1e2540"};">${meta.name || "未知"}</div>
-        <div style="font-size:12px;font-weight:800;color:#5a678a;">${factionNamesMap[me.faction] || meta.factionName || ""} · <span style="white-space:nowrap;">${me.seat}号位</span></div>
+        <div class="my-role-title" style="color:${meta.color || "#1e2540"};">${meta.name || "未知"}${factionBadge(me, meta)}</div>
+        <div style="font-size:12px;font-weight:800;color:#5a678a;">${me.seat}号位</div>
       </div>
       ${platformInfo.isAndroid ? emojiControlHtml() : ""}
     </div>
@@ -3017,6 +3046,7 @@ function renderBottomHud(me) {
     me.status === "alive";
 
   const handEl = $("hand-cards");
+  handEl.classList.toggle("hand-sealed", Boolean(me.sealed_active));
   const handScroll = handEl.scrollLeft;
   handEl.innerHTML = "";
   const hand = me.hand || [];
