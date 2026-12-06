@@ -241,6 +241,65 @@ def find_pending_bot_action(
                 return target.player_id, {"type": "respond_nullify_trick", "use_nullify": True}
             return None
 
+        if ptype == "pick_target_card":
+            actor = engine._player_by_seat(prompt["actor_seat"])
+            if actor.is_bot:
+                card_rank = {
+                    "peach": 100,
+                    "nullify": 90,
+                    "slash": 85,
+                    "ex_nihilo": 80,
+                    "harvest": 75,
+                    "crossbow": 70,
+                    "wine": 65,
+                    "dodge": 60,
+                    "duel": 55,
+                    "steal": 52,
+                    "borrow_arrows": 50,
+                    "strike": 48,
+                    "swap_hand": 45,
+                    "dismantle": 40,
+                }
+                hand = prompt.get("target_hand") or []
+                if hand:
+                    best = max(hand, key=lambda c: card_rank.get(c["type"], 10))
+                    return actor.player_id, {"type": "respond_pick_target_card", "card_id": best["id"]}
+            return None
+
+        if ptype == "card_duel_turn":
+            responder = engine._player_by_seat(prompt["responder_seat"])
+            if responder.is_bot:
+                strike = next((c for c in responder.hand if c["type"] == "strike"), None)
+                use_strike = bool(strike and not responder.sealed_active)
+                payload: Dict[str, Any] = {"type": "respond_card_duel", "use_strike": use_strike}
+                if use_strike and strike:
+                    payload["card_id"] = strike["id"]
+                return responder.player_id, payload
+            return None
+
+        if ptype == "harvest_pick":
+            picker = engine._player_by_seat(prompt["picker_seat"])
+            if picker.is_bot:
+                card_rank = {
+                    "peach": 100,
+                    "nullify": 90,
+                    "ex_nihilo": 85,
+                    "slash": 80,
+                    "harvest": 75,
+                    "dodge": 70,
+                    "strike": 65,
+                    "wine": 60,
+                    "duel": 55,
+                    "steal": 52,
+                    "crossbow": 50,
+                    "miracle_heal": 48,
+                }
+                pool = prompt.get("pool") or []
+                if pool:
+                    best = max(pool, key=lambda c: card_rank.get(c["type"], 15))
+                    return picker.player_id, {"type": "respond_harvest_pick", "card_id": best["id"]}
+            return None
+
         if ptype == "aoe_respond":
             target = engine._player_by_seat(prompt["target_seat"])
             if target.is_bot:
@@ -379,6 +438,8 @@ def find_pending_bot_action(
             "poison": 1,
             "chaos": 1,
             "purify": 1,
+            "duel": 2,
+            "harvest": 2,
             "miracle_heal": 2,
             "peach_garden": 2,
             "imperial_edict": 2,
@@ -424,6 +485,10 @@ def find_pending_bot_action(
     ex_nihilo = next((c for c in cur.hand if c["type"] == "ex_nihilo"), None)
     if ex_nihilo:
         return cur.player_id, {"type": "play_ex_nihilo", "card_id": ex_nihilo["id"]}
+
+    harvest = next((c for c in cur.hand if c["type"] == "harvest"), None)
+    if harvest:
+        return cur.player_id, {"type": "play_harvest", "card_id": harvest["id"]}
 
     # 1. Revive or Heal teammates (or self) with Peach / Miracle Heal / Peach Garden
     miracle = next((c for c in cur.hand if c["type"] == "miracle_heal"), None)
@@ -516,6 +581,14 @@ def find_pending_bot_action(
         t_seat = _pick_hand_disrupt_target(cur, engine, rng)
         if t_seat is not None:
             return cur.player_id, {"type": "play_dismantle", "card_id": dismantle["id"], "target_seat": t_seat}
+
+    duel_card = next((c for c in cur.hand if c["type"] == "duel"), None)
+    if duel_card and not engine._is_ghost_void(cur):
+        own_strikes = sum(1 for c in cur.hand if c["type"] == "strike")
+        if own_strikes >= 1:
+            t_seat = _pick_attack_target(cur, engine, rng)
+            if t_seat is not None:
+                return cur.player_id, {"type": "play_duel", "card_id": duel_card["id"], "target_seat": t_seat}
 
     anti_heal = next((c for c in cur.hand if c["type"] == "anti_heal"), None)
     if anti_heal:

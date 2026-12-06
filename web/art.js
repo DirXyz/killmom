@@ -188,7 +188,7 @@ export const ROLE_META = {
     color: "#991b1b",
     accent: "#f43f5e",
     skillName: "猩红注入",
-    desc: "对存活玩家打标记立刻吸1血（可溢出），随后第1/3/5/7回合初各吸1血（可被无懈可击抵消）；任意一方濒死或满8回合解除标记后转默认5回合CD（设0为一次性）。",
+    desc: "对存活玩家打标记立刻吸1血（不溢出，最高回满），随后第1/3/5/7回合初各吸1血（可被无懈可击抵消）；任意一方濒死或满8回合解除标记后转默认5回合CD（设0为一次性）。",
   },
   ghost: {
     name: "幽灵",
@@ -262,7 +262,7 @@ export const CARD_META = {
     badge: "狂饮",
     color: "#7e22ce",
     accent: "#a855f7",
-    desc: "仅强化下次【杀】（或连弩首杀）使其伤害+1且须2张【闪】躲避；或濒死仅自己自救。",
+    desc: "出牌阶段限饮1次增伤酒（未用杀可留到下回合，下回合用杀或回合结束消散）：强化下次【杀】/连弩首杀伤害+1且须2闪；濒死自救无次数限制。",
   },
   crossbow: {
     name: "诸葛连弩",
@@ -276,14 +276,14 @@ export const CARD_META = {
     badge: "窃牌",
     color: "#0284c7",
     accent: "#38bdf8",
-    desc: "对任意有手牌的存活或濒死玩家使用，随机偷取其1张手牌。",
+    desc: "对任意有手牌的存活或濒死玩家使用，亮出其全部真实手牌并自由挑选偷走1张。",
   },
   dismantle: {
     name: "过河拆桥",
     badge: "拆牌",
     color: "#c2410c",
     accent: "#fb923c",
-    desc: "对任意有手牌的存活或濒死玩家使用，使其随机弃置1张手牌。",
+    desc: "对任意有手牌的存活或濒死玩家使用，亮出其全部真实手牌并自由挑选弃置1张。",
   },
   savage_assault: {
     name: "南蛮入侵",
@@ -304,7 +304,7 @@ export const CARD_META = {
     badge: "反制",
     color: "#0e7490",
     accent: "#22d3ee",
-    desc: "抵消他人对自己的伤害卡牌（杀/斩/连弩/南蛮/万箭）或指定/干扰锦囊（顺手/拆桥/偷梁/禁疗/天子敕令禁疗项）；不可抵消角色技能、毒药与混沌。",
+    desc: "抵消伤害卡牌（杀/斩/连弩/南蛮/万箭）或指定锦囊（顺手/拆桥/偷梁/决斗/禁疗/天子敕令禁疗项/吸血鬼定时吸取）；不可抵消五谷丰登、普通技能、毒药与混沌。",
   },
   ex_nihilo: {
     name: "无中生有",
@@ -375,6 +375,20 @@ export const CARD_META = {
     color: "#7e22ce",
     accent: "#d946ef",
     desc: "暗中令一名玩家混沌（起初未知）：出牌随机目标（含己）、出闪30%、濒死50%自救，触发1次解除。",
+  },
+  duel: {
+    name: "决斗",
+    badge: "死斗",
+    color: "#be123c",
+    accent: "#fb7185",
+    desc: "指定一名存活目标（可被无懈）：目标起轮流打出【杀】（不吃酒且期间禁放技能），先不出者受1点直接伤害。",
+  },
+  harvest: {
+    name: "五谷丰登",
+    badge: "丰收",
+    color: "#ca8a04",
+    accent: "#facc15",
+    desc: "不可无懈！亮出等同存活玩家数的牌，从使用者起顺时针每人挑1张（幽灵虚空与领主封锁者跳过），余牌弃置。",
   },
 };
 
@@ -732,6 +746,19 @@ export function getCardSvg(cardType) {
         <circle cx="32" cy="32" r="21" fill="#e879f9" stroke="${INK}" stroke-width="3.2"/>
         <path d="M32 32 C32 25 40 25 40 32 C40 42 22 43 21 30 C20 18 37 14 46 24" fill="none" stroke="${INK}" stroke-width="3.6" stroke-linecap="round"/>
       </svg>`;
+    case "duel":
+      return `<svg viewBox="0 0 64 64" class="card-svg">
+        <path d="M14 50 L48 16" stroke="#fb7185" stroke-width="5.5" stroke-linecap="round"/>
+        <path d="M50 50 L16 16" stroke="#ff4d4f" stroke-width="5.5" stroke-linecap="round"/>
+        <path d="M14 50 L48 16 M50 50 L16 16" stroke="${INK}" stroke-width="2" stroke-linecap="round"/>
+        <path d="M12 42 L22 52 M42 52 L52 42" stroke="#ffc312" stroke-width="4.2" stroke-linecap="round"/>
+      </svg>`;
+    case "harvest":
+      return `<svg viewBox="0 0 64 64" class="card-svg">
+        <rect x="12" y="24" width="40" height="24" rx="7" fill="#facc15" stroke="${INK}" stroke-width="3.2"/>
+        <path d="M22 24 C22 14 42 14 42 24" fill="#fde047" stroke="${INK}" stroke-width="3"/>
+        <path d="M20 34 H44 M25 41 H39" stroke="#92400e" stroke-width="3.2" stroke-linecap="round"/>
+      </svg>`;
     default:
       return "";
   }
@@ -798,7 +825,7 @@ const CARDS_KEYS = new Set([
   "strike", "dodge", "slash", "peach", "wine", "crossbow", "steal", "dismantle",
   "savage_assault", "arrow_barrage", "nullify", "ex_nihilo", "swap_hand",
   "imperial_edict", "borrow_arrows", "miracle_heal", "purify", "anti_heal",
-  "poison", "peach_garden", "chaos",
+  "poison", "peach_garden", "chaos", "duel", "harvest",
 ]);
 const ROLES_KEYS = new Set([
   "mom", "guard", "loyalist", "cowboy", "knight", "doctor", "detective",

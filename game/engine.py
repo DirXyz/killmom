@@ -78,6 +78,7 @@ class PlayerState:
     killed_by_demon_duel_faction: Optional[str] = None
     wine_buff: bool = False
     wine_used_this_turn: bool = False
+    wine_carried_from_prev_turn: bool = False
     dying_trigger_seat: Optional[int] = None
     dying_rounds_left: int = 0
     mom_passive_used: bool = False
@@ -358,8 +359,8 @@ class GameEngine:
         self.draw_pile = deck
         self.discard_pile = []
 
-    def _draw_cards(self, player: PlayerState, count: int) -> List[Dict[str, str]]:
-        drawn: List[Dict[str, str]] = []
+    def _pop_draw_pile_cards(self, count: int) -> List[Dict[str, str]]:
+        popped: List[Dict[str, str]] = []
         for _ in range(count):
             if not self.draw_pile:
                 if not self.discard_pile:
@@ -369,9 +370,12 @@ class GameEngine:
                 self.rng.shuffle(self.draw_pile)
                 self._add_log("牌堆已空，弃牌堆已自动洗牌重置。")
                 self._emit_event("deck_reshuffled", {})
-            card = self.draw_pile.pop()
-            player.hand.append(card)
-            drawn.append(card)
+            popped.append(self.draw_pile.pop())
+        return popped
+
+    def _draw_cards(self, player: PlayerState, count: int) -> List[Dict[str, str]]:
+        drawn = self._pop_draw_pile_cards(count)
+        player.hand.extend(drawn)
         return drawn
 
     def _pop_card(self, player: PlayerState, card_id: str, expected_type: Optional[str] = None) -> Dict[str, str]:
@@ -536,7 +540,7 @@ class GameEngine:
                 if self._is_copying_echo(cp, "cowboy"):
                     self._complete_echo_copy_use(cp)
                 else:
-                    cp.cowboy_recover_turns = 2
+                    cp.cowboy_recover_turns = 3
                 self._add_log(
                     f"【{reason_label}解锁】{target.seat}号【{target.name}】解除 {cp.seat}号【牛仔】午时蓄力，2回合后恢复技能！"
                 )
@@ -560,7 +564,7 @@ class GameEngine:
                 if self._is_copying_echo(kp, "knight"):
                     self._complete_echo_copy_use(kp)
                 else:
-                    kp.knight_recover_turns = 2
+                    kp.knight_recover_turns = 3
                 self._add_log(
                     f"【{reason_label}解斗】{target.seat}号【{target.name}】解除 {kp.seat}号【骑士】决斗限制，2回合后恢复技能！"
                 )
@@ -593,22 +597,22 @@ class GameEngine:
                     # Ghost cleanse: initiator with CD enters CD, without CD (0) recovers in 2 turns
                     if self.settings.lord_cooldown_turns > 0:
                         lord.lord_skill_used = False
-                        lord.lord_cooldown = max(lord.lord_cooldown, self.settings.lord_cooldown_turns)
-                        note = f"进入{lord.lord_cooldown}回合CD"
+                        lord.lord_cooldown = max(lord.lord_cooldown, self.settings.lord_cooldown_turns + 1)
+                        note = f"进入{self.settings.lord_cooldown_turns}回合CD"
                     else:
                         lord.lord_skill_used = False
-                        lord.lord_recover_turns = 2
+                        lord.lord_recover_turns = 3
                         note = "2回合恢复"
                 else:
-                    if lord.lord_skill_used or lord.lord_cooldown > 2:
+                    if lord.lord_skill_used or lord.lord_cooldown > 3:
                         lord.lord_cooldown = 0
-                        lord.lord_recover_turns = 2
+                        lord.lord_recover_turns = 3
                     elif lord.lord_cooldown > 0:
                         lord.lord_recover_turns = lord.lord_cooldown
                         lord.lord_cooldown = 0
                     else:
-                        lord.lord_recover_turns = 2
-                    note = f"{lord.lord_recover_turns}回合恢复"
+                        lord.lord_recover_turns = 3
+                    note = f"{max(1, lord.lord_recover_turns - 1)}回合恢复"
                 self._add_log(
                     f"【{reason_label}解封】{target.seat}号【{target.name}】解除 {lord.seat}号【领主】领域压制（{note}）！"
                 )
@@ -677,7 +681,7 @@ class GameEngine:
                 if self._is_copying_echo(cp, "cowboy"):
                     self._complete_echo_copy_use(cp)
                 else:
-                    cp.cowboy_recover_turns = 2
+                    cp.cowboy_recover_turns = 3
                 self._add_log(
                     f"【同阵营解锁】{target.seat}号【{target.name}】归属同阵营，{cp.seat}号【牛仔】午时蓄力自动解除，2回合后恢复技能！"
                 )
@@ -705,7 +709,7 @@ class GameEngine:
                 if self._is_copying_echo(kp, "knight"):
                     self._complete_echo_copy_use(kp)
                 else:
-                    kp.knight_recover_turns = 2
+                    kp.knight_recover_turns = 3
                 self._add_log(
                     f"【同阵营解斗】{target.seat}号【{target.name}】归属同阵营，{kp.seat}号【骑士】决斗自动解除，2回合后恢复技能！"
                 )
@@ -735,15 +739,15 @@ class GameEngine:
                 elif lord.role == "echo":
                     detail_txt = "封印解除"
                 else:
-                    if lord.lord_skill_used or lord.lord_cooldown > 2:
+                    if lord.lord_skill_used or lord.lord_cooldown > 3:
                         lord.lord_cooldown = 0
-                        lord.lord_recover_turns = 2
+                        lord.lord_recover_turns = 3
                     elif lord.lord_cooldown > 0:
                         lord.lord_recover_turns = lord.lord_cooldown
                         lord.lord_cooldown = 0
                     else:
-                        lord.lord_recover_turns = 2
-                    detail_txt = f"{lord.lord_recover_turns}回合恢复"
+                        lord.lord_recover_turns = 3
+                    detail_txt = f"{max(1, lord.lord_recover_turns - 1)}回合恢复"
                 self._add_log(
                     f"【同阵营解封】{target.seat}号【{target.name}】归属同阵营，{lord.seat}号【领主】领域压制自动解除，领主{detail_txt}！"
                 )
@@ -790,7 +794,7 @@ class GameEngine:
             setattr(actor, cd_attr, 0)
         else:
             setattr(actor, used_attr, False)
-            setattr(actor, cd_attr, cd_turns)
+            setattr(actor, cd_attr, cd_turns + 1)
 
     def _check_bounty_rogue(self, player: PlayerState) -> None:
         if (
@@ -1075,22 +1079,27 @@ class GameEngine:
         target.poison_revealed = False
         target.killed_by_demon_duel = False
         if target.role == "loyalist" and target.loyalist_uses > 0:
-            target.loyalist_cooldown = 4
+            target.loyalist_cooldown = 5
         if self._is_copying_echo(target, "undead"):
             self._complete_echo_copy_use(target)
 
     def _heal_vampire_overflow(self, vp: PlayerState, amount: int = 1) -> int:
         if vp.status != "alive":
             return 0
+        if vp.hp >= vp.max_hp:
+            self._add_log(f"{vp.seat}号【{vp.name}】生命值已满（{vp.hp}/{vp.max_hp}），本次吸血未再超过血量上限。")
+            return 0
         if vp.anti_heal_turns > 0:
             if vp.miracle_heal_buff:
                 vp.miracle_heal_buff = False
-                vp.hp += amount
-                return amount
+                actual = min(amount, vp.max_hp - vp.hp)
+                vp.hp += actual
+                return actual
             self._add_log(f"{vp.seat}号【{vp.name}】处于【禁疗】状态且无【妙手回春】，未能吸取回血。")
             return 0
-        vp.hp += amount
-        return amount
+        actual = min(amount, vp.max_hp - vp.hp)
+        vp.hp += actual
+        return actual
 
     def _finish_emperor_ward(self, emperor: PlayerState, reason: str = "") -> None:
         old_target = emperor.emperor_ward_target_seat
@@ -1190,7 +1199,12 @@ class GameEngine:
             if self._is_ghost_void(src_player) and damage_kind != "cactus_reflect":
                 self._add_log(f"【虚空限制】{src_player.seat}号处于【遁入虚空】状态，无法对他人造成伤害。")
                 return
-            if src_player.seat == self.current_seat and src_player.bishop_damage_boost > 0 and amount > 0:
+            if (
+                src_player.seat == self.current_seat
+                and src_player.bishop_damage_boost > 0
+                and amount > 0
+                and damage_kind != "card_duel"
+            ):
                 boost = src_player.bishop_damage_boost
                 src_player.bishop_damage_boost = 0
                 amount += boost
@@ -1536,7 +1550,7 @@ class GameEngine:
                 trick_kind = eff["trick_kind"]
                 valid_target = (
                     target.status == "alive"
-                    if trick_kind in ("anti_heal", "edict_anti_heal")
+                    if trick_kind in ("anti_heal", "edict_anti_heal", "duel")
                     else target.status in ("alive", "dying")
                 )
                 if not valid_target:
@@ -1552,6 +1566,7 @@ class GameEngine:
                         "steal": "顺手牵羊",
                         "dismantle": "过河拆桥",
                         "swap_hand": "偷梁换柱",
+                        "duel": "决斗",
                         "anti_heal": "禁疗",
                         "edict_anti_heal": "天子敕令·禁疗",
                         "vampire_drain": "猩红吸取",
@@ -1562,6 +1577,7 @@ class GameEngine:
                         "source_seat": source_seat,
                         "trick_kind": trick_kind,
                         "card_name": trick_label_map.get(trick_kind, trick_kind),
+                        "chaos_shifted": bool(eff.get("chaos_shifted")),
                     }
                     break
                 self._execute_trick_effect(eff)
@@ -1612,6 +1628,7 @@ class GameEngine:
         self.draws_taken_this_turn = 0
         player = self._player_by_seat(seat)
         player.wine_used_this_turn = False
+        player.wine_carried_from_prev_turn = bool(player.wine_buff)
         player.bishop_damage_boost = 0
 
         # Cooldown decrements on own turn start
@@ -1700,7 +1717,7 @@ class GameEngine:
                     f"【炼金充能】{player.seat}号【炼金术师】恢复 1 层【炼金术】（当前：{player.alchemist_charges}/2 层）！"
                 )
                 if player.alchemist_charges < 2:
-                    player.alchemist_recharge_turns = self.settings.alchemist_cooldown_turns
+                    player.alchemist_recharge_turns = self.settings.alchemist_cooldown_turns + 1
         if player.bishop_cooldown > 0:
             player.bishop_cooldown -= 1
             if player.bishop_cooldown == 0 and player.role == "bishop":
@@ -1963,6 +1980,10 @@ class GameEngine:
             return
         prev_player = self._player_by_seat(prev_seat)
         prev_player.bishop_damage_boost = 0
+        if prev_player.wine_buff and prev_player.wine_carried_from_prev_turn:
+            prev_player.wine_buff = False
+            prev_player.wine_carried_from_prev_turn = False
+            self._add_log(f"{prev_player.seat}号【{prev_player.name}】上回合保留的【酒】效果在本回合结束时消散。")
         if prev_player.sealed_active:
             prev_player.sealed_active = False
             prev_player.lord_seal_source_seat = None
@@ -2031,6 +2052,10 @@ class GameEngine:
             self._action_play_steal(actor, action)
         elif atype == "play_dismantle":
             self._action_play_dismantle(actor, action)
+        elif atype == "play_duel":
+            self._action_play_duel(actor, action)
+        elif atype == "play_harvest":
+            self._action_play_harvest(actor, action)
         elif atype == "play_savage_assault":
             self._action_play_aoe(actor, action, "savage_assault", "strike")
         elif atype == "play_arrow_barrage":
@@ -2067,6 +2092,12 @@ class GameEngine:
             self._action_respond_damage_react(actor, action)
         elif atype == "respond_nullify_trick":
             self._action_respond_nullify_trick(actor, action)
+        elif atype == "respond_pick_target_card":
+            self._action_respond_pick_target_card(actor, action)
+        elif atype == "respond_card_duel":
+            self._action_respond_card_duel(actor, action)
+        elif atype == "respond_harvest_pick":
+            self._action_respond_harvest_pick(actor, action)
         elif atype == "respond_self_save":
             self._action_respond_self_save(actor, action)
         elif atype == "respond_lord_reveal":
@@ -2268,6 +2299,7 @@ class GameEngine:
     def _consume_wine_bonus(self, actor: PlayerState) -> int:
         if actor.wine_buff:
             actor.wine_buff = False
+            actor.wine_carried_from_prev_turn = False
             return 1
         return 0
 
@@ -2605,7 +2637,8 @@ class GameEngine:
         self._mark_turn_acted(actor)
         actor.wine_buff = True
         actor.wine_used_this_turn = True
-        self._add_log(f"{actor.seat}号【{actor.name}】饮下【酒】，下次【杀】伤害+1且须2张【闪】抵消（可留至下回合）！")
+        actor.wine_carried_from_prev_turn = False
+        self._add_log(f"{actor.seat}号【{actor.name}】饮下【酒】，下次【杀】伤害+1且须2张【闪】抵消（可留至下回合结束前）！")
         self._add_feed(
             kind="play_wine",
             icon="wine",
@@ -2720,47 +2753,57 @@ class GameEngine:
             self._emit_event("vampire_drain", {"source_seat": actor.seat, "target_seat": target.seat, "healed": healed})
             self._apply_damage(target.seat, 1, source_seat=actor.seat, allow_self_save=True, damage_kind="vampire_drain")
             return
-        if trick_kind == "steal":
+        if trick_kind in ("steal", "dismantle"):
             if target.status not in ("alive", "dying") or not target.hand:
-                self._add_log(f"{chaos_prefix}{actor.seat}号【{actor.name}】对 {target.seat}号使用【顺手牵羊】，但目标没有手牌！")
+                cname = CARDS[trick_kind]["name"]
+                self._add_log(f"{chaos_prefix}{actor.seat}号【{actor.name}】对 {target.seat}号使用【{cname}】，但目标没有手牌！")
                 return
-            if target.seat == actor.seat:
+            if trick_kind == "steal" and target.seat == actor.seat:
                 self._add_log(f"{chaos_prefix}{actor.seat}号【{actor.name}】对自己使用【顺手牵羊】，摸了摸自己手牌。")
                 return
-            stolen_idx = self.rng.randrange(len(target.hand))
-            stolen = target.hand.pop(stolen_idx)
-            actor.hand.append(stolen)
-            self._add_log(f"{chaos_prefix}{actor.seat}号【{actor.name}】对 {target.seat}号【{target.name}】使用【顺手牵羊】，随机偷取了 1 张手牌！")
-            self._add_feed(
-                kind="play_steal",
-                icon="steal",
-                badge=f"{chaos_prefix}顺手牵羊",
-                actor=actor,
-                target=target,
-                detail="获得1张牌",
-                accent="blue",
-            )
-            self._emit_event("card_steal", {"source_seat": actor.seat, "target_seat": target.seat})
-        elif trick_kind == "dismantle":
-            if target.status not in ("alive", "dying") or not target.hand:
-                self._add_log(f"{chaos_prefix}{actor.seat}号【{actor.name}】对 {target.seat}号使用【过河拆桥】，但目标没有手牌！")
+            self.active_prompt = {
+                "type": "pick_target_card",
+                "trick_kind": trick_kind,
+                "actor_seat": actor.seat,
+                "target_seat": target.seat,
+                "target_name": target.name,
+                "target_hand": [dict(c) for c in target.hand],
+                "chaos_shifted": bool(eff.get("chaos_shifted")),
+            }
+            return
+        elif trick_kind == "duel":
+            if target.status != "alive" or actor.status != "alive":
                 return
-            drop_idx = self.rng.randrange(len(target.hand))
-            dropped = target.hand.pop(drop_idx)
-            self._discard_card(dropped)
+            if target.seat == actor.seat:
+                self._add_log(f"{chaos_prefix}{actor.seat}号【{actor.name}】打出的【决斗】因混乱转回自身，决斗取消。")
+                return
+            if self._is_emperor_protected_from(target, actor) or self._is_ghost_void(actor) or self._is_ghost_void(target):
+                self._add_log(f"{chaos_prefix}【决斗】因虚空或御驾护体免疫而失效。")
+                return
             self._add_log(
-                f"{chaos_prefix}{actor.seat}号【{actor.name}】对 {target.seat}号【{target.name}】使用【过河拆桥】，随机弃置了【{CARDS[dropped['type']]['name']}】！"
+                f"{chaos_prefix}{actor.seat}号【{actor.name}】向 {target.seat}号【{target.name}】发起【决斗】！由 {target.seat}号开始轮流打出【杀】（期间禁止使用技能，不吃酒）！"
             )
             self._add_feed(
-                kind="play_dismantle",
-                icon="dismantle",
-                badge=f"{chaos_prefix}过河拆桥",
+                kind="play_duel",
+                icon="duel",
+                badge=f"{chaos_prefix}决斗",
                 actor=actor,
                 target=target,
-                detail="随机弃1牌",
-                accent="orange",
+                detail=f"{target.seat}号先出杀",
+                accent="red",
             )
-            self._emit_event("card_dismantle", {"source_seat": actor.seat, "target_seat": target.seat})
+            self._emit_event("card_duel_start", {"source_seat": actor.seat, "target_seat": target.seat})
+            self.active_prompt = {
+                "type": "card_duel_turn",
+                "source_seat": actor.seat,
+                "target_seat": target.seat,
+                "responder_seat": target.seat,
+                "opponent_seat": actor.seat,
+                "round": 1,
+                "strikes_played": 0,
+                "chaos_shifted": bool(eff.get("chaos_shifted")),
+            }
+            return
         elif trick_kind == "swap_hand":
             if target.status not in ("alive", "dying"):
                 return
@@ -2846,6 +2889,107 @@ class GameEngine:
             self._execute_trick_effect({"trick_kind": "dismantle", "source_seat": actor.seat, "target_seat": target.seat, "chaos_shifted": shifted})
             return
         self.effect_queue.append({"type": "trick_effect", "trick_kind": "dismantle", "source_seat": actor.seat, "target_seat": target.seat, "chaos_shifted": shifted})
+        self._process_queue()
+
+    def _action_play_duel(self, actor: PlayerState, action: Dict[str, Any]) -> None:
+        self._require_can_play_cards(actor)
+        target_seat = int(action.get("target_seat", 0))
+        if target_seat == actor.seat:
+            raise GameError("不能对自己使用【决斗】。")
+        intended = self._player_by_seat(target_seat)
+        self._assert_can_target_by_card(actor, intended, offensive=True)
+        if intended.status != "alive":
+            raise GameError("只能对存活玩家发起【决斗】。")
+
+        card = self._pop_card(actor, str(action.get("card_id", "")), "duel")
+        self._discard_card(card)
+        self._mark_turn_acted(actor)
+
+        target, shifted = self._resolve_chaos_target(actor, target_seat, allow_dying=False)
+        if target.seat == actor.seat:
+            self._execute_trick_effect(
+                {"trick_kind": "duel", "source_seat": actor.seat, "target_seat": target.seat, "chaos_shifted": shifted}
+            )
+            return
+        self.effect_queue.append(
+            {"type": "trick_effect", "trick_kind": "duel", "source_seat": actor.seat, "target_seat": target.seat, "chaos_shifted": shifted}
+        )
+        self._process_queue()
+
+    def _action_play_harvest(self, actor: PlayerState, action: Dict[str, Any]) -> None:
+        self._require_can_play_cards(actor)
+        card = self._pop_card(actor, str(action.get("card_id", "")), "harvest")
+        self._discard_card(card)
+        self._mark_turn_acted(actor)
+
+        alive_count = len([p for p in self.players if p.status == "alive"])
+        pool = self._pop_draw_pile_cards(alive_count)
+        if not pool:
+            self._add_log(f"{actor.seat}号【{actor.name}】打出了【五谷丰登】，但牌堆与弃牌堆均已空，未能亮出牌。")
+            return
+
+        ordered_seats = [actor.seat] + [s for s in self._seats_in_cw_arc(actor.seat, actor.seat) if s != actor.seat]
+        turn_queue = [
+            s
+            for s in ordered_seats
+            if self._player_by_seat(s).status == "alive" and not self._is_ghost_void(self._player_by_seat(s))
+        ]
+        card_names = "、".join(f"【{CARDS[c['type']]['name']}】" for c in pool)
+        self._add_log(f"{actor.seat}号【{actor.name}】打出了【五谷丰登】，亮出 {len(pool)} 张牌：{card_names}！")
+        self._add_feed(
+            kind="play_harvest",
+            icon="harvest",
+            badge=f"五谷丰登 ×{len(pool)}",
+            actor=actor,
+            target_text="全员依次选牌",
+            detail=card_names,
+            accent="gold",
+        )
+        self._emit_event("card_harvest_start", {"source_seat": actor.seat, "pool": [dict(c) for c in pool]})
+
+        self._advance_harvest_picker(
+            {
+                "source_seat": actor.seat,
+                "pool": pool,
+                "picked": [],
+                "remaining_queue": turn_queue,
+            }
+        )
+
+    def _advance_harvest_picker(self, ctx: Dict[str, Any]) -> None:
+        pool = list(ctx.get("pool", []))
+        picked = list(ctx.get("picked", []))
+        remaining_queue = list(ctx.get("remaining_queue", []))
+        while remaining_queue and pool:
+            next_seat = int(remaining_queue.pop(0))
+            p = self._player_by_seat(next_seat)
+            if p.status != "alive" or self._is_ghost_void(p):
+                continue
+            if p.sealed_active:
+                self._add_log(f"【五谷丰登】{p.seat}号【{p.name}】处于【领主】领域压制状态，跳过其选牌轮次。")
+                continue
+            self.active_prompt = {
+                "type": "harvest_pick",
+                "source_seat": ctx["source_seat"],
+                "picker_seat": next_seat,
+                "pool": [dict(c) for c in pool],
+                "picked": [dict(x) for x in picked],
+                "remaining_queue": list(remaining_queue),
+            }
+            return
+
+        leftover_count = len(pool)
+        for c in pool:
+            self._discard_card(c)
+        if leftover_count > 0:
+            self._add_log(f"【五谷丰登】结算完毕，剩余 {leftover_count} 张牌弃入弃牌堆。")
+        else:
+            self._add_log("【五谷丰登】所有亮出的牌均已被挑选完毕！")
+        self.active_prompt = None
+        self._emit_event(
+            "card_harvest_finish",
+            {"source_seat": ctx["source_seat"], "picked": picked, "discarded_count": leftover_count},
+        )
         self._process_queue()
 
     def _action_play_aoe(
@@ -3794,9 +3938,159 @@ class GameEngine:
             self._emit_event("card_nullify", {"seat": actor.seat, "source_seat": source_seat, "trick_kind": trick_kind})
         else:
             self.active_prompt = None
-            self._execute_trick_effect({"trick_kind": trick_kind, "source_seat": source_seat, "target_seat": actor.seat})
+            self._execute_trick_effect(
+                {
+                    "trick_kind": trick_kind,
+                    "source_seat": source_seat,
+                    "target_seat": actor.seat,
+                    "chaos_shifted": bool(prompt.get("chaos_shifted")),
+                }
+            )
 
         self._process_queue()
+
+    def _action_respond_pick_target_card(self, actor: PlayerState, action: Dict[str, Any]) -> None:
+        prompt = self.active_prompt
+        if not prompt or prompt["type"] != "pick_target_card" or prompt["actor_seat"] != actor.seat:
+            raise GameError("当前不需要你挑选目标手牌。")
+
+        target = self._player_by_seat(prompt["target_seat"])
+        trick_kind = prompt["trick_kind"]
+        chaos_prefix = "[混乱] " if prompt.get("chaos_shifted") else ""
+        if target.status not in ("alive", "dying") or not target.hand:
+            self.active_prompt = None
+            self._maybe_finish_discard_phase()
+            self._process_queue()
+            return
+
+        card_id = str(action.get("card_id", ""))
+        chosen = self._pop_card(target, card_id)
+        self.active_prompt = None
+
+        if trick_kind == "steal":
+            actor.hand.append(chosen)
+            self._add_log(
+                f"{chaos_prefix}{actor.seat}号【{actor.name}】对 {target.seat}号【{target.name}】使用【顺手牵羊】，挑选并拿走了 1 张手牌！"
+            )
+            self._add_feed(
+                kind="play_steal",
+                icon="steal",
+                badge=f"{chaos_prefix}顺手牵羊",
+                actor=actor,
+                target=target,
+                detail="选拿1张牌",
+                accent="blue",
+            )
+            self._emit_event("card_steal", {"source_seat": actor.seat, "target_seat": target.seat})
+        else:
+            self._discard_card(chosen)
+            cname = CARDS[chosen["type"]]["name"]
+            self._add_log(
+                f"{chaos_prefix}{actor.seat}号【{actor.name}】对 {target.seat}号【{target.name}】使用【过河拆桥】，弃置了目标的【{cname}】！"
+            )
+            self._add_feed(
+                kind="play_dismantle",
+                icon="dismantle",
+                badge=f"{chaos_prefix}过河拆桥",
+                actor=actor,
+                target=target,
+                detail=f"弃【{cname}】",
+                accent="orange",
+            )
+            self._emit_event("card_dismantle", {"source_seat": actor.seat, "target_seat": target.seat, "card_type": chosen["type"]})
+
+        self._maybe_finish_discard_phase()
+        self._process_queue()
+
+    def _action_respond_card_duel(self, actor: PlayerState, action: Dict[str, Any]) -> None:
+        prompt = self.active_prompt
+        if not prompt or prompt["type"] != "card_duel_turn" or prompt["responder_seat"] != actor.seat:
+            raise GameError("当前不需要你响应【决斗】出杀。")
+
+        use_strike = bool(action.get("use_strike", False))
+        opponent_seat = int(prompt["opponent_seat"])
+        opponent = self._player_by_seat(opponent_seat)
+        strikes_played = int(prompt.get("strikes_played", 0))
+
+        if use_strike:
+            if actor.sealed_active:
+                raise GameError("处于【领主】领域压制状态，无法在【决斗】中打出【杀】！")
+            req_id = action.get("card_id")
+            if req_id:
+                card = self._pop_card(actor, str(req_id), "strike")
+            else:
+                match = next((c for c in actor.hand if c["type"] == "strike"), None)
+                if not match:
+                    raise GameError("手牌中没有【杀】。")
+                card = self._pop_card(actor, match["id"], "strike")
+            self._discard_card(card)
+            strikes_played += 1
+            self._add_log(
+                f"【决斗第 {strikes_played} 击】{actor.seat}号【{actor.name}】打出【杀】，轮到 {opponent.seat}号【{opponent.name}】出【杀】回应！"
+            )
+            self._emit_event("card_duel_strike", {"seat": actor.seat, "next_seat": opponent.seat, "count": strikes_played})
+            self.active_prompt = {
+                "type": "card_duel_turn",
+                "source_seat": prompt["source_seat"],
+                "target_seat": prompt["target_seat"],
+                "responder_seat": opponent.seat,
+                "opponent_seat": actor.seat,
+                "round": int(prompt.get("round", 1)) + 1,
+                "strikes_played": strikes_played,
+                "chaos_shifted": bool(prompt.get("chaos_shifted")),
+            }
+            return
+
+        self.active_prompt = None
+        self._add_log(
+            f"【决斗落败】{actor.seat}号【{actor.name}】选择不出【杀】，受到来自 {opponent.seat}号【{opponent.name}】的 1 点伤害！"
+        )
+        self._add_feed(
+            kind="card_duel_loss",
+            icon="duel",
+            badge="决斗落败 -1♥",
+            actor=opponent,
+            target=actor,
+            detail=f"共出{strikes_played}杀",
+            accent="red",
+        )
+        self._emit_event(
+            "card_duel_resolved",
+            {"winner_seat": opponent.seat, "loser_seat": actor.seat, "strikes_played": strikes_played},
+        )
+        self._apply_damage(actor.seat, 1, source_seat=opponent.seat, allow_self_save=True, damage_kind="card_duel")
+        self._process_queue()
+
+    def _action_respond_harvest_pick(self, actor: PlayerState, action: Dict[str, Any]) -> None:
+        prompt = self.active_prompt
+        if not prompt or prompt["type"] != "harvest_pick" or prompt["picker_seat"] != actor.seat:
+            raise GameError("当前不需要你在【五谷丰登】中选牌。")
+        if actor.sealed_active:
+            raise GameError("处于【领主】领域压制状态，跳过本次选牌。")
+
+        card_id = str(action.get("card_id", ""))
+        pool = [dict(c) for c in prompt.get("pool", [])]
+        picked_idx = next((idx for idx, c in enumerate(pool) if c["id"] == card_id), -1)
+        if picked_idx < 0:
+            raise GameError("所选卡牌已不在【五谷丰登】牌池中。")
+
+        chosen = pool.pop(picked_idx)
+        actor.hand.append(chosen)
+        cname = CARDS[chosen["type"]]["name"]
+        picked = list(prompt.get("picked", []))
+        picked.append({"seat": actor.seat, "name": actor.name, "card": dict(chosen)})
+
+        self._add_log(f"【五谷丰登】{actor.seat}号【{actor.name}】选择了【{cname}】！")
+        self._emit_event("card_harvest_pick", {"seat": actor.seat, "card": dict(chosen)})
+        self.active_prompt = None
+        self._advance_harvest_picker(
+            {
+                "source_seat": prompt["source_seat"],
+                "pool": pool,
+                "picked": picked,
+                "remaining_queue": list(prompt.get("remaining_queue", [])),
+            }
+        )
 
     def _action_respond_lord_reveal(self, actor: PlayerState, action: Dict[str, Any]) -> None:
         prompt = self.active_prompt
@@ -4879,7 +5173,7 @@ class GameEngine:
                 and actor.alchemist_charges < 2
                 and actor.alchemist_recharge_turns == 0
             ):
-                actor.alchemist_recharge_turns = self.settings.alchemist_cooldown_turns
+                actor.alchemist_recharge_turns = self.settings.alchemist_cooldown_turns + 1
 
         self._add_log(
             f"【炼金术】{actor.seat}号【{actor.name}】（{ROLES[actor.role]['name']}）将 {len(removed_cards)} 张手牌炼化为 {len(new_cards)} 张不同类型的随机新牌！"
@@ -5048,7 +5342,7 @@ class GameEngine:
     # Projected state for client rendering
     # ------------------------------------------------------------------
 
-    def _project_prompt(self, viewer_seat: Optional[int]) -> Optional[Dict[str, Any]]:
+    def _project_prompt(self, viewer_seat: Optional[int], include_secrets: bool = False) -> Optional[Dict[str, Any]]:
         if not self.active_prompt:
             return None
         prompt_view = dict(self.active_prompt)
@@ -5059,6 +5353,11 @@ class GameEngine:
             prompt_view["submitted_seats"] = submitted_seats
             prompt_view["own_choice"] = own_choice
             prompt_view.pop("choices", None)
+        elif prompt_view["type"] == "pick_target_card":
+            raw_hand = prompt_view.get("target_hand", [])
+            prompt_view["target_hand_count"] = len(raw_hand)
+            if not include_secrets and viewer_seat != prompt_view.get("actor_seat"):
+                prompt_view["target_hand"] = []
         return prompt_view
 
     def _project_player(
@@ -5249,7 +5548,7 @@ class GameEngine:
                 )
             )
 
-        prompt_view = self._project_prompt(viewer.seat)
+        prompt_view = self._project_prompt(viewer.seat, include_secrets=god_view)
 
         projected_events: List[Dict[str, Any]] = []
         for evt in self.events[-20:]:
@@ -5326,7 +5625,7 @@ class GameEngine:
                 )
             )
 
-        prompt_view = self._project_prompt(None)
+        prompt_view = self._project_prompt(None, include_secrets=effective_god_view)
 
         projected_events: List[Dict[str, Any]] = []
         for evt in self.events[-20:]:

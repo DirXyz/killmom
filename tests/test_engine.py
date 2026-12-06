@@ -204,7 +204,7 @@ class TestGameEngineRules(unittest.TestCase):
         guard.hand = [{"id": "d1", "type": "dodge"}]
         eng.perform_action(killer.player_id, {"type": "skill_killer", "target_seat": guard.seat})
         self.assertTrue(killer.revealed)
-        self.assertEqual(killer.killer_cooldown, 4)
+        self.assertEqual(killer.killer_cooldown, 5)
         self.assertFalse(killer.killer_skill_used)
         self.assertEqual(eng.active_prompt["type"], "dodge")
         eng.perform_action(guard.player_id, {"type": "respond_dodge", "use_dodge": True, "card_id": "d1"})
@@ -250,16 +250,16 @@ class TestGameEngineRules(unittest.TestCase):
         with self.assertRaises(GameError):
             eng.perform_action(assassin.player_id, {"type": "skill_assassin", "target_seat": guard.seat, "guessed_role": "guard"})
 
-        # Correct guess on >1 HP target reveals them & drops them to 1 HP, puts Assassin on 4-turn CD
+        # Correct guess on >1 HP target reveals them & drops them to 1 HP, puts Assassin on 4-turn CD (5 decrements)
         killer.revealed = False
         eng.perform_action(assassin.player_id, {"type": "skill_assassin", "target_seat": killer.seat, "guessed_role": "killer"})
         self.assertTrue(assassin.revealed)
-        self.assertEqual(assassin.assassin_cooldown, 4)
+        self.assertEqual(assassin.assassin_cooldown, 5)
         self.assertTrue(killer.revealed)
         self.assertEqual(killer.hp, 1)
         self.assertEqual(killer.status, "alive")
 
-        # Wrong guess reveals & enters 4-turn CD without hurting Assassin
+        # Wrong guess reveals & enters 4-turn CD (5 decrements) without hurting Assassin
         assassin.assassin_cooldown = 0
         assassin.revealed = False
         assassin.hp = 4
@@ -267,7 +267,7 @@ class TestGameEngineRules(unittest.TestCase):
         mom.revealed = False
         eng.perform_action(assassin.player_id, {"type": "skill_assassin", "target_seat": mom.seat, "guessed_role": "guard"})
         self.assertTrue(assassin.revealed)
-        self.assertEqual(assassin.assassin_cooldown, 4)
+        self.assertEqual(assassin.assassin_cooldown, 5)
         self.assertEqual(assassin.status, "alive")
         self.assertEqual(assassin.hp, 4)
 
@@ -721,7 +721,7 @@ class TestGameEngineRules(unittest.TestCase):
 
         eng.perform_action(lord.player_id, {"type": "skill_lord", "target_seat": guard.seat})
         self.assertTrue(lord.revealed)
-        self.assertEqual(lord.lord_cooldown, 4)
+        self.assertEqual(lord.lord_cooldown, 5)
         self.assertTrue(guard.sealed_active)
 
         # Sealed Guard cannot dodge Strike or self-save with Peach!
@@ -755,12 +755,12 @@ class TestGameEngineRules(unittest.TestCase):
         with self.assertRaises(GameError):
             eng.perform_action(reaper.player_id, {"type": "skill_reaper", "target_seat": guard.seat})
 
-        # Reap 1-HP normal player -> forced dead (bypass self_save), 5-turn CD
+        # Reap 1-HP normal player -> forced dead (bypass self_save), 5-turn CD (6 decrements)
         guard.hp = 1
         guard.hand = [{"id": "p1", "type": "peach"}]
         eng.perform_action(reaper.player_id, {"type": "skill_reaper", "target_seat": guard.seat})
         self.assertTrue(reaper.revealed)
-        self.assertEqual(reaper.reaper_cooldown, 5)
+        self.assertEqual(reaper.reaper_cooldown, 6)
         self.assertEqual(guard.status, "dead")
 
         # Reap 1-HP Undead -> dying state (with undead immortality intact)
@@ -845,10 +845,14 @@ class TestGameEngineRules(unittest.TestCase):
         eng.perform_action(cur.player_id, {"type": "finish_draw"})
         self.assertTrue(cur.wine_buff)
 
-        # Steal 1 card from other, Dismantle 1 card from other
+        # Steal 1 card from other, Dismantle 1 card from other (free pick)
         eng.perform_action(cur.player_id, {"type": "play_steal", "card_id": "st", "target_seat": other.seat})
+        self.assertEqual(eng.active_prompt["type"], "pick_target_card")
+        eng.perform_action(cur.player_id, {"type": "respond_pick_target_card", "card_id": other.hand[0]["id"]})
         self.assertEqual(len(other.hand), 2)
         eng.perform_action(cur.player_id, {"type": "play_dismantle", "card_id": "dm", "target_seat": other.seat})
+        self.assertEqual(eng.active_prompt["type"], "pick_target_card")
+        eng.perform_action(cur.player_id, {"type": "respond_pick_target_card", "card_id": other.hand[0]["id"]})
         self.assertEqual(len(other.hand), 1)
 
         # Crossbow with 3 strikes against 4-HP target (max allowed = 4 - 1 = 3): strike #1 carries +1 wine buff (=2 dmg), 2 & 3 deal 1 each
@@ -1115,7 +1119,7 @@ class TestGameEngineRules(unittest.TestCase):
         self.assertTrue(madman.revealed)
         self.assertEqual(madman.hp, 1)
         self.assertEqual(len(madman.hand), 2)
-        self.assertEqual(madman.madman_cooldown, 1)
+        self.assertEqual(madman.madman_cooldown, 2)
         with self.assertRaises(GameError):
             eng.perform_action(madman.player_id, {"type": "skill_madman"})
 
@@ -1130,7 +1134,7 @@ class TestGameEngineRules(unittest.TestCase):
         eng.perform_action(cactus.player_id, {"type": "respond_dodge", "response_mode": "cactus"})
         self.assertTrue(cactus.revealed)
         self.assertEqual(cactus.hp, 4)
-        self.assertEqual(cactus.cactus_cooldown, 1)
+        self.assertEqual(cactus.cactus_cooldown, 2)
         self.assertEqual(guard.hp, 3)
 
         # Reaper 1-HP execution bypasses Cactus completely
@@ -1283,12 +1287,15 @@ class TestGameEngineRules(unittest.TestCase):
         madman = seat_of(eng, "madman")
         bounty = seat_of(eng, "bounty")
 
-        # 1. Cowboy locks hidden Guard -> Guard reveals -> auto-unlock + 2-turn recovery
+        # 1. Cowboy locks hidden Guard -> Guard reveals -> auto-unlock + 2-turn recovery (3 decrements)
         eng.perform_action(cowboy.player_id, {"type": "skill_cowboy_lock", "target_seat": guard.seat})
         self.assertEqual(cowboy.cowboy_target_seat, guard.seat)
         eng.perform_action(guard.player_id, {"type": "skill_guard", "target_seat": cowboy.seat, "amount": 1})
         self.assertTrue(guard.revealed)
         self.assertIsNone(cowboy.cowboy_target_seat)
+        self.assertEqual(cowboy.cowboy_recover_turns, 3)
+        eng._begin_turn(cowboy.seat)
+        self.assertTrue(cowboy.cowboy_skill_used)
         self.assertEqual(cowboy.cowboy_recover_turns, 2)
         eng._begin_turn(cowboy.seat)
         self.assertTrue(cowboy.cowboy_skill_used)
@@ -1303,7 +1310,8 @@ class TestGameEngineRules(unittest.TestCase):
         knight.revealed = False
         eng.perform_action(detective.player_id, {"type": "skill_detective", "target_seat": knight.seat})
         self.assertIsNone(knight.knight_duel_target_seat)
-        self.assertEqual(knight.knight_recover_turns, 2)
+        self.assertEqual(knight.knight_recover_turns, 3)
+        eng._begin_turn(knight.seat)
         eng._begin_turn(knight.seat)
         eng._begin_turn(knight.seat)
         self.assertFalse(knight.knight_skill_used)
@@ -1318,7 +1326,8 @@ class TestGameEngineRules(unittest.TestCase):
         eng.perform_action(killer.player_id, {"type": "skill_killer", "target_seat": detective.seat})
         self.assertFalse(killer.sealed_pending)
         self.assertFalse(killer.sealed_active)
-        self.assertEqual(lord.lord_recover_turns, 2)
+        self.assertEqual(lord.lord_recover_turns, 3)
+        eng._begin_turn(lord.seat)
         eng._begin_turn(lord.seat)
         eng._begin_turn(lord.seat)
         self.assertFalse(lord.lord_skill_used)
@@ -1489,13 +1498,13 @@ class TestGameEngineRules(unittest.TestCase):
         lord = seat_of(eng, "lord")
         guard.hp = 4
         eng.perform_action(killer.player_id, {"type": "skill_killer", "target_seat": guard.seat})
-        self.assertEqual(killer.killer_cooldown, 4)
-        for _ in range(4):
+        self.assertEqual(killer.killer_cooldown, 5)
+        for _ in range(5):
             eng._begin_turn(killer.seat)
         self.assertEqual(killer.killer_cooldown, 0)
-        # Ready to use a 2nd time after 4 own turns!
+        # Ready to use a 2nd time after 4 cooldown turns (Turn 6)!
         eng.perform_action(killer.player_id, {"type": "skill_killer", "target_seat": guard.seat})
-        self.assertEqual(killer.killer_cooldown, 4)
+        self.assertEqual(killer.killer_cooldown, 5)
 
         # CD=0 -> strictly once per match
         lord.revealed = False
@@ -1617,10 +1626,10 @@ class TestGameEngineRules(unittest.TestCase):
         loyalist.hand = []
         eng.perform_action(doctor.player_id, {"type": "skill_doctor", "target_seat": loyalist.seat})
         self.assertEqual(loyalist.status, "alive")
-        self.assertEqual(loyalist.loyalist_cooldown, 4)
+        self.assertEqual(loyalist.loyalist_cooldown, 5)
         with self.assertRaises(GameError):
             eng.perform_action(loyalist.player_id, {"type": "skill_loyalist"})
-        for _ in range(4):
+        for _ in range(5):
             eng._begin_turn(loyalist.seat)
         self.assertEqual(loyalist.loyalist_cooldown, 0)
         n1, _ = eng._nearest_alive_neighbors(loyalist.seat)
@@ -1717,10 +1726,10 @@ class TestGameEngineRules(unittest.TestCase):
         self.assertEqual(echo.status, "alive")
         self.assertEqual(echo.hp, 1)  # Echo keeps 1 HP on copied loyalist self-bomb!
         self.assertIsNone(echo.echo_copied_role)
-        self.assertEqual(echo.echo_cooldown, 4)
+        self.assertEqual(echo.echo_cooldown, 5)
 
-        # Wait out 4 turns CD, then copy Undead
-        for _ in range(4):
+        # Wait out 4-turn CD (5 decrements), then copy Undead
+        for _ in range(5):
             eng._begin_turn(echo.seat)
         self.assertEqual(echo.echo_cooldown, 0)
         echo.hp = 4
@@ -1748,7 +1757,7 @@ class TestGameEngineRules(unittest.TestCase):
         eng.perform_action(echo.player_id, {"type": "play_peach_revive", "card_id": "echo_p", "target_seat": echo.seat})
         self.assertEqual(echo.status, "alive")
         self.assertIsNone(echo.echo_copied_role)
-        self.assertEqual(echo.echo_cooldown, 4)
+        self.assertEqual(echo.echo_cooldown, 5)
 
     def test_vampire_mark_ticks_1357_overflow_nullify_and_dying_break(self):
         eng = start_playing_engine(
@@ -1768,21 +1777,21 @@ class TestGameEngineRules(unittest.TestCase):
         eng.current_seat = vamp.seat
         eng.sub_phase = "action"
 
-        # Cast at 4 HP -> tgt 3 HP, vamp 5/4 HP (overflow allowed!)
+        # Cast at 4/4 HP -> tgt 3 HP, vamp remains 4/4 (NO overflow!)
         eng.perform_action(vamp.player_id, {"type": "skill_vampire", "target_seat": tgt.seat})
         self.assertEqual(tgt.hp, 3)
-        self.assertEqual(vamp.hp, 5)
+        self.assertEqual(vamp.hp, 4)
         self.assertEqual(vamp.vampire_cooldown, 0)  # CD starts only after mark ends
 
-        # Take 1 damage at 5 HP -> becomes 4 HP (not clamped down prematurely)
+        # Take 1 damage at 4 HP -> becomes 3 HP
         eng._apply_damage(vamp.seat, 1, source_seat=None, allow_self_save=False)
-        self.assertEqual(vamp.hp, 4)
+        self.assertEqual(vamp.hp, 3)
 
         # Turn 1 drain (+1/-1), Turn 2 skip, Turn 3 blocked by nullify, Turn 4 skip, Turn 5 with anti_heal + miracle_heal
         tgt.hp = 4
-        eng._begin_turn(vamp.seat)  # Tick 1: triggers drain -> tgt 3, vamp 5
+        eng._begin_turn(vamp.seat)  # Tick 1: triggers drain -> tgt 3, vamp 4 (capped at max_hp)
         self.assertEqual(tgt.hp, 3)
-        self.assertEqual(vamp.hp, 5)
+        self.assertEqual(vamp.hp, 4)
         eng._begin_turn(vamp.seat)  # Tick 2: no drain
         self.assertEqual(tgt.hp, 3)
 
@@ -1791,26 +1800,27 @@ class TestGameEngineRules(unittest.TestCase):
         self.assertEqual(eng.active_prompt["type"], "nullify_trick")
         eng.perform_action(tgt.player_id, {"type": "respond_nullify_trick", "use_nullify": True})
         self.assertEqual(tgt.hp, 3)
-        self.assertEqual(vamp.hp, 5)
+        self.assertEqual(vamp.hp, 4)
 
         eng._begin_turn(vamp.seat)  # Tick 4: no drain
+        vamp.hp = 3
         vamp.anti_heal_turns = 2
         vamp.miracle_heal_buff = True
-        eng._begin_turn(vamp.seat)  # Tick 5: drains 1 & miracle heals through anti-heal -> vamp 6!
+        eng._begin_turn(vamp.seat)  # Tick 5: drains 1 & miracle heals through anti-heal -> vamp 4 (no overflow)!
         self.assertEqual(tgt.hp, 2)
-        self.assertEqual(vamp.hp, 6)
+        self.assertEqual(vamp.hp, 4)
         self.assertFalse(vamp.miracle_heal_buff)
 
         tgt.hp = 4
         eng._begin_turn(vamp.seat)  # Tick 6
         eng._begin_turn(vamp.seat)  # Tick 7: tgt 3
         self.assertEqual(tgt.hp, 3)
-        eng._begin_turn(vamp.seat)  # Tick 8: mark expires & 5-turn CD starts!
+        eng._begin_turn(vamp.seat)  # Tick 8: mark expires & 5-turn CD starts (6 decrements)!
         self.assertIsNone(vamp.vampire_mark_target_seat)
-        self.assertEqual(vamp.vampire_cooldown, 5)
+        self.assertEqual(vamp.vampire_cooldown, 6)
 
         # Verify dying breaks mark early & starts CD immediately
-        for _ in range(5):
+        for _ in range(6):
             eng._begin_turn(vamp.seat)
         self.assertEqual(vamp.vampire_cooldown, 0)
         tgt.hp = 1
@@ -1819,7 +1829,7 @@ class TestGameEngineRules(unittest.TestCase):
         eng.perform_action(vamp.player_id, {"type": "skill_vampire", "target_seat": tgt.seat})
         self.assertEqual(tgt.status, "dying")
         self.assertIsNone(vamp.vampire_mark_target_seat)
-        self.assertEqual(vamp.vampire_cooldown, 5)
+        self.assertEqual(vamp.vampire_cooldown, 6)
 
     def test_ghost_void_cleanse_locks_immunity_and_no_outgoing_damage(self):
         eng = start_playing_engine(
@@ -1863,10 +1873,10 @@ class TestGameEngineRules(unittest.TestCase):
         self.assertFalse(ghost.chaos_active)
         self.assertFalse(ghost.sealed_active)
         self.assertIsNone(cowboy.cowboy_target_seat)
-        self.assertEqual(cowboy.cowboy_recover_turns, 2)
+        self.assertEqual(cowboy.cowboy_recover_turns, 3)
         self.assertIsNone(knight.knight_duel_target_seat)
-        self.assertEqual(knight.knight_recover_turns, 2)
-        self.assertEqual(lord.lord_recover_turns, 2)
+        self.assertEqual(knight.knight_recover_turns, 3)
+        self.assertEqual(lord.lord_recover_turns, 3)
 
         # Others cannot target Ghost with cards/skills and AOE / Edict skips Ghost
         eng.current_seat = mom.seat
@@ -1899,8 +1909,8 @@ class TestGameEngineRules(unittest.TestCase):
         self.assertEqual(ghost.ghost_cooldown, 0)
         eng._begin_turn(ghost.seat)
         self.assertEqual(ghost.ghost_void_turns, 0)
-        self.assertEqual(ghost.ghost_cooldown, 5)
-        for rem in (4, 3, 2, 1, 0):
+        self.assertEqual(ghost.ghost_cooldown, 6)
+        for rem in (5, 4, 3, 2, 1, 0):
             eng._begin_turn(ghost.seat)
             self.assertEqual(ghost.ghost_cooldown, rem)
 
@@ -1930,7 +1940,7 @@ class TestGameEngineRules(unittest.TestCase):
         self.assertEqual(mom.faction, "mom")
         self.assertEqual(len(succ.hand), before_hand + 1)
         # Reset CD & verify revealed Mom CANNOT be selected
-        for _ in range(4):
+        for _ in range(5):
             eng._begin_turn(succ.seat)
         with self.assertRaises(GameError):
             eng.perform_action(succ.player_id, {"type": "skill_succubus", "target_seat": mom.seat})
@@ -1981,7 +1991,7 @@ class TestGameEngineRules(unittest.TestCase):
         ]
         eng.perform_action(alch.player_id, {"type": "skill_alchemist", "card_ids": ["a1", "a2"]})
         self.assertEqual(alch.alchemist_charges, 1)
-        self.assertEqual(alch.alchemist_recharge_turns, 4)
+        self.assertEqual(alch.alchemist_recharge_turns, 5)
         self.assertEqual(len(alch.hand), 3)
         # New cards transformed from a1/a2 cannot be "strike"!
         converted = [c for c in alch.hand if c["id"] != "a3"]
@@ -1994,8 +2004,8 @@ class TestGameEngineRules(unittest.TestCase):
         eng.sub_phase = "action"
         eng.perform_action(alch.player_id, {"type": "skill_alchemist", "card_ids": ["a3"]})
         self.assertEqual(alch.alchemist_charges, 0)
-        # 4 Alchemist turns later recovers 1 charge
-        for _ in range(4):
+        # 4 cooldown turns (Turn N+5) recovers 1 charge
+        for _ in range(5):
             eng._begin_turn(alch.seat)
         self.assertEqual(alch.alchemist_charges, 1)
 
@@ -2063,8 +2073,8 @@ class TestGameEngineRules(unittest.TestCase):
         eng._begin_turn(bishop.seat)
         self.assertEqual(bishop.bishop_blessing_turns, 0)
         self.assertIsNone(bishop.bishop_effect_target_seat)
-        self.assertEqual(bishop.bishop_cooldown, 3)
-        for rem in (2, 1, 0):
+        self.assertEqual(bishop.bishop_cooldown, 4)
+        for rem in (3, 2, 1, 0):
             eng._begin_turn(bishop.seat)
             self.assertEqual(bishop.bishop_cooldown, rem)
 
@@ -2136,8 +2146,8 @@ class TestGameEngineRules(unittest.TestCase):
         eng._begin_turn(emp.seat)
         self.assertEqual(emp.emperor_ward_turns, 0)
         self.assertIsNone(emp.emperor_ward_target_seat)
-        self.assertEqual(emp.emperor_cooldown, 4)
-        for rem in (3, 2, 1, 0):
+        self.assertEqual(emp.emperor_cooldown, 5)
+        for rem in (4, 3, 2, 1, 0):
             eng._begin_turn(emp.seat)
             self.assertEqual(emp.emperor_cooldown, rem)
 
@@ -2175,7 +2185,7 @@ class TestGameEngineRules(unittest.TestCase):
         self.assertTrue(thief.revealed)
         self.assertEqual(len(guard.hand), 0)
         self.assertEqual(len(thief.hand), 3)
-        self.assertEqual(thief.thief_cooldown, 4)
+        self.assertEqual(thief.thief_cooldown, 5)
         self.assertIn("盗窃", eng.feed[-1]["badge"])
         self.assertEqual(eng.feed[-1]["target_seat"], guard.seat)
 
@@ -2404,7 +2414,7 @@ class TestGameEngineRules(unittest.TestCase):
         self.assertEqual(len(echo.hand), echo_before_hand + 1)
 
         # Reset Echo CD & copy Succubus again -> charm dying Guard into Echo "echo" ("独立阵营")
-        for _ in range(4):
+        for _ in range(5):
             eng_e._begin_turn(echo.seat)
         eng_e.sub_phase = "action"
         eng_e.perform_action(echo.player_id, {"type": "skill_echo", "target_seat": succ_e.seat})
@@ -2594,6 +2604,242 @@ class TestGameEngineRules(unittest.TestCase):
         finally:
             eng_cp.rng.choice = orig_choice
         self.assertIsNone(emp_c.poison_stage)
+
+    def test_v150_cd_wine_steal_dismantle_duel_harvest_vampire(self):
+        # 1. Exact CD rule: CD=1 -> Turn1 use -> Turn2 blocked -> Turn3 usable; CD=2 -> Turn1 use -> Turn2,3 blocked -> Turn4 usable
+        eng_cd = start_playing_engine(
+            RoomSettings(
+                player_count=6,
+                role_pool_mode="custom",
+                enabled_roles=["mom", "cactus", "madman", "killer", "assassin", "demon"],
+                initial_hp=5,
+                skills_anytime=True,
+                madman_cooldown_turns=1,
+                killer_cooldown_turns=2,
+            )
+        )
+        mad = seat_of(eng_cd, "madman")
+        kil = seat_of(eng_cd, "killer")
+        grd_alt = seat_of(eng_cd, "mom")
+
+        # Madman CD=1: Turn 1 use -> Turn 2 blocked -> Turn 3 usable
+        eng_cd._begin_turn(mad.seat)
+        eng_cd.sub_phase = "action"
+        eng_cd.perform_action(mad.player_id, {"type": "skill_madman"})
+        self.assertEqual(mad.madman_cooldown, 2)
+        eng_cd._begin_turn(mad.seat)  # Turn 2
+        eng_cd.sub_phase = "action"
+        self.assertEqual(mad.madman_cooldown, 1)
+        with self.assertRaises(GameError):
+            eng_cd.perform_action(mad.player_id, {"type": "skill_madman"})
+        eng_cd._begin_turn(mad.seat)  # Turn 3
+        eng_cd.sub_phase = "action"
+        self.assertEqual(mad.madman_cooldown, 0)
+        eng_cd.perform_action(mad.player_id, {"type": "skill_madman"})
+
+        # Killer CD=2: Turn 1 use -> Turn 2 & Turn 3 blocked -> Turn 4 usable
+        eng_cd._begin_turn(kil.seat)
+        eng_cd.sub_phase = "action"
+        grd_alt.hand = []
+        eng_cd.perform_action(kil.player_id, {"type": "skill_killer", "target_seat": grd_alt.seat})
+        self.assertEqual(kil.killer_cooldown, 3)
+        eng_cd._begin_turn(kil.seat)  # Turn 2
+        self.assertEqual(kil.killer_cooldown, 2)
+        with self.assertRaises(GameError):
+            eng_cd.perform_action(kil.player_id, {"type": "skill_killer", "target_seat": grd_alt.seat})
+        eng_cd._begin_turn(kil.seat)  # Turn 3
+        self.assertEqual(kil.killer_cooldown, 1)
+        with self.assertRaises(GameError):
+            eng_cd.perform_action(kil.player_id, {"type": "skill_killer", "target_seat": grd_alt.seat})
+        eng_cd._begin_turn(kil.seat)  # Turn 4
+        eng_cd.sub_phase = "action"
+        self.assertEqual(kil.killer_cooldown, 0)
+        eng_cd.perform_action(kil.player_id, {"type": "skill_killer", "target_seat": grd_alt.seat})
+
+        # 2. Wine cross-turn expiration & Turn-2 consume + re-drink 2nd Wine & unlimited self-save
+        eng_w = start_playing_engine(classic_settings(initial_hp=4))
+        p1 = eng_w._player_by_seat(1)
+        p2 = eng_w._player_by_seat(2)
+        p2.hand = []
+        # Scenario A: Drink Turn 1, don't strike, carry to Turn 2, don't strike -> expires at end of Turn 2
+        eng_w._begin_turn(p1.seat)
+        eng_w.sub_phase = "action"
+        p1.hand = [{"id": "w_a", "type": "wine"}]
+        eng_w.perform_action(p1.player_id, {"type": "play_wine", "card_id": "w_a"})
+        self.assertTrue(p1.wine_buff)
+        self.assertFalse(p1.wine_carried_from_prev_turn)
+        eng_w.perform_action(p1.player_id, {"type": "end_turn"})
+        eng_w._begin_turn(p1.seat)
+        self.assertTrue(p1.wine_buff)
+        self.assertTrue(p1.wine_carried_from_prev_turn)
+        self.assertFalse(p1.wine_used_this_turn)
+        eng_w.sub_phase = "action"
+        eng_w.perform_action(p1.player_id, {"type": "end_turn"})
+        self.assertFalse(p1.wine_buff)
+        self.assertFalse(p1.wine_carried_from_prev_turn)
+
+        # Scenario B: Drink Turn 1 -> carry to Turn 2 -> Strike consumes buff -> can STILL drink 2nd Wine on Turn 2!
+        eng_w._begin_turn(p1.seat)
+        eng_w.sub_phase = "action"
+        p1.hand = [
+            {"id": "w1", "type": "wine"},
+            {"id": "w2", "type": "wine"},
+            {"id": "w3", "type": "wine"},
+            {"id": "s1", "type": "strike"},
+        ]
+        eng_w.perform_action(p1.player_id, {"type": "play_wine", "card_id": "w1"})
+        eng_w.perform_action(p1.player_id, {"type": "end_turn"})
+        eng_w._begin_turn(p1.seat)
+        eng_w.sub_phase = "action"
+        p2.hp = 4
+        eng_w.perform_action(p1.player_id, {"type": "play_strike", "card_id": "s1", "target_seat": p2.seat})
+        self.assertEqual(p2.hp, 2)  # carried Wine boosted Strike to 2 dmg!
+        self.assertFalse(p1.wine_buff)
+        # Can drink a 2nd damage Wine on Turn 2!
+        eng_w.perform_action(p1.player_id, {"type": "play_wine", "card_id": "w2"})
+        self.assertTrue(p1.wine_buff)
+        self.assertTrue(p1.wine_used_this_turn)
+        # Cannot drink a 3rd damage Wine on same Turn 2
+        with self.assertRaises(GameError):
+            eng_w.perform_action(p1.player_id, {"type": "play_wine", "card_id": "w3"})
+        # Dying Wine self-save works unlimited times even after using damage Wine this turn
+        p1.hp = 1
+        p1.hand = [{"id": "w_save", "type": "wine"}]
+        eng_w._apply_damage(p1.seat, 1, source_seat=None, allow_self_save=True)
+        self.assertEqual(eng_w.active_prompt["type"], "self_save")
+        eng_w.perform_action(p1.player_id, {"type": "respond_self_save", "use_peach": True, "card_id": "w_save"})
+        self.assertEqual(p1.status, "alive")
+        self.assertEqual(p1.hp, 1)
+
+        # 3. Steal & Dismantle interactive hand reveal privacy & exact choice
+        eng_sd = start_playing_engine(classic_settings(initial_hp=4))
+        a = eng_sd._player_by_seat(1)
+        b = eng_sd._player_by_seat(2)
+        c = eng_sd._player_by_seat(3)
+        eng_sd._begin_turn(a.seat)
+        eng_sd.sub_phase = "action"
+        a.hand = [{"id": "st1", "type": "steal"}, {"id": "dm1", "type": "dismantle"}]
+        b.hand = [{"id": "bh1", "type": "peach"}, {"id": "bh2", "type": "dodge"}, {"id": "bh3", "type": "slash"}]
+        eng_sd.perform_action(a.player_id, {"type": "play_steal", "card_id": "st1", "target_seat": b.seat})
+        self.assertEqual(eng_sd.active_prompt["type"], "pick_target_card")
+        # Privacy check: A sees full target_hand, B & C & non-god spectator see []
+        a_prompt = eng_sd.get_state_for(a.player_id)["active_prompt"]
+        b_prompt = eng_sd.get_state_for(b.player_id)["active_prompt"]
+        c_prompt = eng_sd.get_state_for(c.player_id)["active_prompt"]
+        spec_prompt = eng_sd.get_state_for_spectator(god_view=False)["active_prompt"]
+        self.assertEqual([x["id"] for x in a_prompt["target_hand"]], ["bh1", "bh2", "bh3"])
+        self.assertEqual(b_prompt["target_hand"], [])
+        self.assertEqual(c_prompt["target_hand"], [])
+        self.assertEqual(spec_prompt["target_hand"], [])
+        # Actor steals bh3 (slash) specifically!
+        eng_sd.perform_action(a.player_id, {"type": "respond_pick_target_card", "card_id": "bh3"})
+        self.assertIn("bh3", [x["id"] for x in a.hand])
+        self.assertNotIn("bh3", [x["id"] for x in b.hand])
+        # Now dismantle bh1 (peach) specifically!
+        eng_sd.perform_action(a.player_id, {"type": "play_dismantle", "card_id": "dm1", "target_seat": b.seat})
+        eng_sd.perform_action(a.player_id, {"type": "respond_pick_target_card", "card_id": "bh1"})
+        self.assertEqual([x["id"] for x in b.hand], ["bh2"])
+        self.assertEqual(eng_sd.discard_pile[-1]["id"], "bh1")
+
+        # 4. Duel card: Nullify check, alternating Strikes, no wine buff, no skills (Cactus/Nullify blocked on damage)
+        eng_d = start_playing_engine(
+            RoomSettings(
+                player_count=6,
+                role_pool_mode="custom",
+                enabled_roles=["mom", "cactus", "guard", "killer", "assassin", "demon"],
+                initial_hp=4,
+                skills_anytime=True,
+            )
+        )
+        src = seat_of(eng_d, "mom")
+        cac = seat_of(eng_d, "cactus")
+        grd_d = seat_of(eng_d, "guard")
+        eng_d._begin_turn(src.seat)
+        eng_d.sub_phase = "action"
+        src.wine_buff = True  # Must NOT boost duel damage!
+        src.hand = [
+            {"id": "d_card1", "type": "duel"},
+            {"id": "d_card2", "type": "duel"},
+            {"id": "src_st", "type": "strike"},
+        ]
+        cac.hand = [
+            {"id": "cac_null", "type": "nullify"},
+            {"id": "cac_st", "type": "strike"},
+        ]
+        # Duel #1 cancelled by Nullify
+        eng_d.perform_action(src.player_id, {"type": "play_duel", "card_id": "d_card1", "target_seat": cac.seat})
+        self.assertEqual(eng_d.active_prompt["type"], "nullify_trick")
+        eng_d.perform_action(cac.player_id, {"type": "respond_nullify_trick", "use_nullify": True})
+        self.assertIsNone(eng_d.active_prompt)
+        self.assertEqual(cac.hp, 4)
+
+        # Duel #2: Cactus refuses Nullify -> Cactus starts -> strikes once -> Src strikes -> Cactus passes (0 strikes) -> takes 1 direct dmg (NO Cactus reflect!)
+        eng_d.perform_action(src.player_id, {"type": "play_duel", "card_id": "d_card2", "target_seat": cac.seat})
+        self.assertEqual(eng_d.active_prompt["type"], "card_duel_turn")
+        self.assertEqual(eng_d.active_prompt["responder_seat"], cac.seat)
+        # During Duel, nobody can activate skills
+        with self.assertRaises(GameError):
+            eng_d.perform_action(grd_d.player_id, {"type": "skill_guard", "target_seat": src.seat, "amount": 1})
+        eng_d.perform_action(cac.player_id, {"type": "respond_card_duel", "use_strike": True, "card_id": "cac_st"})
+        self.assertEqual(eng_d.active_prompt["responder_seat"], src.seat)
+        eng_d.perform_action(src.player_id, {"type": "respond_card_duel", "use_strike": True, "card_id": "src_st"})
+        self.assertEqual(eng_d.active_prompt["responder_seat"], cac.seat)
+        eng_d.perform_action(cac.player_id, {"type": "respond_card_duel", "use_strike": False})
+        self.assertIsNone(eng_d.active_prompt)
+        self.assertEqual(cac.hp, 3)  # Took 1 direct damage, Wine did NOT add +1!
+        self.assertEqual(src.hp, 4)  # Cactus could NOT reflect!
+        self.assertTrue(src.wine_buff)  # Wine was NOT consumed by Duel!
+
+        # 5. Harvest card: Ghost Void skipped, Lord sealed_active skipped, Knight duel allowed, not nullifiable, leftovers discarded
+        eng_h = start_playing_engine(
+            RoomSettings(
+                player_count=6,
+                role_pool_mode="custom",
+                enabled_roles=["mom", "knight", "ghost", "lord", "killer", "demon"],
+                initial_hp=4,
+                skills_anytime=True,
+            )
+        )
+        mom_h = seat_of(eng_h, "mom")
+        kni_h = seat_of(eng_h, "knight")
+        gho_h = seat_of(eng_h, "ghost")
+        kil_h = seat_of(eng_h, "killer")
+        for p in eng_h.players:
+            p.hand = []
+        # Ghost enters Void, Knight duels Mom, Killer is sealed
+        eng_h._begin_turn(gho_h.seat)
+        eng_h.sub_phase = "action"
+        eng_h.perform_action(gho_h.player_id, {"type": "skill_ghost"})
+        eng_h.perform_action(kni_h.player_id, {"type": "skill_knight", "target_seat": mom_h.seat})
+        kil_h.sealed_active = True
+
+        # Mom plays Harvest while locked in Knight duel! Other target holds Nullify (must NOT trigger nullify)
+        eng_h.current_seat = mom_h.seat
+        eng_h.sub_phase = "action"
+        mom_h.hand = [{"id": "harv1", "type": "harvest"}]
+        kni_h.hand = [{"id": "k_null", "type": "nullify"}]
+        eng_h.draw_pile = [
+            {"id": f"hv_{i}", "type": "peach" if i == 5 else "strike"}
+            for i in range(6)
+        ]
+        discard_before = len(eng_h.discard_pile)
+        eng_h.perform_action(mom_h.player_id, {"type": "play_harvest", "card_id": "harv1"})
+        self.assertEqual(eng_h.active_prompt["type"], "harvest_pick")
+        self.assertEqual(len(eng_h.active_prompt["pool"]), 6)  # 6 alive players
+        seen_pickers = []
+        while eng_h.active_prompt and eng_h.active_prompt["type"] == "harvest_pick":
+            pk_seat = eng_h.active_prompt["picker_seat"]
+            seen_pickers.append(pk_seat)
+            pk = eng_h._player_by_seat(pk_seat)
+            first_cid = eng_h.active_prompt["pool"][0]["id"]
+            eng_h.perform_action(pk.player_id, {"type": "respond_harvest_pick", "card_id": first_cid})
+        # Ghost in Void & Lord-sealed Killer skipped; remaining 4 picked; 2 leftover cards discarded!
+        self.assertNotIn(gho_h.seat, seen_pickers)
+        self.assertNotIn(kil_h.seat, seen_pickers)
+        self.assertEqual(len(seen_pickers), 4)
+        self.assertIsNone(eng_h.active_prompt)
+        # discard pile increased by 1 (harvest itself) + 2 leftovers = +3
+        self.assertEqual(len(eng_h.discard_pile), discard_before + 3)
 
 
 if __name__ == "__main__":

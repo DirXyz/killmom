@@ -1,4 +1,4 @@
-"""Core constants, 25 role definitions, 21 card types, and configurable room settings."""
+"""Core constants, 25 role definitions, 23 card types, and configurable room settings."""
 
 from dataclasses import dataclass, field
 from typing import Any, Dict, List
@@ -170,7 +170,7 @@ ROLES: Dict[str, Dict[str, str]] = {
         "faction": "killer",
         "faction_name": "杀手阵营",
         "skill_name": "猩红注入",
-        "description": "指定存活玩家打上标记并立即吸取1血（可溢出）：之后吸血鬼第1、3、5、7回合开始再吸取1血（可被无懈可击抵消）；任意一方濒死或满8回合解除标记并开始转5回合CD（可调，0为一次性）。",
+        "description": "指定存活玩家打上标记并立即吸取1血（不超过自身血量上限）：之后吸血鬼第1、3、5、7回合开始再吸取1血（可被无懈可击抵消）；任意一方濒死或满8回合解除标记并开始转5回合CD（可调，0为一次性）。",
     },
     "ghost": {
         "id": "ghost",
@@ -299,7 +299,7 @@ CARDS: Dict[str, Dict[str, str]] = {
     "wine": {
         "id": "wine",
         "name": "酒",
-        "description": "出牌阶段饮用，仅强化下一次【杀】（或诸葛连弩首张【杀】），使其伤害+1且须打出2张【闪】方可躲避（可保留至下回合，不强化斩或技能）；或濒死瞬间仅用于自己自救回1血。",
+        "description": "每回合限1次主动饮用加伤害：仅强化下一次【杀】（或连弩首张【杀】）使其伤害+1且须2张【闪】；若当回合未出杀可保留到下回合，并在用杀后或下回合结束时失效；濒死自救回1血无次数限制。",
     },
     "crossbow": {
         "id": "crossbow",
@@ -309,12 +309,12 @@ CARDS: Dict[str, Dict[str, str]] = {
     "steal": {
         "id": "steal",
         "name": "顺手牵羊",
-        "description": "对任意一名有手牌的存活或濒死玩家使用，随机偷取其1张手牌加入自己手牌（不消耗攻击次数）。",
+        "description": "对任意一名有手牌的存活或濒死玩家使用，检视对方全部手牌并自由挑选其中1张加入自己手牌（可被【无懈可击】抵消，不消耗攻击次数）。",
     },
     "dismantle": {
         "id": "dismantle",
         "name": "过河拆桥",
-        "description": "对任意一名有手牌的存活或濒死玩家使用，使其随机弃置1张手牌（不消耗攻击次数）。",
+        "description": "对任意一名有手牌的存活或濒死玩家使用，检视对方全部手牌并自由挑选其中1张弃置（可被【无懈可击】抵消，不消耗攻击次数）。",
     },
     "savage_assault": {
         "id": "savage_assault",
@@ -329,7 +329,7 @@ CARDS: Dict[str, Dict[str, str]] = {
     "nullify": {
         "id": "nullify",
         "name": "无懈可击",
-        "description": "对他人打出的伤害卡牌（杀、斩、连弩、南蛮、万箭）或指定/干扰锦囊（顺手、拆桥、偷梁、禁疗、天子敕令禁疗项）打出，抵消对自己的效果（不可抵消角色技能、毒药与混沌）。",
+        "description": "对他人打出的伤害卡牌（杀、斩、连弩、南蛮、万箭）或指定/干扰锦囊（决斗、顺手、拆桥、偷梁、禁疗、天子敕令禁疗项）打出，抵消对自己的效果（不可抵消角色技能、五谷丰登、毒药与混沌）。",
     },
     "ex_nihilo": {
         "id": "ex_nihilo",
@@ -381,6 +381,16 @@ CARDS: Dict[str, Dict[str, str]] = {
         "name": "混沌",
         "description": "秘密使一名存活玩家陷入混沌（不公布且目标不知情）：出牌目标全随机（可能误伤自己）、出闪仅30%成功、濒死仅50%自救，任意触发1次后解除。",
     },
+    "duel": {
+        "id": "duel",
+        "name": "决斗",
+        "description": "选择一名存活玩家发起锦囊决斗（可用【无懈可击】抵消）：从目标开始双方轮流打出【杀】（进弃牌堆，不吃酒加成，期间所有人不能放技能），先无杀或弃打的一方受另一方 1 点伤害。",
+    },
+    "harvest": {
+        "id": "harvest",
+        "name": "五谷丰登",
+        "description": "全局不可无懈可击：从牌堆亮出与参与存活玩家（跳过虚空幽灵）等量的牌，从出牌者开始顺时针依次挑选 1 张加入手牌（全员可见选牌结果，领主压制跳过选牌）。",
+    },
 }
 
 CARD_TYPES = [
@@ -405,6 +415,8 @@ CARD_TYPES = [
     "poison",
     "peach_garden",
     "chaos",
+    "duel",
+    "harvest",
 ]
 RPS_CHOICES = ["rock", "paper", "scissors"]
 
@@ -453,6 +465,8 @@ DEFAULT_DECK_WEIGHTS = {
     "poison": 5,
     "peach_garden": 4,
     "chaos": 5,
+    "duel": 4,
+    "harvest": 4,
 }
 
 

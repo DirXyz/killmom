@@ -16,7 +16,7 @@
     <div class="connect-shell">
       <div class="connect-topbar">
         <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-          <span id="app-version-pill" class="pill">版本 v1.4.4 · PC端</span>
+          <span id="app-version-pill" class="pill">版本 v1.5.0 · PC端</span>
           <button id="btn-nameplate-edit" class="btn btn-sm nameplate-pill" title="点击直接改名">
             🏷️ <span id="nameplate-text">未起名 · 点这里报上大名</span>
           </button>
@@ -377,7 +377,7 @@
             </div>
 
             <div class="setting-item full" id="rule-sec-weights">
-              <label>牌堆张数比例设置（21种牌 · 摸空自动洗弃牌堆）</label>
+              <label>牌堆张数比例设置（23种牌 · 摸空自动洗弃牌堆）</label>
               <div class="weights-grid">
                 <div><span>杀</span><input type="number" data-weight="strike" min="0" max="60" value="24" /></div>
                 <div><span>闪</span><input type="number" data-weight="dodge" min="0" max="60" value="14" /></div>
@@ -400,6 +400,8 @@
                 <div><span>毒药</span><input type="number" data-weight="poison" min="0" max="60" value="5" /></div>
                 <div><span>桃园</span><input type="number" data-weight="peach_garden" min="0" max="60" value="4" /></div>
                 <div><span>混沌</span><input type="number" data-weight="chaos" min="0" max="60" value="5" /></div>
+                <div><span>决斗</span><input type="number" data-weight="duel" min="0" max="60" value="4" /></div>
+                <div><span>五谷</span><input type="number" data-weight="harvest" min="0" max="60" value="4" /></div>
               </div>
             </div>
           </div>
@@ -607,7 +609,7 @@
           <div class="setting-row-block setting-inline-card">
             <div>
               <strong style="font-size:14px;">版本信息与热更新</strong>
-              <div style="font-size:12px;color:var(--ink-muted);" id="set-version-info">当前 v1.4.2</div>
+              <div style="font-size:12px;color:var(--ink-muted);" id="set-version-info">当前 v1.5.0</div>
             </div>
             <button id="btn-set-check-update" class="btn btn-sm btn-gold">去瞄一眼新版</button>
           </div>
@@ -790,7 +792,7 @@
       <h3>去 GitHub 瞄一眼新版</h3>
       <div id="upd-status-box" class="upd-status-box">
         <div class="upd-ver-row">
-          <span>当前版本：<strong id="upd-cur-ver">v1.4.2</strong></span>
+          <span>当前版本：<strong id="upd-cur-ver">v1.5.0</strong></span>
           <span>最新版本：<strong id="upd-latest-ver">还没看</strong></span>
         </div>
         <div id="upd-message" class="upd-message">点下面“再查一次”，去 GitHub Releases 看看有没有更新包。</div>

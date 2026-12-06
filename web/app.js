@@ -1367,6 +1367,27 @@ function processNewEvents(events) {
       spawnSeatPlayedCard(evt.source_seat, "dismantle");
       triggerSeatJuice(evt.source_seat, "juice-bounce");
       spawnFloatText(evt.target_seat, "被拆牌!", "#fb923c");
+    } else if (evt.type === "card_duel_start") {
+      spawnSeatPlayedCard(evt.source_seat, "duel");
+      triggerCameraPunch(true);
+      triggerSeatJuice(evt.source_seat, "juice-bounce");
+      showCutIn(getCardSvg("duel"), "锦囊 · 决斗", `${seatName(evt.source_seat)} 挑战 ${seatName(evt.target_seat)}！`, "#be123c");
+    } else if (evt.type === "card_duel_strike") {
+      spawnSeatPlayedCard(evt.seat, "strike");
+      triggerSeatJuice(evt.seat, "juice-bounce");
+      spawnFloatText(evt.seat, `决斗杀 #${evt.count}`, "#ff4d4f");
+    } else if (evt.type === "card_duel_resolved") {
+      triggerCameraPunch(false);
+      triggerSeatJuice(evt.winner_seat, "juice-bounce");
+      spawnFloatText(evt.winner_seat, "决斗胜!", "#2ed573");
+    } else if (evt.type === "card_harvest_start") {
+      spawnSeatPlayedCard(evt.source_seat, "harvest");
+      triggerSeatJuice(evt.source_seat, "juice-bounce");
+      showCutIn(getCardSvg("harvest"), "锦囊 · 五谷丰登", `${seatName(evt.source_seat)} 亮出 ${(evt.pool || []).length} 张牌全员选牌！`, "#ca8a04");
+    } else if (evt.type === "card_harvest_pick") {
+      triggerSeatJuice(evt.seat, "juice-bounce");
+      const cname = CARD_META[evt.card?.type]?.name || "牌";
+      spawnFloatText(evt.seat, `拿【${cname}】`, "#ca8a04");
     } else if (evt.type === "card_savage_assault") {
       spawnSeatPlayedCard(evt.source_seat, "savage_assault");
       triggerCameraPunch(true);
@@ -2458,12 +2479,12 @@ function isSeatTargetable(p) {
   const blockedEmperor = Boolean(
     me?.blocked_by_emperor_seat &&
     me.blocked_by_emperor_seat === p.seat &&
-    (kind.startsWith("skill_") || ["card_strike", "card_slash", "card_crossbow", "card_poison", "card_chaos"].includes(kind))
+    (kind.startsWith("skill_") || ["card_strike", "card_slash", "card_crossbow", "card_poison", "card_chaos", "card_duel"].includes(kind))
   );
   if (blockedEmperor) {
     return false;
   }
-  if ((kind === "card_strike" || kind === "card_slash" || kind === "card_crossbow" || kind === "card_poison" || kind === "card_chaos") && me?.ghost_void_turns > 0) {
+  if ((kind === "card_strike" || kind === "card_slash" || kind === "card_crossbow" || kind === "card_poison" || kind === "card_chaos" || kind === "card_duel") && me?.ghost_void_turns > 0) {
     return false;
   }
   if ((kind === "card_strike" || kind === "card_crossbow") && me?.wine_buff) {
@@ -2499,6 +2520,9 @@ function isSeatTargetable(p) {
   }
   if (kind === "card_steal" || kind === "card_dismantle") {
     return p.seat !== g.my_seat && (p.status === "alive" || p.status === "dying") && p.hand_count > 0;
+  }
+  if (kind === "card_duel") {
+    return p.seat !== g.my_seat && p.status === "alive";
   }
   if (kind === "card_swap_hand") {
     return p.seat !== g.my_seat && (p.status === "alive" || p.status === "dying");
@@ -2577,6 +2601,8 @@ function handleSeatClick(seat) {
     sendGameAction({ type: "play_steal", card_id: tm.cardId, target_seat: seat });
   } else if (tm.kind === "card_dismantle") {
     sendGameAction({ type: "play_dismantle", card_id: tm.cardId, target_seat: seat });
+  } else if (tm.kind === "card_duel") {
+    sendGameAction({ type: "play_duel", card_id: tm.cardId, target_seat: seat });
   } else if (tm.kind === "card_swap_hand") {
     sendGameAction({ type: "play_swap_hand", card_id: tm.cardId, target_seat: seat });
   } else if (tm.kind === "card_miracle_heal") {
@@ -2968,6 +2994,12 @@ function isCardUsable(card, me, g, isMyAction, isMyDiscard) {
     return allowedOthers.some(
       (p) => (p.status === "alive" || p.status === "dying") && p.hand_count > 0
     );
+  }
+  if (card.type === "duel") {
+    return me.ghost_void_turns === 0 && nonEmperorOthers.some((p) => p.status === "alive");
+  }
+  if (card.type === "harvest") {
+    return true;
   }
   if (card.type === "swap_hand") {
     return allowedOthers.some((p) => p.status === "alive" || p.status === "dying");
@@ -3540,8 +3572,9 @@ function renderBottomHud(me) {
       card_strike: "点谁就砍谁一【杀】！",
       card_slash: "挑个人猛【斩】（也能砍濒死亡灵）",
       card_crossbow: "架起【诸葛连弩】，点个倒霉蛋！",
-      card_steal: "手痒了！点一个有牌的人顺一张",
-      card_dismantle: "拆家咯！点一个有牌的人拆一张",
+      card_steal: "手痒了！点一个有牌的人亮牌顺一张",
+      card_dismantle: "拆家咯！点一个有牌的人亮牌拆一张",
+      card_duel: "发起【决斗】！点一名存活玩家（对方先出杀）",
       card_swap_hand: "偷梁换柱！点一个玩家互换手牌",
       card_miracle_heal: "妙手回春！点一名玩家挂上回春",
       card_anti_heal: "禁疗！点一名玩家封住回血",
@@ -3574,6 +3607,12 @@ function renderBottomHud(me) {
       targetText.textContent = "被【领主】镇住了：这轮不能摸不能出，直接点“过”吧";
     } else if (me.cowboy_target_seat && g.phase === "playing" && g.current_seat === me.seat) {
       targetText.textContent = `【午时已到】架枪蓄力中（当前 ${me.cowboy_charge} 伤）：随时能开枪！`;
+    } else if (g.active_prompt?.type === "harvest_pick" && g.active_prompt.picker_seat !== me.seat) {
+      const remNames = (g.active_prompt.pool || []).map((c) => CARD_META[c.type]?.name || c.type).join("、");
+      const pickedNames = (g.active_prompt.picked || []).map((x) => `${x.seat}号拿[${CARD_META[x.card?.type]?.name || x.card?.type}]`).join(" ");
+      targetText.textContent = `【五谷丰登】等待 ${g.active_prompt.picker_seat}号 选牌｜剩余：${remNames || "无"}${pickedNames ? `｜已选：${pickedNames}` : ""}`;
+    } else if (g.active_prompt?.type === "card_duel_turn" && g.active_prompt.responder_seat !== me.seat) {
+      targetText.textContent = `【决斗】等待 ${g.active_prompt.responder_seat}号 出【杀】（已拼 ${g.active_prompt.strikes_played || 0} 杀）…`;
     } else if (g.phase === "playing" && g.current_seat === me.seat) {
       targetText.textContent =
         g.sub_phase === "draw"
@@ -3808,6 +3847,10 @@ function onCardClick(card, isMyDiscard) {
     sendGameAction({ type: "play_ex_nihilo", card_id: card.id });
     return;
   }
+  if (card.type === "harvest") {
+    sendGameAction({ type: "play_harvest", card_id: card.id });
+    return;
+  }
   if (card.type === "purify") {
     state.targetMode = { kind: "card_purify", cardId: card.id };
     renderGame();
@@ -3846,6 +3889,9 @@ function onCardClick(card, isMyDiscard) {
     renderGame();
   } else if (card.type === "dismantle") {
     state.targetMode = { kind: "card_dismantle", cardId: card.id };
+    renderGame();
+  } else if (card.type === "duel") {
+    state.targetMode = { kind: "card_duel", cardId: card.id };
     renderGame();
   } else if (card.type === "swap_hand") {
     state.targetMode = { kind: "card_swap_hand", cardId: card.id };
@@ -4403,6 +4449,77 @@ function renderPromptModal(me) {
     `;
     $("m-nt-no").onclick = () => sendGameAction({ type: "respond_nullify_trick", use_nullify: false });
     $("m-nt-yes").onclick = () => sendGameAction({ type: "respond_nullify_trick", use_nullify: true });
+    return;
+  }
+
+  if (p.type === "pick_target_card" && p.actor_seat === me.seat) {
+    modal.classList.remove("hidden");
+    const hand = p.target_hand || [];
+    const isSteal = p.trick_kind === "steal";
+    const cardsHtml = hand
+      .map((c) => {
+        const cm = CARD_META[c.type] || { name: c.type };
+        return `<button type="button" class="alchemy-pick-btn" data-pick-target-card="${c.id}">${getCardSvg(c.type)}<span>${esc(cm.name)}</span></button>`;
+      })
+      .join("");
+    box.innerHTML = `
+      <h3>${isSteal ? "顺手牵羊 · 挑选拿走 1 张牌" : "过河拆桥 · 挑选弃置 1 张牌"}</h3>
+      <p>目标：<strong>${p.target_seat}号 ${esc(p.target_name || "")}</strong>（全部真实手牌共 ${hand.length} 张，点击立即${isSteal ? "收入手牌" : "丢进弃牌堆"}）：</p>
+      <div class="alchemy-card-grid">${cardsHtml}</div>
+    `;
+    box.querySelectorAll("[data-pick-target-card]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        sendGameAction({ type: "respond_pick_target_card", card_id: btn.getAttribute("data-pick-target-card") });
+      });
+    });
+    return;
+  }
+
+  if (p.type === "card_duel_turn" && p.responder_seat === me.seat) {
+    modal.classList.remove("hidden");
+    const hasStrike = !me.sealed_active && (me.hand || []).some((c) => c.type === "strike");
+    const strikeBtn = hasStrike
+      ? `<button id="m-cduel-yes" class="btn btn-success">打出【杀】！</button>`
+      : "";
+    box.innerHTML = `
+      <h3>决斗交锋 · 第 ${p.round || 1} 轮</h3>
+      <p>对手 ${p.opponent_seat}号 正在与你进行【决斗】（已拼 ${p.strikes_played || 0} 杀）。期间全员禁止放技能、打出的【杀】不吃【酒】。轮到你出【杀】，否则直接受到 1 点伤害！</p>
+      <div class="modal-actions">
+        <button id="m-cduel-no" class="btn btn-danger">${hasStrike ? "不出杀，认输 (-1血)" : "无杀可用，认输 (-1血)"}</button>
+        ${strikeBtn}
+      </div>
+    `;
+    $("m-cduel-no").onclick = () => sendGameAction({ type: "respond_card_duel", use_strike: false });
+    if (hasStrike) {
+      $("m-cduel-yes").onclick = () => sendGameAction({ type: "respond_card_duel", use_strike: true });
+    }
+    return;
+  }
+
+  if (p.type === "harvest_pick" && p.picker_seat === me.seat) {
+    modal.classList.remove("hidden");
+    const pool = p.pool || [];
+    const picked = p.picked || [];
+    const pickedHtml = picked.length
+      ? `<p style="font-size:12px;color:var(--ink-muted);">已挑选：${picked.map((x) => `${x.seat}号→【${esc(CARD_META[x.card?.type]?.name || x.card?.type || "")}】`).join(" · ")}</p>`
+      : "";
+    const cardsHtml = pool
+      .map((c) => {
+        const cm = CARD_META[c.type] || { name: c.type };
+        return `<button type="button" class="alchemy-pick-btn" data-harvest-card="${c.id}">${getCardSvg(c.type)}<span>${esc(cm.name)}</span></button>`;
+      })
+      .join("");
+    box.innerHTML = `
+      <h3>五谷丰登 · 到你选牌！</h3>
+      <p>${p.source_seat}号 打出了【五谷丰登】，请从以下亮出的剩余牌中挑选 1 张加入手牌：</p>
+      ${pickedHtml}
+      <div class="alchemy-card-grid">${cardsHtml}</div>
+    `;
+    box.querySelectorAll("[data-harvest-card]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        sendGameAction({ type: "respond_harvest_pick", card_id: btn.getAttribute("data-harvest-card") });
+      });
+    });
     return;
   }
 

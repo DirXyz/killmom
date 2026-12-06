@@ -1095,6 +1095,9 @@ class RoomServer:
                 "type": self.engine.active_prompt.get("type"),
                 "target": self.engine.active_prompt.get("target_seat"),
                 "actor": self.engine.active_prompt.get("actor_seat"),
+                "responder": self.engine.active_prompt.get("responder_seat"),
+                "picker": self.engine.active_prompt.get("picker_seat"),
+                "strikes": self.engine.active_prompt.get("strikes_played"),
                 "round": self.engine.active_prompt.get("round"),
             },
             sort_keys=True,
@@ -1124,6 +1127,19 @@ class RoomServer:
             elif ptype == "nullify_trick":
                 t = self.engine._player_by_seat(p["target_seat"])
                 self.engine.perform_action(t.player_id, {"type": "respond_nullify_trick", "use_nullify": False})
+            elif ptype == "pick_target_card":
+                a = self.engine._player_by_seat(p["actor_seat"])
+                hand = p.get("target_hand") or []
+                cid = hand[0]["id"] if hand else ""
+                self.engine.perform_action(a.player_id, {"type": "respond_pick_target_card", "card_id": cid})
+            elif ptype == "card_duel_turn":
+                r = self.engine._player_by_seat(p["responder_seat"])
+                self.engine.perform_action(r.player_id, {"type": "respond_card_duel", "use_strike": False})
+            elif ptype == "harvest_pick":
+                pk = self.engine._player_by_seat(p["picker_seat"])
+                pool = p.get("pool") or []
+                cid = pool[0]["id"] if pool else ""
+                self.engine.perform_action(pk.player_id, {"type": "respond_harvest_pick", "card_id": cid})
             elif ptype == "self_save":
                 t = self.engine._player_by_seat(p["target_seat"])
                 self.engine.perform_action(t.player_id, {"type": "respond_self_save", "use_peach": False})
