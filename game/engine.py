@@ -1,4 +1,4 @@
-"""Authoritative N-player (4~15) card & social-deduction game engine supporting 17 roles & 21 cards."""
+"""Authoritative N-player (4~15) card & social-deduction game engine supporting 25 roles & 21 cards."""
 
 from __future__ import annotations
 
@@ -40,13 +40,17 @@ class PlayerState:
     peeked_target: Optional[int] = None
     peeked_by: List[int] = field(default_factory=list)
     killer_skill_used: bool = False
-    lord_reveals_used: int = 0  # Assassin (刺客) dying reveal counter
-    lord_skill_used: bool = False  # New Lord (领主) seal skill
+    killer_cooldown: int = 0
+    lord_reveals_used: int = 0  # legacy field kept unused
+    lord_skill_used: bool = False  # Lord (领主) seal skill
+    lord_cooldown: int = 0
     sealed_active: bool = False
     sealed_pending: bool = False
     undead_dying_rounds_elapsed: int = 0
     undead_immortal_revealed: bool = False
+    cactus_skill_used: bool = False
     cactus_cooldown: int = 0
+    madman_skill_used: bool = False
     madman_cooldown: int = 0
     anti_heal_turns: int = 0
     miracle_heal_buff: bool = False
@@ -62,9 +66,14 @@ class PlayerState:
     bounty_joined_faction: Optional[str] = None
     bounty_rogue: bool = False
     reaper_skill_used: bool = False
+    reaper_cooldown: int = 0
     doctor_skill_used: bool = False
     detective_skill_used: bool = False
     assassin_skill_used: bool = False
+    assassin_cooldown: int = 0
+    loyalist_cooldown: int = 0
+    loyalist_uses: int = 0
+    killed_by_demon_duel: bool = False
     wine_buff: bool = False
     wine_used_this_turn: bool = False
     dying_trigger_seat: Optional[int] = None
@@ -74,6 +83,32 @@ class PlayerState:
     knight_recover_turns: int = 0
     lord_recover_turns: int = 0
     lord_seal_source_seat: Optional[int] = None
+    echo_copied_role: Optional[str] = None
+    echo_skill_used: bool = False
+    echo_cooldown: int = 0
+    vampire_skill_used: bool = False
+    vampire_cooldown: int = 0
+    vampire_mark_target_seat: Optional[int] = None
+    vampire_mark_turns: int = 0
+    ghost_skill_used: bool = False
+    ghost_cooldown: int = 0
+    ghost_void_turns: int = 0
+    succubus_skill_used: bool = False
+    succubus_cooldown: int = 0
+    charmed_to_killer: bool = False
+    alchemist_charges: int = 2
+    alchemist_recharge_turns: int = 0
+    alchemist_last_used_seq: int = -1
+    bishop_skill_used: bool = False
+    bishop_cooldown: int = 0
+    bishop_blessing_turns: int = 0
+    bishop_damage_boost: int = 0
+    emperor_skill_used: bool = False
+    emperor_cooldown: int = 0
+    emperor_ward_target_seat: Optional[int] = None
+    emperor_ward_turns: int = 0
+    thief_skill_used: bool = False
+    thief_cooldown: int = 0
 
 
 class GameError(ValueError):
@@ -94,7 +129,7 @@ def select_roles_for_game(
 
     if settings.role_pool_mode == "custom":
         if len(third_selected) > 1:
-            raise GameError("独立/第三阵营（恶魔之子、赏金猎人、欺诈师）整局最多只能启用1个。")
+            raise GameError("独立/第三阵营（恶魔之子、赏金猎人、欺诈师、回声）整局最多只能启用1个。")
         if len(enabled) != player_count:
             raise GameError(
                 f"自由选择职业模式下，勾选职业总数（当前 {len(enabled)} 个）必须等于玩家人数（{player_count} 人）。"
@@ -183,6 +218,7 @@ class GameEngine:
         self.sub_phase: str = "peeking"  # "peeking" | "draw" | "action" | "discard"
         self.current_seat: int = 1
         self.turn_number: int = 0
+        self._turn_sequence: int = 0
         self.current_turn_acted: bool = False
         self.attacks_used_this_turn: int = 0
         self.draws_remaining: int = 0
@@ -379,7 +415,7 @@ class GameEngine:
             return None
         for p in self.players:
             if (
-                p.role == "knight"
+                self._has_skill(p, "knight")
                 and p.status == "alive"
                 and p.knight_duel_target_seat == actor.seat
             ):
@@ -393,9 +429,199 @@ class GameEngine:
                 f"你正在【骑士决斗】中，只能对 {knight.seat}号【{knight.name}】或自己出牌或发动技能。"
             )
 
+    def _effective_skill_role(self, p: PlayerState) -> str:
+        if p.role == "echo" and p.echo_copied_role:
+            return p.echo_copied_role
+        return p.role
+
+    def _has_skill(self, p: PlayerState, role_id: str) -> bool:
+        return self._effective_skill_role(p) == role_id
+
+    def _is_copying_echo(self, p: PlayerState, role_id: Optional[str] = None) -> bool:
+        if p.role != "echo" or not p.echo_copied_role:
+            return False
+        return role_id is None or p.echo_copied_role == role_id
+
+    def _complete_echo_copy_use(self, p: PlayerState) -> None:
+        if p.role != "echo" or not p.echo_copied_role:
+            return
+        old_role = p.echo_copied_role
+        p.echo_copied_role = None
+        self._consume_skill_use(p, "echo_skill_used", "echo_cooldown", self.settings.echo_cooldown_turns)
+        cd = self.settings.echo_cooldown_turns
+        cd_text = "整局已耗尽" if cd == 0 else f"进入 {cd} 回合冷却"
+        self._add_log(
+            f"【人格复归】{p.seat}号【{p.name}】（回声）的复制能力【{ROLES[old_role]['skill_name']}】已生效，变回【人格复制】并{cd_text}！"
+        )
+
+    def _consume_echo_or_role_skill(
+        self, actor: PlayerState, role_id: str, used_attr: str, cd_attr: str, cd_turns: int
+    ) -> None:
+        if self._is_copying_echo(actor, role_id):
+            self._complete_echo_copy_use(actor)
+        else:
+            self._consume_skill_use(actor, used_attr, cd_attr, cd_turns)
+
+    def _is_ghost_void(self, p: PlayerState) -> bool:
+        return p.ghost_void_turns > 0 and p.status == "alive"
+
+    def _is_emperor_protected_from(self, target: PlayerState, attacker: PlayerState) -> bool:
+        return (
+            target.status == "alive"
+            and target.emperor_ward_turns > 0
+            and target.emperor_ward_target_seat == attacker.seat
+        )
+
+    def _assert_can_target_by_card(
+        self,
+        actor: PlayerState,
+        target: PlayerState,
+        offensive: bool = False,
+        poison_or_chaos: bool = False,
+    ) -> None:
+        self._assert_knight_duel_target(actor, target.seat)
+        if target.seat != actor.seat and self._is_ghost_void(target):
+            raise GameError(f"{target.seat}号【{target.name}】处于【遁入虚空】状态，无法被单体卡牌选中！")
+        if offensive and actor.seat != target.seat and self._is_ghost_void(actor):
+            raise GameError("你当前处于【遁入虚空】状态，期间无法对他人造成伤害！")
+        if (offensive or poison_or_chaos) and target.seat != actor.seat and self._is_emperor_protected_from(target, actor):
+            raise GameError(
+                f"{target.seat}号发动了【御驾亲征】，你在生效期间无法对其造成伤害、撒毒或混沌！"
+            )
+
+    def _assert_can_target_by_skill(self, actor: PlayerState, target: PlayerState) -> None:
+        self._assert_knight_duel_target(actor, target.seat)
+        if target.seat != actor.seat and self._is_ghost_void(target):
+            raise GameError(f"{target.seat}号【{target.name}】处于【遁入虚空】状态，无法被技能选中！")
+        if target.seat != actor.seat and self._is_emperor_protected_from(target, actor):
+            raise GameError(
+                f"{target.seat}号发动了【御驾亲征】，你在生效期间无法使用技能选中该玩家！"
+            )
+
+    def _break_vampire_marks_for(self, target: PlayerState, reason: str, start_cd: bool = True) -> None:
+        for vp in self.players:
+            if vp.vampire_mark_target_seat == target.seat or (vp.seat == target.seat and vp.vampire_mark_target_seat is not None):
+                marked = self._seat_to_player.get(vp.vampire_mark_target_seat) if vp.vampire_mark_target_seat else None
+                vp.vampire_mark_target_seat = None
+                vp.vampire_mark_turns = 0
+                if start_cd and vp.role == "vampire":
+                    self._consume_skill_use(
+                        vp, "vampire_skill_used", "vampire_cooldown", self.settings.vampire_cooldown_turns
+                    )
+                cd_note = (
+                    f"，吸血鬼开始 {self.settings.vampire_cooldown_turns} 回合冷却"
+                    if (start_cd and vp.role == "vampire" and self.settings.vampire_cooldown_turns > 0)
+                    else ""
+                )
+                self._add_log(
+                    f"【猩红解除】{vp.seat}号与 {marked.seat if marked else '?'}号 的【猩红注入】标记因{reason}已解除{cd_note}！"
+                )
+                self._emit_event(
+                    "vampire_mark_ended",
+                    {"vampire_seat": vp.seat, "target_seat": marked.seat if marked else None, "reason": reason},
+                )
+
+    def _unlock_locks_on_target(
+        self, target: PlayerState, reason_label: str, use_initiator_cd: bool = False
+    ) -> None:
+        for cp in self.players:
+            if self._has_skill(cp, "cowboy") and cp.cowboy_target_seat == target.seat:
+                cp.cowboy_target_seat = None
+                cp.cowboy_charge = 0
+                if self._is_copying_echo(cp, "cowboy"):
+                    self._complete_echo_copy_use(cp)
+                else:
+                    cp.cowboy_recover_turns = 2
+                self._add_log(
+                    f"【{reason_label}解锁】{target.seat}号【{target.name}】解除 {cp.seat}号【牛仔】午时蓄力，2回合后恢复技能！"
+                )
+                self._add_feed(
+                    kind="skill_lock_cancelled",
+                    icon="cowboy",
+                    badge=f"{reason_label}解锁",
+                    actor=cp,
+                    target=target,
+                    detail="2回合恢复",
+                    accent="blue",
+                )
+                self._emit_event(
+                    "skill_lock_cancelled",
+                    {"source_seat": cp.seat, "target_seat": target.seat, "role": "cowboy"},
+                )
+
+        for kp in self.players:
+            if self._has_skill(kp, "knight") and kp.knight_duel_target_seat == target.seat:
+                kp.knight_duel_target_seat = None
+                if self._is_copying_echo(kp, "knight"):
+                    self._complete_echo_copy_use(kp)
+                else:
+                    kp.knight_recover_turns = 2
+                self._add_log(
+                    f"【{reason_label}解斗】{target.seat}号【{target.name}】解除 {kp.seat}号【骑士】决斗限制，2回合后恢复技能！"
+                )
+                self._add_feed(
+                    kind="skill_lock_cancelled",
+                    icon="knight",
+                    badge=f"{reason_label}解斗",
+                    actor=kp,
+                    target=target,
+                    detail="2回合恢复",
+                    accent="blue",
+                )
+                self._emit_event(
+                    "skill_lock_cancelled",
+                    {"source_seat": kp.seat, "target_seat": target.seat, "role": "knight"},
+                )
+
+        if (target.sealed_active or target.sealed_pending) and target.lord_seal_source_seat is not None:
+            lord = self._seat_to_player.get(target.lord_seal_source_seat)
+            target.sealed_active = False
+            target.sealed_pending = False
+            target.lord_seal_source_seat = None
+            if lord:
+                if self._is_copying_echo(lord, "lord"):
+                    self._complete_echo_copy_use(lord)
+                    note = "回声进CD"
+                elif use_initiator_cd:
+                    # Ghost cleanse: initiator with CD enters CD, without CD (0) recovers in 2 turns
+                    if self.settings.lord_cooldown_turns > 0:
+                        lord.lord_skill_used = False
+                        lord.lord_cooldown = max(lord.lord_cooldown, self.settings.lord_cooldown_turns)
+                        note = f"进入{lord.lord_cooldown}回合CD"
+                    else:
+                        lord.lord_skill_used = False
+                        lord.lord_recover_turns = 2
+                        note = "2回合恢复"
+                else:
+                    if lord.lord_skill_used or lord.lord_cooldown > 2:
+                        lord.lord_cooldown = 0
+                        lord.lord_recover_turns = 2
+                    elif lord.lord_cooldown > 0:
+                        lord.lord_recover_turns = lord.lord_cooldown
+                        lord.lord_cooldown = 0
+                    else:
+                        lord.lord_recover_turns = 2
+                    note = f"{lord.lord_recover_turns}回合恢复"
+                self._add_log(
+                    f"【{reason_label}解封】{target.seat}号【{target.name}】解除 {lord.seat}号【领主】领域压制（{note}）！"
+                )
+                self._add_feed(
+                    kind="skill_lock_cancelled",
+                    icon="lord",
+                    badge=f"{reason_label}解封",
+                    actor=lord,
+                    target=target,
+                    detail=note,
+                    accent="blue",
+                )
+                self._emit_event(
+                    "skill_lock_cancelled",
+                    {"source_seat": lord.seat, "target_seat": target.seat, "role": "lord"},
+                )
+
     def _clear_broken_duels_and_locks(self) -> None:
         for p in self.players:
-            if p.role == "cowboy" and p.cowboy_target_seat is not None:
+            if self._has_skill(p, "cowboy") and p.cowboy_target_seat is not None:
                 tgt = self._player_by_seat(p.cowboy_target_seat)
                 if p.status != "alive" or tgt.status != "alive":
                     old_seat = p.cowboy_target_seat
@@ -403,40 +629,47 @@ class GameEngine:
                     p.cowboy_charge = 0
                     self._add_log(f"{p.seat}号【牛仔】的【午时已到】锁定状态已中断。")
                     self._emit_event("cowboy_broken", {"seat": p.seat, "target_seat": old_seat})
-            if p.role == "knight" and p.knight_duel_target_seat is not None:
+                    if self._is_copying_echo(p, "cowboy"):
+                        self._complete_echo_copy_use(p)
+            if self._has_skill(p, "knight") and p.knight_duel_target_seat is not None:
                 tgt = self._player_by_seat(p.knight_duel_target_seat)
                 if p.status != "alive" or tgt.status != "alive":
                     old_seat = p.knight_duel_target_seat
                     p.knight_duel_target_seat = None
                     self._add_log(f"{p.seat}号【骑士】与 {old_seat}号 的决斗已结束。")
                     self._emit_event("knight_duel_ended", {"seat": p.seat, "target_seat": old_seat})
+                    if self._is_copying_echo(p, "knight"):
+                        self._complete_echo_copy_use(p)
+            if p.vampire_mark_target_seat is not None:
+                tgt = self._player_by_seat(p.vampire_mark_target_seat)
+                if p.status != "alive" or tgt.status != "alive":
+                    self._break_vampire_marks_for(tgt, reason="一方濒死或出局", start_cd=True)
+            if p.emperor_ward_target_seat is not None and p.status != "alive":
+                p.emperor_ward_target_seat = None
+                p.emperor_ward_turns = 0
 
     def _same_faction_excl_bounty(self, a: PlayerState, b: PlayerState) -> bool:
         if a.seat == b.seat:
             return False
-        if a.role == "bounty" or b.role == "bounty":
+        if (a.role == "bounty" and not a.charmed_to_killer) or (b.role == "bounty" and not b.charmed_to_killer):
             return False
         return a.faction == b.faction and a.faction in ("mom", "killer")
 
-    def _reveal_player(self, target: PlayerState, **event_fields: Any) -> None:
-        was_revealed = target.revealed
-        target.revealed = True
-        if was_revealed:
-            return
-        self._emit_event("role_revealed", {"seat": target.seat, "role": target.role, **event_fields})
-
-        # Same-faction reveal auto-cancel for Cowboy lock, Knight duel, and Lord seal (incl. sealed_pending)
+    def _check_same_faction_unlocks(self, target: PlayerState) -> None:
         for cp in self.players:
             if (
-                cp.role == "cowboy"
+                self._has_skill(cp, "cowboy")
                 and cp.cowboy_target_seat == target.seat
                 and self._same_faction_excl_bounty(cp, target)
             ):
                 cp.cowboy_target_seat = None
                 cp.cowboy_charge = 0
-                cp.cowboy_recover_turns = 2
+                if self._is_copying_echo(cp, "cowboy"):
+                    self._complete_echo_copy_use(cp)
+                else:
+                    cp.cowboy_recover_turns = 2
                 self._add_log(
-                    f"【同阵营解锁】{target.seat}号【{target.name}】（{ROLES[target.role]['name']}）暴露身份并与 {cp.seat}号【牛仔】同阵营，午时蓄力自动解除，牛仔将在2回合后恢复技能！"
+                    f"【同阵营解锁】{target.seat}号【{target.name}】归属同阵营，{cp.seat}号【牛仔】午时蓄力自动解除，2回合后恢复技能！"
                 )
                 self._add_feed(
                     kind="skill_lock_cancelled",
@@ -454,14 +687,17 @@ class GameEngine:
 
         for kp in self.players:
             if (
-                kp.role == "knight"
+                self._has_skill(kp, "knight")
                 and kp.knight_duel_target_seat == target.seat
                 and self._same_faction_excl_bounty(kp, target)
             ):
                 kp.knight_duel_target_seat = None
-                kp.knight_recover_turns = 2
+                if self._is_copying_echo(kp, "knight"):
+                    self._complete_echo_copy_use(kp)
+                else:
+                    kp.knight_recover_turns = 2
                 self._add_log(
-                    f"【同阵营解斗】{target.seat}号【{target.name}】（{ROLES[target.role]['name']}）暴露身份并与 {kp.seat}号【骑士】同阵营，骑士决斗自动解除，骑士将在2回合后恢复技能！"
+                    f"【同阵营解斗】{target.seat}号【{target.name}】归属同阵营，{kp.seat}号【骑士】决斗自动解除，2回合后恢复技能！"
                 )
                 self._add_feed(
                     kind="skill_lock_cancelled",
@@ -483,9 +719,21 @@ class GameEngine:
                 target.sealed_active = False
                 target.sealed_pending = False
                 target.lord_seal_source_seat = None
-                lord.lord_recover_turns = 2
+                if self._is_copying_echo(lord, "lord"):
+                    self._complete_echo_copy_use(lord)
+                    detail_txt = "回声进CD"
+                else:
+                    if lord.lord_skill_used or lord.lord_cooldown > 2:
+                        lord.lord_cooldown = 0
+                        lord.lord_recover_turns = 2
+                    elif lord.lord_cooldown > 0:
+                        lord.lord_recover_turns = lord.lord_cooldown
+                        lord.lord_cooldown = 0
+                    else:
+                        lord.lord_recover_turns = 2
+                    detail_txt = f"{lord.lord_recover_turns}回合恢复"
                 self._add_log(
-                    f"【同阵营解封】{target.seat}号【{target.name}】（{ROLES[target.role]['name']}）暴露身份并与 {lord.seat}号【领主】同阵营，威压封锁自动解除，领主将在2回合后恢复技能！"
+                    f"【同阵营解封】{target.seat}号【{target.name}】归属同阵营，{lord.seat}号【领主】领域压制自动解除，领主{detail_txt}！"
                 )
                 self._add_feed(
                     kind="skill_lock_cancelled",
@@ -493,13 +741,35 @@ class GameEngine:
                     badge="同阵营解封",
                     actor=lord,
                     target=target,
-                    detail="2回合恢复",
+                    detail=detail_txt,
                     accent="blue",
                 )
                 self._emit_event(
                     "skill_lock_cancelled",
                     {"source_seat": lord.seat, "target_seat": target.seat, "role": "lord"},
                 )
+
+    def _reveal_player(self, target: PlayerState, **event_fields: Any) -> None:
+        was_revealed = target.revealed
+        target.revealed = True
+        if was_revealed:
+            return
+        self._emit_event("role_revealed", {"seat": target.seat, "role": target.role, **event_fields})
+        self._check_same_faction_unlocks(target)
+
+    def _is_immortal_undead_dying(self, p: PlayerState) -> bool:
+        return self._has_skill(p, "undead") and p.status == "dying" and p.undead_immortal_revealed
+
+    def _can_take_turn(self, p: PlayerState) -> bool:
+        return p.status == "alive" or self._is_immortal_undead_dying(p)
+
+    def _consume_skill_use(self, actor: PlayerState, used_attr: str, cd_attr: str, cd_turns: int) -> None:
+        if cd_turns <= 0:
+            setattr(actor, used_attr, True)
+            setattr(actor, cd_attr, 0)
+        else:
+            setattr(actor, used_attr, False)
+            setattr(actor, cd_attr, cd_turns)
 
     def _check_bounty_rogue(self, player: PlayerState) -> None:
         if (
@@ -510,29 +780,30 @@ class GameEngine:
         ):
             player.bounty_rogue = True
             player.faction = "bounty_solo"
+            drawn = self._draw_cards(player, 2)
             self._add_log(
-                f"【独狼觉醒】{player.seat}号【{player.name}】（赏金猎人）仅剩1滴血，自动暴露身份并永久退出原阵营，成为独立独狼（仅剩自己存活即获胜）！"
+                f"【独狼觉醒】{player.seat}号【{player.name}】（赏金猎人）仅剩1滴血，自动暴露身份、抽取 {len(drawn)} 张牌并永久退出原阵营，成为独立独狼（仅剩自己存活即获胜）！"
             )
             self._add_feed(
                 kind="bounty_rogue",
                 icon="bounty",
-                badge="叛离成独狼",
+                badge=f"叛离独狼 +{len(drawn)}牌",
                 actor=player,
                 target_text="仅剩1血·退出阵营",
                 accent="purple",
             )
             self._reveal_player(player)
-            self._emit_event("bounty_rogue", {"seat": player.seat})
+            self._emit_event("bounty_rogue", {"seat": player.seat, "drawn": len(drawn)})
 
-    def _can_use_active_skill(self, actor: PlayerState) -> None:
+    def _can_use_active_skill(self, actor: PlayerState, allow_while_sealed: bool = False) -> None:
         if self.phase != "playing":
             raise GameError("当前不在对局阶段。")
         if self.active_prompt is not None:
             raise GameError("当前有待处理的响应，请先等待结算。")
         if actor.status != "alive":
             raise GameError("只有存活玩家才能主动发动技能。")
-        if actor.sealed_active:
-            raise GameError("你当前被【领主】威压封锁，无法发动技能。")
+        if actor.sealed_active and not allow_while_sealed:
+            raise GameError("你当前被【领主】领域压制，无法发动技能。")
         if not self.settings.skills_anytime:
             if self.current_seat != actor.seat or self.sub_phase != "action":
                 raise GameError("当前设置仅允许在自己出牌阶段发动技能。")
@@ -566,15 +837,42 @@ class GameEngine:
         killer_alive = any(
             p.faction == "killer" and p.status == "alive" for p in self.players
         )
+        third_alive = [
+            p for p in alive_players if p.faction in INDEPENDENT_WIN_FACTIONS
+        ]
 
-        # Priority 2: Killer faction wins if Mom is dead and at least one killer-faction player is alive
-        if mom is not None and mom.status == "dead" and killer_alive:
-            self._finish_game("killer", "妈妈已彻底死亡，且杀手阵营仍有成员存活，杀手阵营获胜！")
+        # Priority 2: Once Mom is thoroughly dead, Mom faction can NEVER win.
+        if mom is not None and mom.status == "dead":
+            if mom.killed_by_demon_duel:
+                duel_winner = next(
+                    (
+                        p
+                        for p in self.players
+                        if p.faction in INDEPENDENT_WIN_FACTIONS
+                        and (p.role == "demon" or p.role == "echo")
+                    ),
+                    None,
+                )
+                win_f = duel_winner.faction if duel_winner else "demon"
+                self._finish_game(win_f, f"生死单挑中亲手击杀妈妈，{FACTION_NAMES.get(win_f, win_f)}直接获胜！")
+                return True
+            if killer_alive:
+                self._finish_game("killer", "妈妈已彻底死亡，且杀手阵营仍有成员存活，杀手阵营获胜！")
+                return True
+            if third_alive:
+                t = third_alive[0]
+                fname = FACTION_NAMES.get(t.faction, t.faction)
+                self._finish_game(
+                    t.faction,
+                    f"妈妈已彻底死亡且杀手阵营已全灭，第三阵营 {t.seat}号【{t.name}】获胜！",
+                )
+                return True
+            self._finish_game("killer", "妈妈已彻底死亡（妈妈阵营无法获胜），杀手阵营获胜！")
             return True
 
-        # Priority 3: Mom faction wins if all non-Mom-faction players are eliminated
+        # Priority 3: Mom faction wins if all non-Mom-faction players are eliminated (and Mom is not dead)
         non_mom = [p for p in self.players if p.faction != "mom"]
-        if non_mom:
+        if non_mom and (mom is None or mom.status != "dead"):
             if all(p.status == "dead" for p in non_mom):
                 self._finish_game("mom", "所有敌对与第三阵营成员已全部死亡，妈妈阵营获胜！")
                 return True
@@ -591,8 +889,12 @@ class GameEngine:
             factions = {p.faction for p in alive_players}
             if len(factions) == 1:
                 sole_faction = next(iter(factions))
-                if sole_faction != "third" and all(
-                    self._truly_knows_role(u, v) for u in alive_players for v in alive_players
+                if (
+                    sole_faction != "third"
+                    and not (sole_faction == "mom" and mom is not None and mom.status == "dead")
+                    and all(
+                        self._truly_knows_role(u, v) for u in alive_players for v in alive_players
+                    )
                 ):
                     fname = FACTION_NAMES.get(sole_faction, sole_faction)
                     self._finish_game(
@@ -642,6 +944,12 @@ class GameEngine:
         target.poison_ticks_remaining = 0
         target.poison_revealed = False
         target.chaos_active = False
+        target.ghost_void_turns = 0
+        target.bishop_blessing_turns = 0
+        target.bishop_damage_boost = 0
+        target.emperor_ward_target_seat = None
+        target.emperor_ward_turns = 0
+        self._break_vampire_marks_for(target, reason="玩家出局", start_cd=True)
         self._clear_broken_duels_and_locks()
 
         detail = ""
@@ -698,7 +1006,7 @@ class GameEngine:
     def _revive_target(
         self, target: PlayerState, is_peach_card: bool, fixed_hp: Optional[int] = None
     ) -> None:
-        if target.role == "undead":
+        if self._has_skill(target, "undead"):
             if target.undead_immortal_revealed or target.undead_dying_rounds_elapsed >= 1:
                 target.max_hp = max(1, target.max_hp - 1)
                 target.hp = target.max_hp
@@ -722,6 +1030,61 @@ class GameEngine:
         target.poison_stage = None
         target.poison_ticks_remaining = 0
         target.poison_revealed = False
+        target.killed_by_demon_duel = False
+        if target.role == "loyalist" and target.loyalist_uses > 0:
+            target.loyalist_cooldown = 4
+        if self._is_copying_echo(target, "undead"):
+            self._complete_echo_copy_use(target)
+
+    def _heal_vampire_overflow(self, vp: PlayerState, amount: int = 1) -> int:
+        if vp.status != "alive":
+            return 0
+        if vp.anti_heal_turns > 0:
+            if vp.miracle_heal_buff:
+                vp.miracle_heal_buff = False
+                vp.hp += amount
+                return amount
+            self._add_log(f"{vp.seat}号【{vp.name}】处于【禁疗】状态且无【妙手回春】，未能吸取回血。")
+            return 0
+        vp.hp += amount
+        return amount
+
+    def _trigger_bishop_blessing(self, target: PlayerState, effect_choice: Optional[str] = None) -> None:
+        if target.status != "alive" or self.phase != "playing":
+            return
+        choice = effect_choice or self.rng.choice(["heal", "damage_boost", "draw"])
+        if choice == "heal":
+            if target.anti_heal_turns > 0:
+                target.anti_heal_turns = 0
+                effect_desc = "解除【禁疗】状态"
+                detail_badge = "赐福·解禁疗"
+            elif target.hp < target.max_hp:
+                target.hp += 1
+                effect_desc = f"回复 1 点生命（当前：{target.hp}/{target.max_hp}）"
+                detail_badge = "赐福 +1♥"
+            else:
+                target.miracle_heal_buff = True
+                effect_desc = "满血获得【妙手回春】状态"
+                detail_badge = "赐福·回春"
+        elif choice == "damage_boost":
+            target.bishop_damage_boost += 1
+            effect_desc = "本回合内下次造成伤害 +1"
+            detail_badge = "赐福 +1伤"
+        else:
+            drawn = self._draw_cards(target, 1)
+            effect_desc = f"额外摸 {len(drawn)} 张牌"
+            detail_badge = "赐福 +1牌"
+
+        self._add_log(f"【圣光赐福】{target.seat}号【{target.name}】获得赐福增益：{effect_desc}！")
+        self._add_feed(
+            kind="bishop_blessing_proc",
+            icon="bishop",
+            badge=detail_badge,
+            actor=target,
+            target_text=effect_desc,
+            accent="green",
+        )
+        self._emit_event("bishop_blessing", {"target_seat": target.seat, "effect": choice})
 
     def _apply_damage(
         self,
@@ -737,11 +1100,25 @@ class GameEngine:
         if target.status != "alive" or self.phase != "playing":
             return
 
+        src_player = self._seat_to_player.get(source_seat) if source_seat else None
+        if src_player and src_player.seat != target.seat:
+            if self._is_emperor_protected_from(target, src_player):
+                self._add_log(
+                    f"【御驾护体】{target.seat}号发动的【御驾亲征】免疫了来自 {src_player.seat}号 的伤害！"
+                )
+                return
+            if self._is_ghost_void(src_player) and damage_kind != "cactus_reflect":
+                self._add_log(f"【虚空限制】{src_player.seat}号处于【遁入虚空】状态，无法对他人造成伤害。")
+                return
+            if src_player.seat == self.current_seat and src_player.bishop_damage_boost > 0 and amount > 0:
+                boost = src_player.bishop_damage_boost
+                src_player.bishop_damage_boost = 0
+                amount += boost
+                self._add_log(f"【赐福增伤】{src_player.seat}号【{src_player.name}】本次伤害 +{boost}！")
+
         if reduce_max_hp > 0:
             target.max_hp = max(1, target.max_hp - reduce_max_hp)
         target.hp -= amount
-        if target.hp > target.max_hp:
-            target.hp = target.max_hp
 
         self._emit_event(
             "damage",
@@ -772,7 +1149,7 @@ class GameEngine:
                 self._add_log(f"{target.seat}号【{target.name}】血量归零，可选择打出【桃】或【酒】自救。")
             else:
                 if allow_self_save and target.sealed_active and can_save_cards:
-                    self._add_log(f"{target.seat}号【{target.name}】处于【领主】威压封锁中，无法打出牌自救！")
+                    self._add_log(f"{target.seat}号【{target.name}】处于【领主】领域压制中，无法打出牌自救！")
                 elif allow_self_save and target.anti_heal_turns > 0 and can_save_cards:
                     self._add_log(f"{target.seat}号【{target.name}】处于【禁疗】状态，无法自救！")
                 self._handle_zero_hp(target, force_instant_dead=force_instant_dead)
@@ -780,27 +1157,61 @@ class GameEngine:
             self._check_bounty_rogue(target)
             self._check_win_conditions()
 
-    def _trigger_cactus_reflect(self, defender: PlayerState, source_seat: Optional[int]) -> None:
-        defender.cactus_cooldown = 2
+    def _trigger_cactus_reflect(
+        self,
+        defender: PlayerState,
+        source_seat: Optional[int],
+        amount: int = 1,
+        reduce_max_hp: int = 0,
+        allow_self_save: bool = True,
+        force_instant_dead: bool = False,
+        damage_kind: Optional[str] = None,
+    ) -> None:
+        self._consume_echo_or_role_skill(
+            defender,
+            "cactus",
+            "cactus_skill_used",
+            "cactus_cooldown",
+            self.settings.cactus_cooldown_turns,
+        )
         self._reveal_skill_user(defender)
         source_player = self._player_by_seat(source_seat) if source_seat else None
+        mitigated = min(2, max(1, int(amount)))
+        remaining_dmg = max(0, int(amount) - 2)
+        pen_note = f"（抵消 {mitigated} 点，超出 {remaining_dmg} 点仍生效）" if remaining_dmg > 0 else "（完全免伤）"
         self._add_log(
-            f"【尖刺反伤】{defender.seat}号【{defender.name}】（仙人掌）暴露身份并无效了本次伤害"
+            f"【荆棘】{defender.seat}号【{defender.name}】（仙人掌）暴露身份{pen_note}"
             + (f"，对 {source_player.seat}号【{source_player.name}】反弹 1 点不可闪避伤害！" if source_player else "！")
         )
         self._add_feed(
             kind="skill_cactus",
             icon="cactus",
-            badge="尖刺反伤",
+            badge="荆棘",
             actor=defender,
             target=source_player,
-            detail="免伤反1♥",
+            detail=f"免{mitigated}伤反1♥" + (f" · 透{remaining_dmg}" if remaining_dmg > 0 else ""),
             accent="red",
         )
         self._emit_event(
             "skill_cactus",
-            {"source_seat": defender.seat, "target_seat": source_seat},
+            {"source_seat": defender.seat, "target_seat": source_seat, "mitigated": mitigated, "remaining": remaining_dmg},
         )
+        if remaining_dmg > 0 and defender.status == "alive":
+            self.effect_queue.insert(
+                0,
+                {
+                    "type": "incoming_damage",
+                    "target_seat": defender.seat,
+                    "amount": remaining_dmg,
+                    "reduce_max_hp": reduce_max_hp,
+                    "source_seat": source_seat,
+                    "kind": damage_kind,
+                    "can_nullify": False,
+                    "can_cactus": False,
+                    "allow_self_save": allow_self_save,
+                    "force_instant_dead": force_instant_dead,
+                },
+            )
         if source_player and source_player.status == "alive" and source_player.seat != defender.seat:
             self.effect_queue.insert(
                 0,
@@ -838,8 +1249,11 @@ class GameEngine:
                 can_cactus = bool(
                     is_other
                     and not target.sealed_active
-                    and target.role == "cactus"
-                    and target.cactus_cooldown == 0
+                    and self._has_skill(target, "cactus")
+                    and (
+                        self._is_copying_echo(target, "cactus")
+                        or (not target.cactus_skill_used and target.cactus_cooldown == 0)
+                    )
                 )
                 if can_dodge or can_nullify or can_cactus:
                     self.active_prompt = {
@@ -883,8 +1297,11 @@ class GameEngine:
                     eff.get("can_cactus", False)
                     and is_other
                     and not target.sealed_active
-                    and target.role == "cactus"
-                    and target.cactus_cooldown == 0
+                    and self._has_skill(target, "cactus")
+                    and (
+                        self._is_copying_echo(target, "cactus")
+                        or (not target.cactus_skill_used and target.cactus_cooldown == 0)
+                    )
                 )
                 if can_nullify or can_cactus:
                     self.active_prompt = {
@@ -945,8 +1362,11 @@ class GameEngine:
                 can_cactus = bool(
                     source_seat != target.seat
                     and not target.sealed_active
-                    and target.role == "cactus"
-                    and target.cactus_cooldown == 0
+                    and self._has_skill(target, "cactus")
+                    and (
+                        self._is_copying_echo(target, "cactus")
+                        or (not target.cactus_skill_used and target.cactus_cooldown == 0)
+                    )
                 )
                 if can_card or can_nullify or can_cactus:
                     self.active_prompt = {
@@ -963,7 +1383,7 @@ class GameEngine:
                     break
                 if target.sealed_active and any(c["type"] in (needed, "nullify") for c in target.hand):
                     self._add_log(
-                        f"{target.seat}号【{target.name}】处于【领主】威压封锁中，无法打出【{CARDS[needed]['name']}】或【无懈可击】响应！"
+                        f"{target.seat}号【{target.name}】处于【领主】领域压制中，无法打出【{CARDS[needed]['name']}】或【无懈可击】响应！"
                     )
                 self._apply_damage(
                     target_seat=target.seat,
@@ -1043,6 +1463,7 @@ class GameEngine:
                         "swap_hand": "偷梁换柱",
                         "anti_heal": "禁疗",
                         "edict_anti_heal": "天子敕令·禁疗",
+                        "vampire_drain": "猩红吸取",
                     }
                     self.active_prompt = {
                         "type": "nullify_trick",
@@ -1053,6 +1474,31 @@ class GameEngine:
                     }
                     break
                 self._execute_trick_effect(eff)
+            elif etype == "vampire_drain":
+                vp = self._player_by_seat(eff["vampire_seat"])
+                tgt = self._player_by_seat(eff["target_seat"])
+                if vp.status != "alive" or tgt.status != "alive" or vp.vampire_mark_target_seat != tgt.seat:
+                    continue
+                if self._is_emperor_protected_from(tgt, vp) or self._is_ghost_void(tgt) or self._is_ghost_void(vp):
+                    self._add_log(f"【猩红吸取】{tgt.seat}号【{tgt.name}】当前免疫来自 {vp.seat}号 的伤害，本次定时吸取未生效。")
+                    continue
+                can_nullify = bool(
+                    vp.seat != tgt.seat
+                    and not tgt.sealed_active
+                    and any(c["type"] == "nullify" for c in tgt.hand)
+                )
+                if can_nullify:
+                    self.active_prompt = {
+                        "type": "nullify_trick",
+                        "target_seat": tgt.seat,
+                        "source_seat": vp.seat,
+                        "trick_kind": "vampire_drain",
+                        "card_name": "猩红吸取",
+                    }
+                    break
+                self._execute_trick_effect(
+                    {"trick_kind": "vampire_drain", "source_seat": vp.seat, "target_seat": tgt.seat}
+                )
             elif etype == "advance_turn_continue":
                 self._finish_advance_turn(int(eff["prev_seat"]))
                 break
@@ -1061,7 +1507,7 @@ class GameEngine:
             if self._check_win_conditions():
                 return
             cur = self._player_by_seat(self.current_seat)
-            if cur.status != "alive":
+            if not self._can_take_turn(cur):
                 self._advance_turn(self.current_seat)
 
     def _begin_turn(self, seat: int) -> None:
@@ -1069,19 +1515,41 @@ class GameEngine:
             return
         self.current_seat = seat
         self.turn_number += 1
+        self._turn_sequence += 1
         self.current_turn_acted = False
         self.attacks_used_this_turn = 0
         self.draws_taken_this_turn = 0
         player = self._player_by_seat(seat)
         player.wine_used_this_turn = False
+        player.bishop_damage_boost = 0
 
         # Cooldown decrements on own turn start
         if player.cactus_cooldown > 0:
             player.cactus_cooldown -= 1
             if player.cactus_cooldown == 0 and player.role == "cactus":
-                self._add_log(f"{player.seat}号【仙人掌】的【尖刺反伤】冷却已重置！")
+                self._add_log(f"{player.seat}号【仙人掌】的【荆棘】冷却已重置！")
         if player.madman_cooldown > 0:
             player.madman_cooldown -= 1
+        if player.killer_cooldown > 0:
+            player.killer_cooldown -= 1
+            if player.killer_cooldown == 0 and player.role == "killer":
+                self._add_log(f"{player.seat}号【杀手】的【斩杀】冷却已重置！")
+        if player.lord_cooldown > 0:
+            player.lord_cooldown -= 1
+            if player.lord_cooldown == 0 and player.role == "lord":
+                self._add_log(f"{player.seat}号【领主】的【领域压制】冷却已重置！")
+        if player.assassin_cooldown > 0:
+            player.assassin_cooldown -= 1
+            if player.assassin_cooldown == 0 and player.role == "assassin":
+                self._add_log(f"{player.seat}号【刺客】的【刺杀】冷却已重置！")
+        if player.reaper_cooldown > 0:
+            player.reaper_cooldown -= 1
+            if player.reaper_cooldown == 0 and player.role == "reaper":
+                self._add_log(f"{player.seat}号【死神】的【死亡收割】冷却已重置！")
+        if player.loyalist_cooldown > 0:
+            player.loyalist_cooldown -= 1
+            if player.loyalist_cooldown == 0 and player.role == "loyalist":
+                self._add_log(f"{player.seat}号【忠臣】的【忠烈自爆】冷却已重置！")
         if player.cowboy_recover_turns > 0:
             player.cowboy_recover_turns -= 1
             if player.cowboy_recover_turns == 0 and player.role == "cowboy":
@@ -1096,7 +1564,103 @@ class GameEngine:
             player.lord_recover_turns -= 1
             if player.lord_recover_turns == 0 and player.role == "lord":
                 player.lord_skill_used = False
-                self._add_log(f"【技能恢复】{player.seat}号【领主】的【威压封锁】已冷却完毕，可再次使用！")
+                self._add_log(f"【技能恢复】{player.seat}号【领主】的【领域压制】已冷却完毕，可再次使用！")
+        if player.echo_cooldown > 0:
+            player.echo_cooldown -= 1
+            if player.echo_cooldown == 0 and player.role == "echo":
+                self._add_log(f"{player.seat}号【回声】的【人格复制】冷却已重置！")
+        if player.vampire_cooldown > 0:
+            player.vampire_cooldown -= 1
+            if player.vampire_cooldown == 0 and player.role == "vampire":
+                self._add_log(f"{player.seat}号【吸血鬼】的【猩红注入】冷却已重置！")
+        if player.ghost_cooldown > 0:
+            player.ghost_cooldown -= 1
+            if player.ghost_cooldown == 0 and player.role == "ghost":
+                self._add_log(f"{player.seat}号【幽灵】的【遁入虚空】冷却已重置！")
+        if player.ghost_void_turns > 0:
+            player.ghost_void_turns -= 1
+            if player.ghost_void_turns == 0:
+                self._add_log(f"【虚空消散】{player.seat}号【{player.name}】的【遁入虚空】状态已结束，恢复可被选中状态。")
+        if player.succubus_cooldown > 0:
+            player.succubus_cooldown -= 1
+            if player.succubus_cooldown == 0 and player.role == "succubus":
+                self._add_log(f"{player.seat}号【魅魔】的【魅惑】冷却已重置！")
+        if (
+            player.role == "alchemist"
+            and self.settings.alchemist_cooldown_turns > 0
+            and player.alchemist_charges < 2
+            and player.alchemist_recharge_turns > 0
+        ):
+            player.alchemist_recharge_turns -= 1
+            if player.alchemist_recharge_turns == 0:
+                player.alchemist_charges = min(2, player.alchemist_charges + 1)
+                self._add_log(
+                    f"【炼金充能】{player.seat}号【炼金术师】恢复 1 层【炼金术】（当前：{player.alchemist_charges}/2 层）！"
+                )
+                if player.alchemist_charges < 2:
+                    player.alchemist_recharge_turns = self.settings.alchemist_cooldown_turns
+        if player.bishop_cooldown > 0:
+            player.bishop_cooldown -= 1
+            if player.bishop_cooldown == 0 and player.role == "bishop":
+                self._add_log(f"{player.seat}号【主教】的【赐福】冷却已重置！")
+        if player.emperor_cooldown > 0:
+            player.emperor_cooldown -= 1
+            if player.emperor_cooldown == 0 and player.role == "emperor":
+                self._add_log(f"{player.seat}号【皇帝】的【御驾亲征】冷却已重置！")
+        if player.emperor_ward_turns > 0:
+            player.emperor_ward_turns -= 1
+            if player.emperor_ward_turns == 0:
+                old_target = player.emperor_ward_target_seat
+                player.emperor_ward_target_seat = None
+                self._add_log(
+                    f"【御驾期满】{player.seat}号【{player.name}】对 {old_target}号 的【御驾亲征】4回合效果已结束。"
+                )
+        if player.thief_cooldown > 0:
+            player.thief_cooldown -= 1
+            if player.thief_cooldown == 0 and player.role == "thief":
+                self._add_log(f"{player.seat}号【窃贼】的【盗窃】冷却已重置！")
+
+        # Bishop blessing turn-start random proc
+        if player.status == "alive" and player.bishop_blessing_turns > 0:
+            player.bishop_blessing_turns -= 1
+            self._trigger_bishop_blessing(player)
+
+        # Vampire mark tick on caster's turn start (triggers periodic drain on turns 1, 3, 5, 7; expires after turn 8 & starts CD)
+        vampire_drain_queued = False
+        if player.vampire_mark_target_seat is not None:
+            v_tgt = self._player_by_seat(player.vampire_mark_target_seat)
+            if player.status != "alive" or v_tgt.status != "alive":
+                self._break_vampire_marks_for(v_tgt, reason="一方濒死或出局", start_cd=True)
+            else:
+                player.vampire_mark_turns += 1
+                tick_num = player.vampire_mark_turns
+                if tick_num in (1, 3, 5, 7):
+                    self.effect_queue.append(
+                        {"type": "vampire_drain", "vampire_seat": player.seat, "target_seat": v_tgt.seat}
+                    )
+                    vampire_drain_queued = True
+                if tick_num >= 8:
+                    player.vampire_mark_target_seat = None
+                    player.vampire_mark_turns = 0
+                    if player.role == "vampire":
+                        self._consume_skill_use(
+                            player,
+                            "vampire_skill_used",
+                            "vampire_cooldown",
+                            self.settings.vampire_cooldown_turns,
+                        )
+                    cd_note = (
+                        f"，开始 {self.settings.vampire_cooldown_turns} 回合冷却"
+                        if (player.role == "vampire" and self.settings.vampire_cooldown_turns > 0)
+                        else ""
+                    )
+                    self._add_log(
+                        f"【猩红到期】{player.seat}号与 {v_tgt.seat}号 的【猩红注入】8回合标记已自动结束{cd_note}！"
+                    )
+                    self._emit_event(
+                        "vampire_mark_ended",
+                        {"vampire_seat": player.seat, "target_seat": v_tgt.seat, "reason": "8回合期满"},
+                    )
 
         # Promote deferred Lord seal
         if player.sealed_pending:
@@ -1124,11 +1688,13 @@ class GameEngine:
                 return
 
         # Cowboy charging increment on Cowboy's turn start
-        if player.role == "cowboy" and player.cowboy_target_seat is not None:
+        if self._has_skill(player, "cowboy") and player.cowboy_target_seat is not None:
             tgt = self._player_by_seat(player.cowboy_target_seat)
             if tgt.status != "alive":
                 player.cowboy_target_seat = None
                 player.cowboy_charge = 0
+                if self._is_copying_echo(player, "cowboy"):
+                    self._complete_echo_copy_use(player)
             else:
                 if player.cowboy_charge < tgt.hp:
                     player.cowboy_charge = min(tgt.hp, player.cowboy_charge + 1)
@@ -1152,15 +1718,16 @@ class GameEngine:
         if player.sealed_active:
             self.sub_phase = "action"
             self.draws_remaining = 0
-            self._add_log(f"--- 第 {self.turn_number} 回合：{player.seat}号【{player.name}】被【领主】威压封锁，跳过抽牌且无法出牌 ---")
-        elif player.cowboy_target_seat is not None:
+            self._add_log(f"--- 第 {self.turn_number} 回合：{player.seat}号【{player.name}】被【领主】领域压制，跳过抽牌且无法出牌 ---")
+        elif self._has_skill(player, "cowboy") and player.cowboy_target_seat is not None:
             self.sub_phase = "action"
             self.draws_remaining = 0
             self._add_log(f"--- 第 {self.turn_number} 回合：{player.seat}号【牛仔】蓄力锁定中，跳过抽牌且无法出牌 ---")
         elif self.settings.draw_per_turn > 0:
             self.sub_phase = "draw"
             self.draws_remaining = self.settings.draw_per_turn
-            self._add_log(f"--- 第 {self.turn_number} 回合：{player.seat}号【{player.name}】回合开始 ---")
+            immortal_note = "（亡灵不灭阶段：可摸牌、对他人用桃/净化）" if self._is_immortal_undead_dying(player) else ""
+            self._add_log(f"--- 第 {self.turn_number} 回合：{player.seat}号【{player.name}】回合开始{immortal_note} ---")
         else:
             self.sub_phase = "action"
             self.draws_remaining = 0
@@ -1170,6 +1737,8 @@ class GameEngine:
             "turn_started",
             {"seat": seat, "turn": self.turn_number, "draws_remaining": self.draws_remaining},
         )
+        if vampire_drain_queued:
+            self._process_queue()
 
     def _finish_advance_turn(self, prev_seat: int) -> None:
         if self.phase != "playing":
@@ -1177,7 +1746,7 @@ class GameEngine:
         next_seat: Optional[int] = None
         for step in range(1, self.num_players + 1):
             candidate = ((prev_seat - 1 + step) % self.num_players) + 1
-            if self._player_by_seat(candidate).status == "alive":
+            if self._can_take_turn(self._player_by_seat(candidate)):
                 next_seat = candidate
                 break
 
@@ -1190,13 +1759,15 @@ class GameEngine:
             if (
                 self.settings.dying_rounds > 0
                 and p.status == "dying"
-                and p.role != "undead"
+                and not self._has_skill(p, "undead")
                 and p.dying_trigger_seat in crossed_seats
             ):
                 p.dying_rounds_left -= 1
                 if p.dying_rounds_left <= 0:
-                    if p.role == "mom" and not p.mom_passive_used:
-                        p.mom_passive_used = True
+                    if (p.role == "mom" and not p.mom_passive_used) or self._is_copying_echo(p, "mom"):
+                        is_echo_mom = self._is_copying_echo(p, "mom")
+                        if not is_echo_mom:
+                            p.mom_passive_used = True
                         p.status = "alive"
                         p.hp = 1
                         p.dying_trigger_seat = None
@@ -1205,7 +1776,7 @@ class GameEngine:
                         p.poison_ticks_remaining = 0
                         p.poison_revealed = False
                         self._add_log(
-                            f"【母爱复苏】{p.seat}号【{p.name}】（妈妈）首次濒死救援轮数耗尽，触发被动回复 1 血复活并暴露身份！"
+                            f"【母爱复苏】{p.seat}号【{p.name}】（{ROLES[p.role]['name']}）首次濒死救援轮数耗尽，触发被动回复 1 血复活并暴露身份！"
                         )
                         self._add_feed(
                             kind="mom_passive",
@@ -1217,6 +1788,8 @@ class GameEngine:
                         )
                         self._emit_event("mom_passive_revive", {"seat": p.seat})
                         self._reveal_player(p)
+                        if is_echo_mom:
+                            self._complete_echo_copy_use(p)
                         if self._check_win_conditions():
                             return
                     else:
@@ -1228,7 +1801,7 @@ class GameEngine:
                     self._add_log(f"{p.seat}号【{p.name}】濒死剩余 {p.dying_rounds_left} 轮。")
 
             if (
-                p.role == "undead"
+                self._has_skill(p, "undead")
                 and p.status in ("dying", "dead")
                 and p.dying_trigger_seat in crossed_seats
             ):
@@ -1241,7 +1814,7 @@ class GameEngine:
                     p.undead_immortal_revealed = True
                     p.dying_rounds_left = 0
                     self._add_log(
-                        f"【亡灵不灭】{p.seat}号【{p.name}】濒死超过 1 轮仍未消散，暴露【亡灵】身份并显现【不灭】效果（仅限【斩】击杀）！"
+                        f"【亡灵不灭】{p.seat}号【{p.name}】濒死超过 1 轮仍未消散，暴露身份并显现【不灭】效果（仅限【斩】击杀）！"
                     )
                     self._add_feed(
                         kind="undead_immortal",
@@ -1254,16 +1827,24 @@ class GameEngine:
                     self._emit_event("undead_immortal", {"seat": p.seat})
                     self._reveal_player(p)
 
+        # Re-check next_seat in case a Mom revived or an Undead transitioned into immortal dying along crossed_seats
+        for step in range(1, self.num_players + 1):
+            candidate = ((prev_seat - 1 + step) % self.num_players) + 1
+            if self._can_take_turn(self._player_by_seat(candidate)):
+                next_seat = candidate
+                break
+
         self._begin_turn(next_seat)
 
     def _advance_turn(self, prev_seat: int) -> None:
         if self.phase != "playing":
             return
         prev_player = self._player_by_seat(prev_seat)
+        prev_player.bishop_damage_boost = 0
         if prev_player.sealed_active:
             prev_player.sealed_active = False
             prev_player.lord_seal_source_seat = None
-            self._add_log(f"{prev_player.seat}号【{prev_player.name}】的【领主】威压封锁效果已结束。")
+            self._add_log(f"{prev_player.seat}号【{prev_player.name}】的【领主】领域压制效果已结束。")
         if prev_player.anti_heal_turns > 0:
             prev_player.anti_heal_turns -= 1
             if prev_player.anti_heal_turns == 0:
@@ -1394,6 +1975,22 @@ class GameEngine:
             self._action_skill_madman(actor)
         elif atype == "skill_demon":
             self._action_skill_demon(actor, action)
+        elif atype == "skill_echo":
+            self._action_skill_echo(actor, action)
+        elif atype == "skill_vampire":
+            self._action_skill_vampire(actor, action)
+        elif atype == "skill_ghost":
+            self._action_skill_ghost(actor)
+        elif atype == "skill_succubus":
+            self._action_skill_succubus(actor, action)
+        elif atype == "skill_alchemist":
+            self._action_skill_alchemist(actor, action)
+        elif atype == "skill_bishop":
+            self._action_skill_bishop(actor, action)
+        elif atype == "skill_emperor":
+            self._action_skill_emperor(actor, action)
+        elif atype == "skill_thief":
+            self._action_skill_thief(actor, action)
         else:
             raise GameError(f"不支持的操作类型：{atype}")
 
@@ -1458,10 +2055,10 @@ class GameEngine:
             raise GameError("当前无法抽牌。")
         if self.current_seat != actor.seat or self.sub_phase != "draw":
             raise GameError("当前不在你的抽牌阶段。")
-        if actor.status != "alive":
-            raise GameError("只有存活玩家才能抽牌。")
+        if not self._can_take_turn(actor):
+            raise GameError("只有存活或处于不灭阶段的亡灵玩家才能抽牌。")
         if actor.sealed_active:
-            raise GameError("你已被【领主】威压封锁，无法抽牌。")
+            raise GameError("你已被【领主】领域压制，无法抽牌。")
         if actor.cowboy_target_seat is not None:
             raise GameError("牛仔蓄力期间无法抽牌。")
         if self.draws_remaining <= 0:
@@ -1503,8 +2100,8 @@ class GameEngine:
             raise GameError("当前无法结束抽牌。")
         if self.current_seat != actor.seat or self.sub_phase != "draw":
             raise GameError("当前不在你的抽牌阶段。")
-        if actor.status != "alive":
-            raise GameError("只有存活玩家才能操作。")
+        if not self._can_take_turn(actor):
+            raise GameError("只有存活或处于不灭阶段的亡灵玩家才能操作。")
 
         if self.draws_taken_this_turn == 0:
             self._add_log(f"{actor.seat}号【{actor.name}】选择不抽牌，直接进入出牌阶段。")
@@ -1525,14 +2122,21 @@ class GameEngine:
             raise GameError("请先完成当前的响应。")
         if self.current_seat != actor.seat or self.sub_phase != "action":
             raise GameError("现在不是你的出牌阶段。")
-        if actor.status != "alive":
+        if not self._can_take_turn(actor):
             raise GameError("你当前无法出牌。")
 
-    def _require_can_play_cards(self, actor: PlayerState, allow_purify_break: bool = False) -> None:
+    def _require_can_play_cards(
+        self,
+        actor: PlayerState,
+        allow_purify_break: bool = False,
+        allowed_in_immortal_undead: bool = False,
+    ) -> None:
         self._require_own_action_phase(actor)
+        if self._is_immortal_undead_dying(actor) and not allowed_in_immortal_undead:
+            raise GameError("【亡灵】处于不灭濒死阶段，只能对其他玩家使用【桃】或【净化】，以及用【闪】躲避【斩】。")
         if actor.sealed_active and not (allow_purify_break and self.settings.purify_cleans_skills):
-            raise GameError("你当前被【领主】威压封锁，本回合无法出牌！")
-        if actor.cowboy_target_seat is not None and not (
+            raise GameError("你当前被【领主】领域压制，本回合无法出牌！")
+        if self._has_skill(actor, "cowboy") and actor.cowboy_target_seat is not None and not (
             allow_purify_break and self.settings.purify_cleans_skills
         ):
             raise GameError("牛仔蓄力期间无法出牌，只能选择开枪或结束回合。")
@@ -1545,26 +2149,23 @@ class GameEngine:
 
     def _resolve_chaos_target(
         self, actor: PlayerState, intended_seat: int, allow_dying: bool = False
-    ) -> PlayerState:
+    ) -> tuple[PlayerState, bool]:
         if not actor.chaos_active:
-            return self._player_by_seat(intended_seat)
+            return self._player_by_seat(intended_seat), False
         actor.chaos_active = False
         statuses = ("alive", "dying") if allow_dying else ("alive",)
-        pool = [p for p in self.players if p.status in statuses]
+        pool = [
+            p
+            for p in self.players
+            if p.status in statuses and (p.seat == actor.seat or not self._is_ghost_void(p))
+        ]
         if not pool:
-            return self._player_by_seat(intended_seat)
+            return self._player_by_seat(intended_seat), False
         chosen = self.rng.choice(pool)
-        self._add_log(f"【混沌作祟】{actor.seat}号【{actor.name}】出牌发生随机偏移！")
-        self._add_feed(
-            kind="chaos_triggered",
-            icon="chaos",
-            badge="混乱",
-            actor=actor,
-            target_text="出牌随机偏移",
-            accent="purple",
-        )
-        self._emit_event("chaos_triggered", {"seat": actor.seat, "kind": "redirect"})
-        return chosen
+        shifted = chosen.seat != intended_seat
+        if shifted:
+            self._emit_event("chaos_triggered", {"seat": actor.seat, "kind": "redirect"})
+        return chosen, shifted
 
     def _action_play_strike(self, actor: PlayerState, action: Dict[str, Any]) -> None:
         self._require_can_play_cards(actor)
@@ -1573,8 +2174,8 @@ class GameEngine:
         target_seat = int(action.get("target_seat", 0))
         if target_seat == actor.seat:
             raise GameError("不能对自己使用【杀】。")
-        self._assert_knight_duel_target(actor, target_seat)
         intended = self._player_by_seat(target_seat)
+        self._assert_can_target_by_card(actor, intended, offensive=True)
         if intended.status != "alive":
             raise GameError("目标不是存活状态。")
 
@@ -1586,14 +2187,15 @@ class GameEngine:
         dmg = 1 + bonus
         dodges_required = 2 if bonus > 0 else 1
 
-        target = self._resolve_chaos_target(actor, target_seat, allow_dying=False)
+        target, shifted = self._resolve_chaos_target(actor, target_seat, allow_dying=False)
+        chaos_prefix = "[混乱] " if shifted else ""
 
         wine_note = f"（酒+1，伤害{dmg}，需2闪）" if bonus > 0 else ""
-        self._add_log(f"{actor.seat}号【{actor.name}】对 {target.seat}号【{target.name}】打出了【杀】{wine_note}！")
+        self._add_log(f"{chaos_prefix}{actor.seat}号【{actor.name}】对 {target.seat}号【{target.name}】打出了【杀】{wine_note}！")
         self._add_feed(
             kind="play_strike",
             icon="strike",
-            badge=f"杀{'·酒' if bonus > 0 else ''}",
+            badge=f"{chaos_prefix}杀{'·酒' if bonus > 0 else ''}",
             actor=actor,
             target=target,
             detail=f"{dmg}伤/需{dodges_required}闪" if bonus > 0 else "",
@@ -1620,12 +2222,12 @@ class GameEngine:
         target_seat = int(action.get("target_seat", 0))
         if target_seat == actor.seat:
             raise GameError("不能对自己使用【斩】。")
-        self._assert_knight_duel_target(actor, target_seat)
         intended = self._player_by_seat(target_seat)
+        self._assert_can_target_by_card(actor, intended, offensive=True)
 
         killing_dying_undead = (
             intended.status == "dying"
-            and intended.role == "undead"
+            and self._has_skill(intended, "undead")
             and intended.undead_immortal_revealed
         )
         if intended.status != "alive" and not killing_dying_undead:
@@ -1637,16 +2239,17 @@ class GameEngine:
         self.attacks_used_this_turn += 1
         dmg = 1  # 酒只强化【杀】，不强化【斩】
 
-        target = self._resolve_chaos_target(actor, target_seat, allow_dying=False)
+        target, shifted = self._resolve_chaos_target(actor, target_seat, allow_dying=False)
+        chaos_prefix = "[混乱] " if shifted else ""
 
-        if target.status == "dying" and target.role == "undead":
+        if target.status == "dying" and self._has_skill(target, "undead"):
             self._add_log(
-                f"{actor.seat}号【{actor.name}】对濒死的【亡灵】{target.seat}号【{target.name}】挥出【斩】（亡灵可用【闪】躲避）！"
+                f"{chaos_prefix}{actor.seat}号【{actor.name}】对濒死的【亡灵】{target.seat}号【{target.name}】挥出【斩】（亡灵可用【闪】躲避）！"
             )
             self._add_feed(
                 kind="play_slash",
                 icon="slash",
-                badge="斩杀亡灵",
+                badge=f"{chaos_prefix}斩杀亡灵",
                 actor=actor,
                 target=target,
                 accent="gold",
@@ -1670,11 +2273,11 @@ class GameEngine:
                 self._process_queue()
             return
 
-        self._add_log(f"{actor.seat}号【{actor.name}】对 {target.seat}号【{target.name}】打出【斩】（不可闪避）！")
+        self._add_log(f"{chaos_prefix}{actor.seat}号【{actor.name}】对 {target.seat}号【{target.name}】打出【斩】（不可闪避）！")
         self._add_feed(
             kind="play_slash",
             icon="slash",
-            badge="斩",
+            badge=f"{chaos_prefix}斩",
             actor=actor,
             target=target,
             accent="gold",
@@ -1694,19 +2297,29 @@ class GameEngine:
         )
         self._process_queue()
 
-    def _apply_peach_on_alive(self, actor: PlayerState, target: PlayerState) -> None:
+    def _apply_peach_on_alive(
+        self, actor: PlayerState, target: PlayerState, chaos_shifted: bool = False
+    ) -> None:
+        chaos_prefix = "[混乱] " if chaos_shifted else ""
         if target.status == "dying":
+            if (
+                actor.seat == target.seat
+                and self._is_immortal_undead_dying(target)
+                and not self._is_copying_echo(target, "undead")
+            ):
+                self._add_log(f"{chaos_prefix}{actor.seat}号【{actor.name}】处于亡灵不灭濒死阶段，不能对自己使用【桃】自救！")
+                return
             if target.anti_heal_turns > 0:
                 self._add_log(f"{target.seat}号【{target.name}】处于【禁疗】状态，本次【桃】未能生效！")
                 return
             self._revive_target(target, is_peach_card=True)
             self._add_log(
-                f"{actor.seat}号【{actor.name}】使用【桃】复活了 {target.seat}号【{target.name}】（恢复至 {target.hp}/{target.max_hp} 血）！"
+                f"{chaos_prefix}{actor.seat}号【{actor.name}】使用【桃】复活了 {target.seat}号【{target.name}】（恢复至 {target.hp}/{target.max_hp} 血）！"
             )
             self._add_feed(
                 kind="play_peach_revive",
                 icon="peach",
-                badge="桃·复活",
+                badge=f"{chaos_prefix}桃·复活",
                 actor=actor,
                 target=target,
                 detail=f"回{target.hp}血",
@@ -1727,11 +2340,11 @@ class GameEngine:
                     heal_amt = min(1, target.max_hp - target.hp)
                     target.hp += heal_amt
             extra_note = f"且因【妙手回春】回复 {heal_amt} 血" if heal_amt > 0 else "（本次不回血）"
-            self._add_log(f"{actor.seat}号【{actor.name}】使用【桃】解除了 {target.seat}号【{target.name}】的中毒状态{extra_note}！")
+            self._add_log(f"{chaos_prefix}{actor.seat}号【{actor.name}】使用【桃】解除了 {target.seat}号【{target.name}】的中毒状态{extra_note}！")
             self._add_feed(
                 kind="play_peach_cure",
                 icon="peach",
-                badge="桃·解毒" + (f"+{heal_amt}♥" if heal_amt else ""),
+                badge=f"{chaos_prefix}桃·解毒" + (f"+{heal_amt}♥" if heal_amt else ""),
                 actor=actor,
                 target=target,
                 accent="pink",
@@ -1753,23 +2366,23 @@ class GameEngine:
         actual = min(raw_heal, target.max_hp - target.hp)
         target.hp += actual
         if target.seat == actor.seat:
-            self._add_log(f"{actor.seat}号【{actor.name}】使用【桃】回复 {actual} 点生命（当前：{target.hp}）。")
+            self._add_log(f"{chaos_prefix}{actor.seat}号【{actor.name}】使用【桃】回复 {actual} 点生命（当前：{target.hp}）。")
             self._add_feed(
                 kind="play_peach_heal",
                 icon="peach",
-                badge=f"桃 +{actual}♥",
+                badge=f"{chaos_prefix}桃 +{actual}♥",
                 actor=actor,
                 target_text="回复自己",
                 accent="pink",
             )
         else:
             self._add_log(
-                f"{actor.seat}号【{actor.name}】使用【桃】为 {target.seat}号【{target.name}】回复 {actual} 点生命（当前：{target.hp}）。"
+                f"{chaos_prefix}{actor.seat}号【{actor.name}】使用【桃】为 {target.seat}号【{target.name}】回复 {actual} 点生命（当前：{target.hp}）。"
             )
             self._add_feed(
                 kind="play_peach_heal",
                 icon="peach",
-                badge=f"桃 +{actual}♥",
+                badge=f"{chaos_prefix}桃 +{actual}♥",
                 actor=actor,
                 target=target,
                 accent="pink",
@@ -1777,11 +2390,13 @@ class GameEngine:
         self._emit_event("card_peach", {"source_seat": actor.seat, "target_seat": target.seat, "mode": "heal"})
 
     def _action_play_peach_heal(self, actor: PlayerState, action: Dict[str, Any]) -> None:
-        self._require_can_play_cards(actor)
+        self._require_can_play_cards(actor, allowed_in_immortal_undead=True)
         raw_target = action.get("target_seat")
         target_seat = actor.seat if raw_target is None else int(raw_target)
-        self._assert_knight_duel_target(actor, target_seat)
+        if self._is_immortal_undead_dying(actor) and target_seat == actor.seat:
+            raise GameError("【亡灵】处于不灭濒死阶段，不能对自己使用【桃】回血！")
         intended = self._player_by_seat(target_seat)
+        self._assert_can_target_by_card(actor, intended)
         if intended.status != "alive":
             raise GameError("只能对存活玩家使用【桃】回血（濒死玩家请使用复活）。")
         if intended.hp >= intended.max_hp:
@@ -1792,14 +2407,20 @@ class GameEngine:
         self._discard_card(card)
         self._mark_turn_acted(actor)
 
-        target = self._resolve_chaos_target(actor, target_seat, allow_dying=True)
-        self._apply_peach_on_alive(actor, target)
+        target, shifted = self._resolve_chaos_target(actor, target_seat, allow_dying=True)
+        self._apply_peach_on_alive(actor, target, chaos_shifted=shifted)
 
     def _action_play_peach_revive(self, actor: PlayerState, action: Dict[str, Any]) -> None:
-        self._require_can_play_cards(actor)
+        self._require_can_play_cards(actor, allowed_in_immortal_undead=True)
         target_seat = int(action.get("target_seat", 0))
-        self._assert_knight_duel_target(actor, target_seat)
+        if (
+            self._is_immortal_undead_dying(actor)
+            and target_seat == actor.seat
+            and not self._is_copying_echo(actor, "undead")
+        ):
+            raise GameError("【亡灵】处于不灭濒死阶段，不能对自己使用【桃】自救！")
         intended = self._player_by_seat(target_seat)
+        self._assert_can_target_by_card(actor, intended)
         if intended.status != "dying":
             raise GameError("只能对处于濒死状态的玩家使用【桃】复活。")
         if intended.anti_heal_turns > 0:
@@ -1809,8 +2430,8 @@ class GameEngine:
         self._discard_card(card)
         self._mark_turn_acted(actor)
 
-        target = self._resolve_chaos_target(actor, target_seat, allow_dying=True)
-        self._apply_peach_on_alive(actor, target)
+        target, shifted = self._resolve_chaos_target(actor, target_seat, allow_dying=True)
+        self._apply_peach_on_alive(actor, target, chaos_shifted=shifted)
 
     def _action_play_wine(self, actor: PlayerState, action: Dict[str, Any]) -> None:
         self._require_can_play_cards(actor)
@@ -1842,8 +2463,8 @@ class GameEngine:
         target_seat = int(action.get("target_seat", 0))
         if target_seat == actor.seat:
             raise GameError("不能对自己使用【诸葛连弩】。")
-        self._assert_knight_duel_target(actor, target_seat)
         intended = self._player_by_seat(target_seat)
+        self._assert_can_target_by_card(actor, intended, offensive=True)
         if intended.status != "alive":
             raise GameError("目标不是存活状态。")
 
@@ -1864,15 +2485,16 @@ class GameEngine:
         self.attacks_used_this_turn += 1
 
         bonus = self._consume_wine_bonus(actor)
-        target = self._resolve_chaos_target(actor, target_seat, allow_dying=False)
+        target, shifted = self._resolve_chaos_target(actor, target_seat, allow_dying=False)
+        chaos_prefix = "[混乱] " if shifted else ""
         count = len(popped_strikes)
         self._add_log(
-            f"{actor.seat}号【{actor.name}】发动【诸葛连弩】，向 {target.seat}号【{target.name}】连射 {count} 张【杀】！"
+            f"{chaos_prefix}{actor.seat}号【{actor.name}】发动【诸葛连弩】，向 {target.seat}号【{target.name}】连射 {count} 张【杀】！"
         )
         self._add_feed(
             kind="play_crossbow",
             icon="crossbow",
-            badge=f"连弩 ×{count}",
+            badge=f"{chaos_prefix}连弩 ×{count}",
             actor=actor,
             target=target,
             detail="首杀带酒需2闪" if bonus > 0 else "可逐张闪避",
@@ -1900,21 +2522,45 @@ class GameEngine:
         trick_kind = eff["trick_kind"]
         actor = self._player_by_seat(eff["source_seat"])
         target = self._player_by_seat(eff["target_seat"])
+        chaos_prefix = "[混乱] " if eff.get("chaos_shifted") else ""
+        if target.seat != actor.seat and self._is_ghost_void(target):
+            self._add_log(f"{target.seat}号处于【遁入虚空】状态，免疫了该锦囊/吸取效果。")
+            return
+        if trick_kind == "vampire_drain":
+            if target.status != "alive" or actor.status != "alive":
+                return
+            healed = self._heal_vampire_overflow(actor, 1)
+            heal_note = f"，吸血鬼回复 {healed} 血（当前 {actor.hp} 血）" if healed > 0 else ""
+            self._add_log(
+                f"【猩红吸取】{actor.seat}号【{actor.name}】定时吸取 {target.seat}号【{target.name}】1 点生命{heal_note}！"
+            )
+            self._add_feed(
+                kind="skill_vampire_drain",
+                icon="vampire",
+                badge="猩红吸取 -1/+1♥",
+                actor=actor,
+                target=target,
+                detail=f"吸血{actor.hp}♥",
+                accent="red",
+            )
+            self._emit_event("vampire_drain", {"source_seat": actor.seat, "target_seat": target.seat, "healed": healed})
+            self._apply_damage(target.seat, 1, source_seat=actor.seat, allow_self_save=True, damage_kind="vampire_drain")
+            return
         if trick_kind == "steal":
             if target.status not in ("alive", "dying") or not target.hand:
-                self._add_log(f"{actor.seat}号【{actor.name}】对 {target.seat}号使用【顺手牵羊】，但目标没有手牌！")
+                self._add_log(f"{chaos_prefix}{actor.seat}号【{actor.name}】对 {target.seat}号使用【顺手牵羊】，但目标没有手牌！")
                 return
             if target.seat == actor.seat:
-                self._add_log(f"{actor.seat}号【{actor.name}】在混沌影响下对自己使用【顺手牵羊】，摸了摸自己手牌。")
+                self._add_log(f"{chaos_prefix}{actor.seat}号【{actor.name}】对自己使用【顺手牵羊】，摸了摸自己手牌。")
                 return
             stolen_idx = self.rng.randrange(len(target.hand))
             stolen = target.hand.pop(stolen_idx)
             actor.hand.append(stolen)
-            self._add_log(f"{actor.seat}号【{actor.name}】对 {target.seat}号【{target.name}】使用【顺手牵羊】，随机偷取了 1 张手牌！")
+            self._add_log(f"{chaos_prefix}{actor.seat}号【{actor.name}】对 {target.seat}号【{target.name}】使用【顺手牵羊】，随机偷取了 1 张手牌！")
             self._add_feed(
                 kind="play_steal",
                 icon="steal",
-                badge="顺手牵羊",
+                badge=f"{chaos_prefix}顺手牵羊",
                 actor=actor,
                 target=target,
                 detail="获得1张牌",
@@ -1923,18 +2569,18 @@ class GameEngine:
             self._emit_event("card_steal", {"source_seat": actor.seat, "target_seat": target.seat})
         elif trick_kind == "dismantle":
             if target.status not in ("alive", "dying") or not target.hand:
-                self._add_log(f"{actor.seat}号【{actor.name}】对 {target.seat}号使用【过河拆桥】，但目标没有手牌！")
+                self._add_log(f"{chaos_prefix}{actor.seat}号【{actor.name}】对 {target.seat}号使用【过河拆桥】，但目标没有手牌！")
                 return
             drop_idx = self.rng.randrange(len(target.hand))
             dropped = target.hand.pop(drop_idx)
             self._discard_card(dropped)
             self._add_log(
-                f"{actor.seat}号【{actor.name}】对 {target.seat}号【{target.name}】使用【过河拆桥】，随机弃置了【{CARDS[dropped['type']]['name']}】！"
+                f"{chaos_prefix}{actor.seat}号【{actor.name}】对 {target.seat}号【{target.name}】使用【过河拆桥】，随机弃置了【{CARDS[dropped['type']]['name']}】！"
             )
             self._add_feed(
                 kind="play_dismantle",
                 icon="dismantle",
-                badge="过河拆桥",
+                badge=f"{chaos_prefix}过河拆桥",
                 actor=actor,
                 target=target,
                 detail="随机弃1牌",
@@ -1945,17 +2591,17 @@ class GameEngine:
             if target.status not in ("alive", "dying"):
                 return
             if target.seat == actor.seat:
-                self._add_log(f"{actor.seat}号【{actor.name}】在混沌影响下对自己使用【偷梁换柱】，手牌毫无变化。")
+                self._add_log(f"{chaos_prefix}{actor.seat}号【{actor.name}】对自己使用【偷梁换柱】，手牌毫无变化。")
                 self._emit_event("card_swap_hand", {"source_seat": actor.seat, "target_seat": actor.seat})
                 return
             actor.hand, target.hand = target.hand, actor.hand
             self._add_log(
-                f"{actor.seat}号【{actor.name}】对 {target.seat}号【{target.name}】使用【偷梁换柱】，双方互换了全部手牌！"
+                f"{chaos_prefix}{actor.seat}号【{actor.name}】对 {target.seat}号【{target.name}】使用【偷梁换柱】，双方互换了全部手牌！"
             )
             self._add_feed(
                 kind="play_swap_hand",
                 icon="swap_hand",
-                badge="偷梁换柱",
+                badge=f"{chaos_prefix}偷梁换柱",
                 actor=actor,
                 target=target,
                 detail="互换手牌",
@@ -1968,12 +2614,12 @@ class GameEngine:
             target.anti_heal_turns = max(target.anti_heal_turns, 1)
             if trick_kind == "anti_heal":
                 self._add_log(
-                    f"{actor.seat}号【{actor.name}】对 {target.seat}号【{target.name}】打出【禁疗】，1 回合内无法以任何形式回血！"
+                    f"{chaos_prefix}{actor.seat}号【{actor.name}】对 {target.seat}号【{target.name}】打出【禁疗】，1 回合内无法以任何形式回血！"
                 )
                 self._add_feed(
                     kind="play_anti_heal",
                     icon="anti_heal",
-                    badge="禁疗1回合",
+                    badge=f"{chaos_prefix}禁疗1回合",
                     actor=actor,
                     target=target,
                     accent="orange",
@@ -1987,8 +2633,8 @@ class GameEngine:
         target_seat = int(action.get("target_seat", 0))
         if target_seat == actor.seat:
             raise GameError("不能对自己使用【顺手牵羊】。")
-        self._assert_knight_duel_target(actor, target_seat)
         intended = self._player_by_seat(target_seat)
+        self._assert_can_target_by_card(actor, intended)
         if intended.status not in ("alive", "dying"):
             raise GameError("只能对存活或濒死玩家使用【顺手牵羊】。")
         if not intended.hand:
@@ -1998,11 +2644,11 @@ class GameEngine:
         self._discard_card(card)
         self._mark_turn_acted(actor)
 
-        target = self._resolve_chaos_target(actor, target_seat, allow_dying=True)
+        target, shifted = self._resolve_chaos_target(actor, target_seat, allow_dying=True)
         if target.seat == actor.seat:
-            self._execute_trick_effect({"trick_kind": "steal", "source_seat": actor.seat, "target_seat": target.seat})
+            self._execute_trick_effect({"trick_kind": "steal", "source_seat": actor.seat, "target_seat": target.seat, "chaos_shifted": shifted})
             return
-        self.effect_queue.append({"type": "trick_effect", "trick_kind": "steal", "source_seat": actor.seat, "target_seat": target.seat})
+        self.effect_queue.append({"type": "trick_effect", "trick_kind": "steal", "source_seat": actor.seat, "target_seat": target.seat, "chaos_shifted": shifted})
         self._process_queue()
 
     def _action_play_dismantle(self, actor: PlayerState, action: Dict[str, Any]) -> None:
@@ -2010,8 +2656,8 @@ class GameEngine:
         target_seat = int(action.get("target_seat", 0))
         if target_seat == actor.seat:
             raise GameError("不能对自己使用【过河拆桥】。")
-        self._assert_knight_duel_target(actor, target_seat)
         intended = self._player_by_seat(target_seat)
+        self._assert_can_target_by_card(actor, intended)
         if intended.status not in ("alive", "dying"):
             raise GameError("只能对存活或濒死玩家使用【过河拆桥】。")
         if not intended.hand:
@@ -2021,17 +2667,19 @@ class GameEngine:
         self._discard_card(card)
         self._mark_turn_acted(actor)
 
-        target = self._resolve_chaos_target(actor, target_seat, allow_dying=True)
+        target, shifted = self._resolve_chaos_target(actor, target_seat, allow_dying=True)
         if target.seat == actor.seat:
-            self._execute_trick_effect({"trick_kind": "dismantle", "source_seat": actor.seat, "target_seat": target.seat})
+            self._execute_trick_effect({"trick_kind": "dismantle", "source_seat": actor.seat, "target_seat": target.seat, "chaos_shifted": shifted})
             return
-        self.effect_queue.append({"type": "trick_effect", "trick_kind": "dismantle", "source_seat": actor.seat, "target_seat": target.seat})
+        self.effect_queue.append({"type": "trick_effect", "trick_kind": "dismantle", "source_seat": actor.seat, "target_seat": target.seat, "chaos_shifted": shifted})
         self._process_queue()
 
     def _action_play_aoe(
         self, actor: PlayerState, action: Dict[str, Any], card_type: str, card_needed: str
     ) -> None:
         self._require_can_play_cards(actor)
+        if self._is_ghost_void(actor):
+            raise GameError("你当前处于【遁入虚空】状态，期间无法打出伤害性群体牌！")
         if self._active_dueling_knight_for(actor) is not None:
             raise GameError("你正在【骑士决斗】中，不能使用群体锦囊牌。")
 
@@ -2063,7 +2711,12 @@ class GameEngine:
         }
         cw_seats = self._seats_in_cw_arc(actor.seat, actor.seat)
         other_alive = [
-            s for s in cw_seats if s != actor.seat and self._player_by_seat(s).status == "alive"
+            s
+            for s in cw_seats
+            if s != actor.seat
+            and self._player_by_seat(s).status == "alive"
+            and not self._is_ghost_void(self._player_by_seat(s))
+            and not self._is_emperor_protected_from(self._player_by_seat(s), actor)
         ]
         for s in other_alive:
             self.effect_queue.append(
@@ -2106,8 +2759,8 @@ class GameEngine:
         target_seat = int(action.get("target_seat", 0))
         if target_seat == actor.seat:
             raise GameError("不能对自己使用【偷梁换柱】。")
-        self._assert_knight_duel_target(actor, target_seat)
         intended = self._player_by_seat(target_seat)
+        self._assert_can_target_by_card(actor, intended)
         if intended.status not in ("alive", "dying"):
             raise GameError("只能与存活或濒死玩家交换手牌。")
 
@@ -2115,11 +2768,11 @@ class GameEngine:
         self._discard_card(card)
         self._mark_turn_acted(actor)
 
-        target = self._resolve_chaos_target(actor, target_seat, allow_dying=True)
+        target, shifted = self._resolve_chaos_target(actor, target_seat, allow_dying=True)
         if target.seat == actor.seat:
-            self._execute_trick_effect({"trick_kind": "swap_hand", "source_seat": actor.seat, "target_seat": target.seat})
+            self._execute_trick_effect({"trick_kind": "swap_hand", "source_seat": actor.seat, "target_seat": target.seat, "chaos_shifted": shifted})
             return
-        self.effect_queue.append({"type": "trick_effect", "trick_kind": "swap_hand", "source_seat": actor.seat, "target_seat": target.seat})
+        self.effect_queue.append({"type": "trick_effect", "trick_kind": "swap_hand", "source_seat": actor.seat, "target_seat": target.seat, "chaos_shifted": shifted})
         self._process_queue()
 
     def _action_play_imperial_edict(self, actor: PlayerState, action: Dict[str, Any]) -> None:
@@ -2136,7 +2789,13 @@ class GameEngine:
 
         if mode == "anti_heal_others":
             cw_seats = self._seats_in_cw_arc(actor.seat, actor.seat)
-            other_alive = [s for s in cw_seats if s != actor.seat and self._player_by_seat(s).status == "alive"]
+            other_alive = [
+                s
+                for s in cw_seats
+                if s != actor.seat
+                and self._player_by_seat(s).status == "alive"
+                and not self._is_ghost_void(self._player_by_seat(s))
+            ]
             self._add_log(
                 f"{actor.seat}号【{actor.name}】宣读【天子敕令 · 断绝医道】！除其外所有存活玩家将禁疗 1 回合（可用【无懈可击】抵消）！"
             )
@@ -2156,7 +2815,7 @@ class GameEngine:
             cw_seats = self._seats_in_cw_arc(actor.seat, actor.seat)
             for s in cw_seats:
                 p = self._player_by_seat(s)
-                if p.status == "alive":
+                if p.status == "alive" and (p.seat == actor.seat or not self._is_ghost_void(p)):
                     self._draw_cards(p, 1)
             self._add_log(
                 f"{actor.seat}号【{actor.name}】宣读【天子敕令 · 普天同赐】！场上所有存活玩家（含自己）各摸 1 张牌！"
@@ -2175,8 +2834,8 @@ class GameEngine:
         self._require_can_play_cards(actor)
         raw_target = action.get("target_seat")
         target_seat = actor.seat if raw_target is None else int(raw_target)
-        self._assert_knight_duel_target(actor, target_seat)
         intended = self._player_by_seat(target_seat)
+        self._assert_can_target_by_card(actor, intended)
         if intended.status not in ("alive", "dying"):
             raise GameError("只能对存活或濒死玩家使用【妙手回春】。")
 
@@ -2184,15 +2843,16 @@ class GameEngine:
         self._discard_card(card)
         self._mark_turn_acted(actor)
 
-        target = self._resolve_chaos_target(actor, target_seat, allow_dying=True)
+        target, shifted = self._resolve_chaos_target(actor, target_seat, allow_dying=True)
+        chaos_prefix = "[混乱] " if shifted else ""
         target.miracle_heal_buff = True
         self._add_log(
-            f"{actor.seat}号【{actor.name}】对 {target.seat}号【{target.name}】施展【妙手回春】！下次【桃】对其多回 1 血。"
+            f"{chaos_prefix}{actor.seat}号【{actor.name}】对 {target.seat}号【{target.name}】施展【妙手回春】！下次【桃】对其多回 1 血。"
         )
         self._add_feed(
             kind="play_miracle_heal",
             icon="miracle_heal",
-            badge="妙手回春",
+            badge=f"{chaos_prefix}妙手回春",
             actor=actor,
             target=target,
             detail="下口桃+1♥",
@@ -2203,24 +2863,34 @@ class GameEngine:
     def _action_play_purify(self, actor: PlayerState, action: Dict[str, Any]) -> None:
         raw_target = action.get("target_seat")
         target_seat = actor.seat if raw_target is None else int(raw_target)
-        self._require_can_play_cards(actor, allow_purify_break=(target_seat == actor.seat))
-        self._assert_knight_duel_target(actor, target_seat)
+        self._require_can_play_cards(
+            actor,
+            allow_purify_break=(target_seat == actor.seat),
+            allowed_in_immortal_undead=True,
+        )
+        if self._is_immortal_undead_dying(actor) and target_seat == actor.seat:
+            raise GameError("【亡灵】处于不灭濒死阶段，只能对其他玩家使用【净化】。")
         intended = self._player_by_seat(target_seat)
+        self._assert_can_target_by_card(actor, intended)
+        if intended.status == "dying" and target_seat == actor.seat:
+            raise GameError("自己带有【妙手回春】时不能用【净化】救自己，必须由其他玩家对你使用【净化】。")
         can_revive_dying = (
             intended.status == "dying"
+            and intended.seat != actor.seat
             and intended.miracle_heal_buff
             and intended.anti_heal_turns == 0
         )
         if intended.status != "alive" and not can_revive_dying:
-            raise GameError("【净化】只能对存活玩家，或身上带有【妙手回春】的濒死玩家使用。")
+            raise GameError("【净化】只能对存活玩家，或身上带有【妙手回春】的其他濒死玩家使用。")
 
         card = self._pop_card(actor, str(action.get("card_id", "")), "purify")
         self._discard_card(card)
         self._mark_turn_acted(actor)
 
-        target = self._resolve_chaos_target(actor, target_seat, allow_dying=True)
+        target, shifted = self._resolve_chaos_target(actor, target_seat, allow_dying=True)
+        chaos_prefix = "[混乱] " if shifted else ""
         if target.status == "dying":
-            if target.miracle_heal_buff and target.anti_heal_turns == 0:
+            if target.seat != actor.seat and target.miracle_heal_buff and target.anti_heal_turns == 0:
                 target.miracle_heal_buff = False
                 self._revive_target(target, is_peach_card=False, fixed_hp=1)
                 target.anti_heal_turns = 0
@@ -2229,13 +2899,14 @@ class GameEngine:
                     target.sealed_active = False
                     target.sealed_pending = False
                     target.lord_seal_source_seat = None
+                    self._break_vampire_marks_for(target, reason="净化解除", start_cd=True)
                 self._add_log(
-                    f"{actor.seat}号【{actor.name}】对濒死的 {target.seat}号【{target.name}】使用【净化】，消耗【妙手回春】将其救起（恢复至 {target.hp}/{target.max_hp} 血）！"
+                    f"{chaos_prefix}{actor.seat}号【{actor.name}】对濒死的 {target.seat}号【{target.name}】使用【净化】，消耗【妙手回春】将其救起（恢复至 {target.hp}/{target.max_hp} 血）！"
                 )
                 self._add_feed(
                     kind="play_purify",
                     icon="purify",
-                    badge="净化·回春救起",
+                    badge=f"{chaos_prefix}净化·回春救起",
                     actor=actor,
                     target=target,
                     detail=f"回{target.hp}♥",
@@ -2245,11 +2916,11 @@ class GameEngine:
                 self._check_bounty_rogue(target)
                 self._check_win_conditions()
             else:
-                self._add_log(f"{actor.seat}号【{actor.name}】对 {target.seat}号【{target.name}】使用了【净化】。")
+                self._add_log(f"{chaos_prefix}{actor.seat}号【{actor.name}】对 {target.seat}号【{target.name}】使用了【净化】。")
                 self._add_feed(
                     kind="play_purify",
                     icon="purify",
-                    badge="净化",
+                    badge=f"{chaos_prefix}净化",
                     actor=actor,
                     target=target,
                     accent="green",
@@ -2257,10 +2928,10 @@ class GameEngine:
                 self._emit_event("card_purify", {"source_seat": actor.seat, "target_seat": target.seat, "seat": target.seat, "revived": False})
             return
 
-        # Clear visible poison, anti-heal, chaos (never pending unrevealed poison, never miracle_heal_buff)
+        # Clear anti-heal, ALL poison (including unrevealed pending poison), and chaos (never miracle_heal_buff)
         if target.anti_heal_turns > 0:
             target.anti_heal_turns = 0
-        if target.poison_revealed:
+        if target.poison_stage is not None:
             target.poison_stage = None
             target.poison_ticks_remaining = 0
             target.poison_revealed = False
@@ -2273,18 +2944,30 @@ class GameEngine:
                 target.sealed_pending = False
                 target.lord_seal_source_seat = None
             for p in self.players:
-                if p.role == "cowboy" and p.cowboy_target_seat == target.seat:
+                if self._has_skill(p, "cowboy") and p.cowboy_target_seat == target.seat:
                     p.cowboy_target_seat = None
                     p.cowboy_charge = 0
-                if p.role == "knight" and p.knight_duel_target_seat == target.seat:
+                    if self._is_copying_echo(p, "cowboy"):
+                        self._complete_echo_copy_use(p)
+                if self._has_skill(p, "knight") and p.knight_duel_target_seat == target.seat:
                     p.knight_duel_target_seat = None
+                    if self._is_copying_echo(p, "knight"):
+                        self._complete_echo_copy_use(p)
+            for vp in self.players:
+                if vp.vampire_mark_target_seat == target.seat:
+                    vp.vampire_mark_target_seat = None
+                    vp.vampire_mark_turns = 0
+                    if vp.role == "vampire":
+                        self._consume_skill_use(
+                            vp, "vampire_skill_used", "vampire_cooldown", self.settings.vampire_cooldown_turns
+                        )
 
-        # Deliberately do NOT reveal whether any hidden state (e.g. Chaos) was actually cleansed
-        self._add_log(f"{actor.seat}号【{actor.name}】对 {target.seat}号【{target.name}】打出了【净化】。")
+        # Deliberately do NOT reveal whether any hidden state (e.g. Chaos/pending Poison) was cleansed
+        self._add_log(f"{chaos_prefix}{actor.seat}号【{actor.name}】对 {target.seat}号【{target.name}】打出了【净化】。")
         self._add_feed(
             kind="play_purify",
             icon="purify",
-            badge="净化",
+            badge=f"{chaos_prefix}净化",
             actor=actor,
             target=target,
             accent="green",
@@ -2296,8 +2979,8 @@ class GameEngine:
         target_seat = int(action.get("target_seat", 0))
         if target_seat == actor.seat:
             raise GameError("不能对自己使用【禁疗】。")
-        self._assert_knight_duel_target(actor, target_seat)
         intended = self._player_by_seat(target_seat)
+        self._assert_can_target_by_card(actor, intended)
         if intended.status != "alive":
             raise GameError("只能对存活玩家使用【禁疗】。")
 
@@ -2305,11 +2988,11 @@ class GameEngine:
         self._discard_card(card)
         self._mark_turn_acted(actor)
 
-        target = self._resolve_chaos_target(actor, target_seat, allow_dying=False)
+        target, shifted = self._resolve_chaos_target(actor, target_seat, allow_dying=False)
         if target.seat == actor.seat:
-            self._execute_trick_effect({"trick_kind": "anti_heal", "source_seat": actor.seat, "target_seat": target.seat})
+            self._execute_trick_effect({"trick_kind": "anti_heal", "source_seat": actor.seat, "target_seat": target.seat, "chaos_shifted": shifted})
             return
-        self.effect_queue.append({"type": "trick_effect", "trick_kind": "anti_heal", "source_seat": actor.seat, "target_seat": target.seat})
+        self.effect_queue.append({"type": "trick_effect", "trick_kind": "anti_heal", "source_seat": actor.seat, "target_seat": target.seat, "chaos_shifted": shifted})
         self._process_queue()
 
     def _action_play_poison(self, actor: PlayerState, action: Dict[str, Any]) -> None:
@@ -2317,8 +3000,8 @@ class GameEngine:
         target_seat = int(action.get("target_seat", 0))
         if target_seat == actor.seat:
             raise GameError("不能主动对自己使用【毒药】。")
-        self._assert_knight_duel_target(actor, target_seat)
         intended = self._player_by_seat(target_seat)
+        self._assert_can_target_by_card(actor, intended, poison_or_chaos=True)
         if intended.status != "alive":
             raise GameError("只能对存活玩家暗中撒毒。")
 
@@ -2326,16 +3009,17 @@ class GameEngine:
         self._discard_card(card)
         self._mark_turn_acted(actor)
 
-        target = self._resolve_chaos_target(actor, target_seat, allow_dying=False)
+        target, shifted = self._resolve_chaos_target(actor, target_seat, allow_dying=False)
+        chaos_prefix = "[混乱] " if shifted else ""
         target.poison_stage = "pending"
         target.poison_ticks_remaining = 2
         target.poison_revealed = False
 
-        self._add_log(f"{actor.seat}号【{actor.name}】暗中撒出了一包【毒药】（目标未知）…")
+        self._add_log(f"{chaos_prefix}{actor.seat}号【{actor.name}】暗中撒出了一包【毒药】（目标未知）…")
         self._add_feed(
             kind="play_poison",
             icon="poison",
-            badge="暗中撒毒",
+            badge=f"{chaos_prefix}暗中撒毒",
             actor=actor,
             target_text="秘密目标",
             accent="purple",
@@ -2378,8 +3062,8 @@ class GameEngine:
         target_seat = int(action.get("target_seat", 0))
         if target_seat == actor.seat:
             raise GameError("不能主动对自己使用【混沌】。")
-        self._assert_knight_duel_target(actor, target_seat)
         intended = self._player_by_seat(target_seat)
+        self._assert_can_target_by_card(actor, intended, poison_or_chaos=True)
         if intended.status != "alive":
             raise GameError("只能对存活玩家施加【混沌】。")
 
@@ -2387,14 +3071,15 @@ class GameEngine:
         self._discard_card(card)
         self._mark_turn_acted(actor)
 
-        target = self._resolve_chaos_target(actor, target_seat, allow_dying=False)
+        target, shifted = self._resolve_chaos_target(actor, target_seat, allow_dying=False)
+        chaos_prefix = "[混乱] " if shifted else ""
         target.chaos_active = True
 
-        self._add_log(f"{actor.seat}号【{actor.name}】悄悄放出了一缕【混沌】迷雾（目标未知）…")
+        self._add_log(f"{chaos_prefix}{actor.seat}号【{actor.name}】悄悄放出了一缕【混沌】迷雾（目标未知）…")
         self._add_feed(
             kind="play_chaos",
             icon="chaos",
-            badge="暗施混沌",
+            badge=f"{chaos_prefix}暗施混沌",
             actor=actor,
             target_text="秘密目标",
             accent="purple",
@@ -2467,10 +3152,23 @@ class GameEngine:
             )
             self._emit_event("card_nullify", {"seat": actor.seat, "source_seat": source_seat})
         elif mode == "cactus":
-            if not prompt.get("can_cactus") or actor.sealed_active or actor.role != "cactus" or actor.cactus_cooldown > 0:
-                raise GameError("当前无法发动【仙人掌】尖刺反伤。")
+            if (
+                not prompt.get("can_cactus")
+                or actor.sealed_active
+                or not self._has_skill(actor, "cactus")
+                or (not self._is_copying_echo(actor, "cactus") and (actor.cactus_skill_used or actor.cactus_cooldown > 0))
+            ):
+                raise GameError("当前无法发动【仙人掌】荆棘。")
             self.active_prompt = None
-            self._trigger_cactus_reflect(actor, source_seat)
+            self._trigger_cactus_reflect(
+                actor,
+                source_seat,
+                amount=amount,
+                reduce_max_hp=reduce_max_hp,
+                allow_self_save=True,
+                force_instant_dead=False,
+                damage_kind=kind,
+            )
         elif mode == "dodge":
             if actor.sealed_active or not prompt.get("can_dodge", True):
                 raise GameError("当前无法使用【闪】抵消本次攻击！")
@@ -2489,18 +3187,18 @@ class GameEngine:
 
             if actor.chaos_active:
                 actor.chaos_active = False
-                self._add_feed(
-                    kind="chaos_triggered",
-                    icon="chaos",
-                    badge="混乱",
-                    actor=actor,
-                    target_text="出闪偏移",
-                    accent="purple",
-                )
-                self._emit_event("chaos_triggered", {"seat": actor.seat, "kind": "dodge"})
                 if self.rng.random() >= 0.30:
+                    self._emit_event("chaos_triggered", {"seat": actor.seat, "kind": "dodge"})
+                    self._add_feed(
+                        kind="dodge",
+                        icon="dodge",
+                        badge="[混乱] 闪失败",
+                        actor=actor,
+                        target=source_player,
+                        accent="purple",
+                    )
                     self._add_log(
-                        f"【混沌作祟】{actor.seat}号【{actor.name}】虽打出 {dodges_required} 张【闪】，但陷入混沌未能躲避成功！"
+                        f"[混乱] {actor.seat}号【{actor.name}】虽打出 {dodges_required} 张【闪】，但陷入混沌未能躲避成功！"
                     )
                     if kind == "undead_slash":
                         self._mark_thoroughly_dead(actor, badge="斩杀亡灵", target_text="混沌失闪彻底出局")
@@ -2564,7 +3262,7 @@ class GameEngine:
 
         if use_card:
             if actor.sealed_active:
-                raise GameError("处于【领主】威压封锁状态，无法打出【草船借箭】！")
+                raise GameError("处于【领主】领域压制状态，无法打出【草船借箭】！")
             req_id = action.get("card_id")
             if req_id:
                 card = self._pop_card(actor, str(req_id), "borrow_arrows")
@@ -2623,10 +3321,23 @@ class GameEngine:
             )
             self._emit_event("card_nullify", {"seat": actor.seat, "source_seat": source_seat})
         elif mode == "cactus":
-            if not prompt.get("can_cactus") or actor.sealed_active or actor.role != "cactus" or actor.cactus_cooldown > 0:
-                raise GameError("当前无法发动【仙人掌】尖刺反伤。")
+            if (
+                not prompt.get("can_cactus")
+                or actor.sealed_active
+                or not self._has_skill(actor, "cactus")
+                or (not self._is_copying_echo(actor, "cactus") and (actor.cactus_skill_used or actor.cactus_cooldown > 0))
+            ):
+                raise GameError("当前无法发动【仙人掌】荆棘。")
             self.active_prompt = None
-            self._trigger_cactus_reflect(actor, source_seat)
+            self._trigger_cactus_reflect(
+                actor,
+                source_seat,
+                amount=amount,
+                reduce_max_hp=reduce_max_hp,
+                allow_self_save=allow_self_save,
+                force_instant_dead=force_instant_dead,
+                damage_kind=prompt.get("kind"),
+            )
         else:
             self.active_prompt = None
             self.effect_queue.insert(
@@ -2682,10 +3393,15 @@ class GameEngine:
             )
             self._emit_event("card_nullify", {"seat": actor.seat, "source_seat": source_seat})
         elif mode == "cactus":
-            if not prompt.get("can_cactus") or actor.sealed_active or actor.role != "cactus" or actor.cactus_cooldown > 0:
-                raise GameError("当前无法发动【仙人掌】尖刺反伤。")
+            if (
+                not prompt.get("can_cactus")
+                or actor.sealed_active
+                or not self._has_skill(actor, "cactus")
+                or (not self._is_copying_echo(actor, "cactus") and (actor.cactus_skill_used or actor.cactus_cooldown > 0))
+            ):
+                raise GameError("当前无法发动【仙人掌】荆棘。")
             self.active_prompt = None
-            self._trigger_cactus_reflect(actor, source_seat)
+            self._trigger_cactus_reflect(actor, source_seat, amount=1, damage_kind=aoe_type)
         elif mode == "card":
             if actor.sealed_active or not prompt.get("can_card", True):
                 raise GameError(f"当前无法打出【{need_name}】！")
@@ -2703,17 +3419,17 @@ class GameEngine:
 
             if needed == "dodge" and actor.chaos_active:
                 actor.chaos_active = False
-                self._add_feed(
-                    kind="chaos_triggered",
-                    icon="chaos",
-                    badge="混乱",
-                    actor=actor,
-                    target_text="躲避失效",
-                    accent="purple",
-                )
-                self._emit_event("chaos_triggered", {"seat": actor.seat, "kind": "dodge"})
                 if self.rng.random() >= 0.30:
-                    self._add_log(f"【混沌作祟】{actor.seat}号【{actor.name}】打出【闪】响应【{aoe_name}】，但未能闪避成功！")
+                    self._emit_event("chaos_triggered", {"seat": actor.seat, "kind": "dodge"})
+                    self._add_feed(
+                        kind=f"aoe_{needed}",
+                        icon=needed,
+                        badge="[混乱] 闪失败",
+                        actor=actor,
+                        target=source_player,
+                        accent="purple",
+                    )
+                    self._add_log(f"[混乱] {actor.seat}号【{actor.name}】打出【闪】响应【{aoe_name}】，但未能闪避成功！")
                     self.effect_queue.insert(
                         0,
                         {
@@ -2766,7 +3482,7 @@ class GameEngine:
 
         if use_peach:
             if actor.sealed_active:
-                raise GameError("处于【领主】威压封锁状态，无法自救！")
+                raise GameError("处于【领主】领域压制状态，无法自救！")
             if actor.anti_heal_turns > 0:
                 raise GameError("处于【禁疗】状态，无法自救！")
             req_id = action.get("card_id")
@@ -2794,18 +3510,18 @@ class GameEngine:
 
             if actor.chaos_active:
                 actor.chaos_active = False
-                self._add_feed(
-                    kind="chaos_triggered",
-                    icon="chaos",
-                    badge="混乱",
-                    actor=actor,
-                    target_text="自救波动",
-                    accent="purple",
-                )
-                self._emit_event("chaos_triggered", {"seat": actor.seat, "kind": "self_save"})
                 if self.rng.random() >= 0.50:
+                    self._emit_event("chaos_triggered", {"seat": actor.seat, "kind": "self_save"})
+                    self._add_feed(
+                        kind="self_save",
+                        icon=card["type"],
+                        badge=f"[混乱] {cname}自救失败",
+                        actor=actor,
+                        target_text="混沌失效",
+                        accent="purple",
+                    )
                     self._add_log(
-                        f"【混沌作祟】{actor.seat}号【{actor.name}】在濒死瞬间尝试用【{cname}】自救失败！"
+                        f"[混乱] {actor.seat}号【{actor.name}】在濒死瞬间尝试用【{cname}】自救失败！"
                     )
                     self._handle_zero_hp(actor, force_instant_dead=force_instant_dead)
                     self._process_queue()
@@ -2855,7 +3571,7 @@ class GameEngine:
 
         if use_nullify:
             if actor.sealed_active:
-                raise GameError("处于【领主】威压封锁状态，无法打出【无懈可击】！")
+                raise GameError("处于【领主】领域压制状态，无法打出【无懈可击】！")
             match = next((c for c in actor.hand if c["type"] == "nullify"), None)
             if not match:
                 raise GameError("手牌中没有【无懈可击】。")
@@ -2986,27 +3702,29 @@ class GameEngine:
         )
 
         force_dead = not self.settings.demon_duel_revivable
+        if self._has_skill(winner, "demon") and loser.role == "mom":
+            loser.killed_by_demon_duel = True
         self._handle_zero_hp(loser, force_instant_dead=force_dead)
         self._process_queue()
 
     # ------------------------------------------------------------------
-    # Role Skills (17 roles)
+    # Role Skills (25 roles)
     # ------------------------------------------------------------------
 
     def _reveal_skill_user(self, actor: PlayerState) -> None:
         self._reveal_player(actor)
 
     def _action_skill_guard(self, actor: PlayerState, action: Dict[str, Any]) -> None:
-        if actor.role != "guard":
-            raise GameError("只有【守卫】可以发动生命转移。")
+        if not self._has_skill(actor, "guard"):
+            raise GameError("只有【守卫】可以发动生命守护。")
         self._can_use_active_skill(actor)
 
         target_seat = int(action.get("target_seat", 0))
         amount = int(action.get("amount", 0))
         if target_seat == actor.seat:
             raise GameError("不能把生命值转移给自己。")
-        self._assert_knight_duel_target(actor, target_seat)
         target = self._player_by_seat(target_seat)
+        self._assert_can_target_by_skill(actor, target)
         if target.status != "alive":
             raise GameError("只能将生命值转移给存活的玩家。")
         if target.anti_heal_turns > 0:
@@ -3016,15 +3734,17 @@ class GameEngine:
 
         self._mark_turn_acted(actor)
         self._reveal_skill_user(actor)
+        if self._is_copying_echo(actor, "guard"):
+            self._complete_echo_copy_use(actor)
         actor.hp -= amount
         target.hp += amount
         self._add_log(
-            f"【技能暴露】{actor.seat}号【{actor.name}】（守卫）将 {amount} 点生命转移给 {target.seat}号【{target.name}】（目标当前：{target.hp} 血）！"
+            f"【生命守护】{actor.seat}号【{actor.name}】（{ROLES[actor.role]['name']}）将 {amount} 点生命守护转移给 {target.seat}号【{target.name}】（目标当前：{target.hp} 血）！"
         )
         self._add_feed(
             kind="skill_guard",
             icon="guard",
-            badge=f"转血 +{amount}♥",
+            badge=f"守护 +{amount}♥",
             actor=actor,
             target=target,
             accent="green",
@@ -3038,21 +3758,30 @@ class GameEngine:
         self._process_queue()
 
     def _action_skill_loyalist(self, actor: PlayerState) -> None:
-        if actor.role != "loyalist":
+        if not self._has_skill(actor, "loyalist"):
             raise GameError("只有【忠臣】可以发动忠烈自爆。")
         self._can_use_active_skill(actor)
+        is_echo = self._is_copying_echo(actor, "loyalist")
+        if not is_echo and actor.loyalist_cooldown > 0:
+            raise GameError(f"忠臣的【忠烈自爆】冷却中（还需等待 {actor.loyalist_cooldown} 个自己回合开始）。")
 
-        neighbors = self._nearest_alive_neighbors(actor.seat)
+        neighbors = [
+            s for s in self._nearest_alive_neighbors(actor.seat)
+            if not self._is_emperor_protected_from(self._player_by_seat(s), actor)
+        ]
         knight = self._active_dueling_knight_for(actor)
         if knight and any(n != knight.seat for n in neighbors):
             raise GameError(f"你处于与 {knight.seat}号【骑士】的决斗中，自爆会波及其他人，当前无法发动。")
 
-        dmg = max(1, int(self.settings.loyalist_damage or max(1, self.settings.initial_hp - 1)))
+        base_dmg = max(1, int(self.settings.loyalist_damage or max(1, self.settings.initial_hp - 1)))
+        dmg = base_dmg if is_echo else max(1, base_dmg - actor.loyalist_uses)
+        if not is_echo:
+            actor.loyalist_uses += 1
 
         self._mark_turn_acted(actor)
         self._reveal_skill_user(actor)
         self._add_log(
-            f"【技能暴露】{actor.seat}号【{actor.name}】（忠臣）发动忠烈自爆，对相邻存活玩家 {neighbors} 造成 {dmg} 点不可闪避伤害！"
+            f"【技能暴露】{actor.seat}号【{actor.name}】（{ROLES[actor.role]['name']}）发动忠烈自爆，对相邻存活玩家 {neighbors} 造成 {dmg} 点不可闪避伤害{'（保留1滴血）' if is_echo else ''}！"
         )
         self._add_feed(
             kind="skill_loyalist",
@@ -3064,9 +3793,13 @@ class GameEngine:
         )
         self._emit_event("skill_loyalist", {"source_seat": actor.seat, "targets": neighbors, "damage": dmg})
 
-        self._handle_zero_hp(actor, force_instant_dead=False)
-        if self.phase != "playing":
-            return
+        if is_echo:
+            actor.hp = 1
+            self._complete_echo_copy_use(actor)
+        else:
+            self._handle_zero_hp(actor, force_instant_dead=False)
+            if self.phase != "playing":
+                return
 
         for t_seat in neighbors:
             self.effect_queue.append(
@@ -3084,22 +3817,24 @@ class GameEngine:
         self._process_queue()
 
     def _action_skill_cowboy_lock(self, actor: PlayerState, action: Dict[str, Any]) -> None:
-        if actor.role != "cowboy":
+        if not self._has_skill(actor, "cowboy"):
             raise GameError("只有【牛仔】可以发动午时已到。")
         self._can_use_active_skill(actor)
-        if actor.cowboy_skill_used or actor.cowboy_target_seat is not None:
+        is_echo = self._is_copying_echo(actor, "cowboy")
+        if (not is_echo and actor.cowboy_skill_used) or actor.cowboy_target_seat is not None:
             raise GameError("牛仔的【午时已到】整局限使用一次。")
 
         target_seat = int(action.get("target_seat", 0))
         if target_seat == actor.seat:
             raise GameError("不能锁定自己。")
-        self._assert_knight_duel_target(actor, target_seat)
         target = self._player_by_seat(target_seat)
+        self._assert_can_target_by_skill(actor, target)
         if target.status != "alive":
             raise GameError("只能锁定存活玩家。")
 
         self._mark_turn_acted(actor)
-        actor.cowboy_skill_used = True
+        if not is_echo:
+            actor.cowboy_skill_used = True
         actor.cowboy_target_seat = target.seat
         actor.cowboy_charge = 1
         self._reveal_skill_user(actor)
@@ -3109,7 +3844,7 @@ class GameEngine:
             self.draws_remaining = 0
 
         self._add_log(
-            f"【午时已到】{actor.seat}号【{actor.name}】（牛仔）锁定了 {target.seat}号【{target.name}】（初始蓄力 1 点）！蓄力期间无法抽牌或出牌。"
+            f"【午时已到】{actor.seat}号【{actor.name}】（{ROLES[actor.role]['name']}）锁定了 {target.seat}号【{target.name}】（初始蓄力 1 点）！蓄力期间无法抽牌或出牌。"
         )
         self._add_feed(
             kind="skill_cowboy_lock",
@@ -3126,14 +3861,14 @@ class GameEngine:
         )
 
     def _action_skill_cowboy_fire(self, actor: PlayerState) -> None:
-        if actor.role != "cowboy":
+        if not self._has_skill(actor, "cowboy"):
             raise GameError("只有【牛仔】可以开枪。")
         if self.phase != "playing" or self.active_prompt is not None:
             raise GameError("当前无法开枪。")
         if actor.status != "alive":
             raise GameError("只有存活状态下才能开枪。")
         if actor.sealed_active:
-            raise GameError("你当前被【领主】威压封锁，无法开枪。")
+            raise GameError("你当前被【领主】领域压制，无法开枪。")
         if actor.cowboy_target_seat is None:
             raise GameError("牛仔当前未在蓄力锁定状态。")
 
@@ -3141,13 +3876,15 @@ class GameEngine:
         charge = max(1, min(target.hp, actor.cowboy_charge))
         actor.cowboy_target_seat = None
         actor.cowboy_charge = 0
+        if self._is_copying_echo(actor, "cowboy"):
+            self._complete_echo_copy_use(actor)
 
         if target.status != "alive":
             raise GameError("目标已不在存活状态，蓄力失效。")
 
         self._mark_turn_acted(actor)
         self._add_log(
-            f"【午时开枪】{actor.seat}号【牛仔】扣动扳机，对 {target.seat}号【{target.name}】打出 {charge} 点不可闪避伤害！"
+            f"【午时开枪】{actor.seat}号【{ROLES[actor.role]['name']}】扣动扳机，对 {target.seat}号【{target.name}】打出 {charge} 点不可闪避伤害！"
         )
         self._add_feed(
             kind="skill_cowboy_fire",
@@ -3177,27 +3914,31 @@ class GameEngine:
         self._process_queue()
 
     def _action_skill_knight(self, actor: PlayerState, action: Dict[str, Any]) -> None:
-        if actor.role != "knight":
+        if not self._has_skill(actor, "knight"):
             raise GameError("只有【骑士】可以发起骑士决斗。")
         self._can_use_active_skill(actor)
-        if actor.knight_skill_used:
+        is_echo = self._is_copying_echo(actor, "knight")
+        if not is_echo and actor.knight_skill_used:
             raise GameError("骑士决斗整局限使用一次。")
 
         target_seat = int(action.get("target_seat", 0))
         if target_seat == actor.seat:
             raise GameError("不能对自己发起骑士决斗。")
-        self._assert_knight_duel_target(actor, target_seat)
         target = self._player_by_seat(target_seat)
+        self._assert_can_target_by_skill(actor, target)
         if target.status != "alive":
             raise GameError("只能对存活玩家发起骑士决斗。")
 
         self._mark_turn_acted(actor)
-        actor.knight_skill_used = True
+        if not is_echo:
+            actor.knight_skill_used = True
         actor.knight_duel_target_seat = target.seat
         self._reveal_skill_user(actor)
+        if is_echo:
+            self._complete_echo_copy_use(actor)
 
         self._add_log(
-            f"【骑士决斗】{actor.seat}号【{actor.name}】（骑士）挑战 {target.seat}号【{target.name}】！决斗结束前，目标只能对骑士或自己出牌/放技能。"
+            f"【骑士决斗】{actor.seat}号【{actor.name}】（{ROLES[actor.role]['name']}）挑战 {target.seat}号【{target.name}】！决斗结束前，目标只能对决斗发起者或自己出牌/放技能。"
         )
         self._add_feed(
             kind="skill_knight",
@@ -3211,32 +3952,37 @@ class GameEngine:
         self._emit_event("skill_knight", {"source_seat": actor.seat, "target_seat": target.seat})
 
     def _action_skill_killer(self, actor: PlayerState, action: Dict[str, Any]) -> None:
-        if actor.role != "killer":
-            raise GameError("只有【杀手】可以发动暗杀技能。")
+        if not self._has_skill(actor, "killer"):
+            raise GameError("只有【杀手】可以发动斩杀技能。")
         self._can_use_active_skill(actor)
-        if actor.killer_skill_used:
-            raise GameError("杀手的自爆暗杀技能整局只能使用一次。")
+        is_echo = self._is_copying_echo(actor, "killer")
+        if not is_echo and actor.killer_skill_used:
+            raise GameError("杀手的【斩杀】技能整局只能使用一次。")
+        if not is_echo and actor.killer_cooldown > 0:
+            raise GameError(f"杀手的【斩杀】冷却中（还需等待 {actor.killer_cooldown} 个自己回合开始）。")
 
         target_seat = int(action.get("target_seat", 0))
         if target_seat == actor.seat:
-            raise GameError("不能对自己发动暗杀。")
-        self._assert_knight_duel_target(actor, target_seat)
+            raise GameError("不能对自己发动斩杀。")
         target = self._player_by_seat(target_seat)
+        self._assert_can_target_by_skill(actor, target)
         if target.status != "alive":
             raise GameError("目标必须是存活玩家。")
 
         self._mark_turn_acted(actor)
-        actor.killer_skill_used = True
+        self._consume_echo_or_role_skill(
+            actor, "killer", "killer_skill_used", "killer_cooldown", self.settings.killer_cooldown_turns
+        )
         self._reveal_skill_user(actor)
 
         dodge_note = "可被【闪】躲避" if self.settings.killer_skill_dodgeable else "不可被【闪】躲避"
         self._add_log(
-            f"【技能暴露】{actor.seat}号【{actor.name}】（杀手）自爆身份对 {target.seat}号【{target.name}】造成 1 点伤害并扣除 1 点最大生命值（{dodge_note}）！"
+            f"【斩杀】{actor.seat}号【{actor.name}】（{ROLES[actor.role]['name']}）对 {target.seat}号【{target.name}】造成 1 点伤害并扣除 1 点最大生命值（{dodge_note}）！"
         )
         self._add_feed(
             kind="skill_killer",
             icon="killer",
-            badge="暗杀(-1上限)",
+            badge="斩杀(-1上限)",
             actor=actor,
             target=target,
             accent="red",
@@ -3273,30 +4019,34 @@ class GameEngine:
         self._process_queue()
 
     def _action_skill_doctor(self, actor: PlayerState, action: Dict[str, Any]) -> None:
-        if actor.role != "doctor":
+        if not self._has_skill(actor, "doctor"):
             raise GameError("只有【医生】可以发动起死回生。")
         self._can_use_active_skill(actor)
-        if actor.doctor_skill_used:
+        is_echo = self._is_copying_echo(actor, "doctor")
+        if not is_echo and actor.doctor_skill_used:
             raise GameError("医生的【起死回生】整局限使用一次。")
 
         target_seat = int(action.get("target_seat", 0))
         if target_seat == actor.seat:
             raise GameError("不能对自己使用【起死回生】。")
-        self._assert_knight_duel_target(actor, target_seat)
         target = self._player_by_seat(target_seat)
+        self._assert_can_target_by_skill(actor, target)
         if target.status not in ("dead", "dying"):
             raise GameError("只能复活已出局或濒死的玩家。")
         if target.anti_heal_turns > 0:
             raise GameError("目标处于【禁疗】状态，当前无法对其发动【起死回生】。")
 
         self._mark_turn_acted(actor)
-        actor.doctor_skill_used = True
+        if not is_echo:
+            actor.doctor_skill_used = True
         self._reveal_skill_user(actor)
+        if is_echo:
+            self._complete_echo_copy_use(actor)
         previous_hp = max(0, target.hp)
         self._revive_target(target, is_peach_card=False)
 
         self._add_log(
-            f"【技能暴露】{actor.seat}号【{actor.name}】（医生）施展【起死回生】，将 {target.seat}号【{target.name}】复活（恢复至 {target.hp}/{target.max_hp} 血，保留原手牌）！"
+            f"【技能暴露】{actor.seat}号【{actor.name}】（{ROLES[actor.role]['name']}）施展【起死回生】，将 {target.seat}号【{target.name}】复活（恢复至 {target.hp}/{target.max_hp} 血，保留原手牌）！"
         )
         self._add_feed(
             kind="skill_doctor",
@@ -3315,55 +4065,69 @@ class GameEngine:
         self._check_win_conditions()
 
     def _action_skill_detective(self, actor: PlayerState, action: Dict[str, Any]) -> None:
-        if actor.role != "detective":
+        if not self._has_skill(actor, "detective"):
             raise GameError("只有【侦探】可以发动真相大白。")
         self._can_use_active_skill(actor)
-        if actor.detective_skill_used:
+        is_echo = self._is_copying_echo(actor, "detective")
+        if not is_echo and actor.detective_skill_used:
             raise GameError("侦探的【真相大白】整局限使用一次。")
 
         target_seat = int(action.get("target_seat", 0))
         if target_seat == actor.seat:
             raise GameError("不能对自己使用【真相大白】。")
-        self._assert_knight_duel_target(actor, target_seat)
         target = self._player_by_seat(target_seat)
+        self._assert_can_target_by_skill(actor, target)
         if target.status not in ("alive", "dying"):
             raise GameError("只能对存活或濒死玩家发动【真相大白】。")
         if target.revealed:
             raise GameError("该玩家的身份已经公开。")
 
         self._mark_turn_acted(actor)
-        actor.detective_skill_used = True
+        if not is_echo:
+            actor.detective_skill_used = True
         self._reveal_skill_user(actor)
+        if is_echo:
+            self._complete_echo_copy_use(actor)
         role_name = ROLES[target.role]["name"]
 
-        self._add_log(
-            f"【技能暴露】{actor.seat}号【{actor.name}】（侦探）发动【真相大白】，揭露 {target.seat}号【{target.name}】是【{role_name}】！"
-        )
+        trickster_drawn = 0
+        if target.role == "trickster":
+            trickster_drawn = len(self._draw_cards(target, 2))
+            self._add_log(
+                f"【真相大白】{actor.seat}号【{actor.name}】（{ROLES[actor.role]['name']}）揭露 {target.seat}号【{target.name}】是【{role_name}】，欺诈师立刻抽取了 {trickster_drawn} 张牌！"
+            )
+        else:
+            self._add_log(
+                f"【技能暴露】{actor.seat}号【{actor.name}】（{ROLES[actor.role]['name']}）发动【真相大白】，揭露 {target.seat}号【{target.name}】是【{role_name}】！"
+            )
         self._add_feed(
             kind="skill_detective",
             icon="detective",
             badge="真相大白",
             actor=actor,
             target=target,
-            detail=role_name,
+            detail=f"{role_name}" + (f" · +{trickster_drawn}牌" if trickster_drawn else ""),
             accent="blue",
         )
-        self._emit_event("skill_detective", {"source_seat": actor.seat, "target_seat": target.seat, "role": target.role})
+        self._emit_event("skill_detective", {"source_seat": actor.seat, "target_seat": target.seat, "role": target.role, "trickster_drawn": trickster_drawn})
         self._reveal_player(target, by_detective=actor.seat)
         self._check_win_conditions()
 
     def _action_skill_assassin(self, actor: PlayerState, action: Dict[str, Any]) -> None:
-        if actor.role != "assassin":
-            raise GameError("只有【刺客】可以发动精准刺杀。")
+        if not self._has_skill(actor, "assassin"):
+            raise GameError("只有【刺客】可以发动刺杀。")
         self._can_use_active_skill(actor)
-        if actor.assassin_skill_used:
-            raise GameError("刺客的【精准刺杀】整局限使用一次。")
+        is_echo = self._is_copying_echo(actor, "assassin")
+        if not is_echo and actor.assassin_skill_used:
+            raise GameError("刺客的【刺杀】整局限使用一次。")
+        if not is_echo and actor.assassin_cooldown > 0:
+            raise GameError(f"刺客的【刺杀】冷却中（还需等待 {actor.assassin_cooldown} 个自己回合开始）。")
 
         target_seat = int(action.get("target_seat", 0))
         if target_seat == actor.seat:
             raise GameError("不能刺杀自己。")
-        self._assert_knight_duel_target(actor, target_seat)
         target = self._player_by_seat(target_seat)
+        self._assert_can_target_by_skill(actor, target)
         if target.status != "alive":
             raise GameError("只能刺杀存活玩家。")
         if target.revealed:
@@ -3374,15 +4138,18 @@ class GameEngine:
             raise GameError("请选择有效的猜测职业。")
 
         self._mark_turn_acted(actor)
-        actor.assassin_skill_used = True
+        self._consume_echo_or_role_skill(
+            actor, "assassin", "assassin_skill_used", "assassin_cooldown", self.settings.assassin_cooldown_turns
+        )
         self._reveal_skill_user(actor)
         guess_name = ROLES[guessed_role]["name"]
 
         if target.role == guessed_role:
+            self._reveal_player(target, by_assassin=actor.seat)
             if target.hp > 1:
                 dmg = target.hp - 1
                 self._add_log(
-                    f"【精准刺杀命中！】{actor.seat}号【{actor.name}】精准猜中 {target.seat}号【{target.name}】是【{guess_name}】，使其重创掉至 1 血！"
+                    f"【刺杀命中！】{actor.seat}号【{actor.name}】精准猜中 {target.seat}号【{target.name}】是【{guess_name}】，公开其身份并使其重创掉至 1 血！"
                 )
                 self._add_feed(
                     kind="skill_assassin",
@@ -3390,7 +4157,7 @@ class GameEngine:
                     badge=f"猜中·{guess_name}",
                     actor=actor,
                     target=target,
-                    detail="降至1血",
+                    detail="公开身份·1血",
                     accent="red",
                 )
                 self._emit_event(
@@ -3400,7 +4167,7 @@ class GameEngine:
                 self._apply_damage(target.seat, dmg, source_seat=actor.seat, allow_self_save=False)
             else:
                 self._add_log(
-                    f"【精准刺杀毙命！】{actor.seat}号【{actor.name}】精准猜中 1 血的 {target.seat}号【{target.name}】是【{guess_name}】，{'令其进入亡灵濒死！' if target.role == 'undead' else '直接将其秒杀出局！'}"
+                    f"【刺杀毙命！】{actor.seat}号【{actor.name}】精准猜中 1 血的 {target.seat}号【{target.name}】是【{guess_name}】，公开其身份并{'令其进入亡灵濒死！' if target.role == 'undead' else '直接将其秒杀出局！'}"
                 )
                 self._add_feed(
                     kind="skill_assassin",
@@ -3424,7 +4191,7 @@ class GameEngine:
                 )
         else:
             self._add_log(
-                f"【精准刺杀落空】{actor.seat}号【{actor.name}】（刺客）猜测 {target.seat}号【{target.name}】为【{guess_name}】失败，刺客身份暴露且技能失效！"
+                f"【刺杀落空】{actor.seat}号【{actor.name}】（{ROLES[actor.role]['name']}）猜测 {target.seat}号【{target.name}】为【{guess_name}】失败，身份暴露！"
             )
             self._add_feed(
                 kind="skill_assassin",
@@ -3442,22 +4209,27 @@ class GameEngine:
             self._check_win_conditions()
 
     def _action_skill_lord(self, actor: PlayerState, action: Dict[str, Any]) -> None:
-        if actor.role != "lord":
-            raise GameError("只有【领主】可以发动威压封锁。")
+        if not self._has_skill(actor, "lord"):
+            raise GameError("只有【领主】可以发动领域压制。")
         self._can_use_active_skill(actor)
-        if actor.lord_skill_used:
-            raise GameError("领主的威压封锁整局限使用一次。")
+        is_echo = self._is_copying_echo(actor, "lord")
+        if not is_echo and actor.lord_skill_used:
+            raise GameError("领主的领域压制整局限使用一次。")
+        if not is_echo and actor.lord_cooldown > 0:
+            raise GameError(f"领主的【领域压制】冷却中（还需等待 {actor.lord_cooldown} 个自己回合开始）。")
 
         target_seat = int(action.get("target_seat", 0))
         if target_seat == actor.seat:
             raise GameError("不能封锁自己。")
-        self._assert_knight_duel_target(actor, target_seat)
         target = self._player_by_seat(target_seat)
+        self._assert_can_target_by_skill(actor, target)
         if target.status != "alive":
             raise GameError("只能封锁存活玩家。")
 
         self._mark_turn_acted(actor)
-        actor.lord_skill_used = True
+        self._consume_echo_or_role_skill(
+            actor, "lord", "lord_skill_used", "lord_cooldown", self.settings.lord_cooldown_turns
+        )
         self._reveal_skill_user(actor)
 
         deferred = (self.current_seat == target.seat and self.current_turn_acted)
@@ -3465,12 +4237,12 @@ class GameEngine:
         if deferred:
             target.sealed_pending = True
             self._add_log(
-                f"【威压封锁】{actor.seat}号【{actor.name}】（领主）封锁了 {target.seat}号【{target.name}】（因本回合已行动，将推迟至其下回合生效）！"
+                f"【领域压制】{actor.seat}号【{actor.name}】（{ROLES[actor.role]['name']}）封锁了 {target.seat}号【{target.name}】（因本回合已行动，将推迟至其下回合生效）！"
             )
             self._add_feed(
                 kind="skill_lord",
                 icon="lord",
-                badge="威压·下轮生效",
+                badge="压制·下轮生效",
                 actor=actor,
                 target=target,
                 detail="本回合已行动",
@@ -3482,12 +4254,12 @@ class GameEngine:
                 self.sub_phase = "action"
                 self.draws_remaining = 0
             self._add_log(
-                f"【威压封锁】{actor.seat}号【{actor.name}】（领主）封锁了 {target.seat}号【{target.name}】！持续至其回合结束前无法抽牌、出牌、防御或自救！"
+                f"【领域压制】{actor.seat}号【{actor.name}】（{ROLES[actor.role]['name']}）封锁了 {target.seat}号【{target.name}】！持续至其回合结束前无法抽牌、出牌、防御或自救！"
             )
             self._add_feed(
                 kind="skill_lord",
                 icon="lord",
-                badge="威压封锁",
+                badge="领域压制",
                 actor=actor,
                 target=target,
                 detail="禁抽禁出禁闪",
@@ -3499,27 +4271,32 @@ class GameEngine:
         self._check_win_conditions()
 
     def _action_skill_reaper(self, actor: PlayerState, action: Dict[str, Any]) -> None:
-        if actor.role != "reaper":
-            raise GameError("只有【死神】可以发动灵魂收割。")
+        if not self._has_skill(actor, "reaper"):
+            raise GameError("只有【死神】可以发动死亡收割。")
         self._can_use_active_skill(actor)
-        if actor.reaper_skill_used:
-            raise GameError("死神的灵魂收割整局限使用一次。")
+        is_echo = self._is_copying_echo(actor, "reaper")
+        if not is_echo and actor.reaper_skill_used:
+            raise GameError("死神的死亡收割整局限使用一次。")
+        if not is_echo and actor.reaper_cooldown > 0:
+            raise GameError(f"死神的【死亡收割】冷却中（还需等待 {actor.reaper_cooldown} 个自己回合开始）。")
 
         target_seat = int(action.get("target_seat", 0))
         if target_seat == actor.seat:
             raise GameError("不能收割自己。")
-        self._assert_knight_duel_target(actor, target_seat)
         target = self._player_by_seat(target_seat)
+        self._assert_can_target_by_skill(actor, target)
         if target.status != "alive" or target.hp != 1:
             raise GameError("死神只能收割当前仅剩 1 滴血的存活玩家。")
 
         self._mark_turn_acted(actor)
-        actor.reaper_skill_used = True
+        self._consume_echo_or_role_skill(
+            actor, "reaper", "reaper_skill_used", "reaper_cooldown", self.settings.reaper_cooldown_turns
+        )
         self._reveal_skill_user(actor)
 
         if target.role == "undead":
             self._add_log(
-                f"【灵魂收割】{actor.seat}号【死神】斩下镰刀！{target.seat}号【亡灵】陷入不灭濒死态！"
+                f"【死亡收割】{actor.seat}号【{ROLES[actor.role]['name']}】斩下镰刀！{target.seat}号【亡灵】陷入不灭濒死态！"
             )
             self._add_feed(
                 kind="skill_reaper",
@@ -3535,12 +4312,12 @@ class GameEngine:
             self._handle_zero_hp(target, force_instant_dead=False)
         else:
             self._add_log(
-                f"【灵魂收割】{actor.seat}号【死神】挥舞死神镰刀，强行收割了 1 血的 {target.seat}号【{target.name}】使其彻底出局！"
+                f"【死亡收割】{actor.seat}号【{ROLES[actor.role]['name']}】挥舞死神镰刀，强行收割了 1 血的 {target.seat}号【{target.name}】使其彻底出局！"
             )
             self._add_feed(
                 kind="skill_reaper",
                 icon="reaper",
-                badge="灵魂收割",
+                badge="死亡收割",
                 actor=actor,
                 target=target,
                 detail="1血强杀",
@@ -3553,19 +4330,24 @@ class GameEngine:
         self._process_queue()
 
     def _action_skill_madman(self, actor: PlayerState) -> None:
-        if actor.role != "madman":
+        if not self._has_skill(actor, "madman"):
             raise GameError("只有【疯子】可以发动疯狂抽牌。")
         self._can_use_active_skill(actor)
-        if actor.madman_cooldown > 0:
+        is_echo = self._is_copying_echo(actor, "madman")
+        if not is_echo and actor.madman_skill_used:
+            raise GameError("疯子的【疯狂抽牌】整局限使用一次。")
+        if not is_echo and actor.madman_cooldown > 0:
             raise GameError(f"疯子的【疯狂抽牌】冷却中（还需等待 {actor.madman_cooldown} 次回合开始）。")
 
         self._mark_turn_acted(actor)
-        actor.madman_cooldown = 2
+        self._consume_echo_or_role_skill(
+            actor, "madman", "madman_skill_used", "madman_cooldown", self.settings.madman_cooldown_turns
+        )
         self._reveal_skill_user(actor)
         drawn = self._draw_cards(actor, 2)
 
         self._add_log(
-            f"【疯狂抽牌】{actor.seat}号【{actor.name}】（疯子）暴露身份并扣除 1 点生命，疯狂抽取了 {len(drawn)} 张牌！"
+            f"【疯狂抽牌】{actor.seat}号【{actor.name}】（{ROLES[actor.role]['name']}）扣除 1 点生命，疯狂抽取了 {len(drawn)} 张牌！"
         )
         self._add_feed(
             kind="skill_madman",
@@ -3580,22 +4362,24 @@ class GameEngine:
         self._process_queue()
 
     def _action_skill_demon(self, actor: PlayerState, action: Dict[str, Any]) -> None:
-        if actor.role != "demon":
+        if not self._has_skill(actor, "demon"):
             raise GameError("只有【恶魔之子】可以发起生死单挑。")
         self._can_use_active_skill(actor)
 
         target_seat = int(action.get("target_seat", 0))
         if target_seat == actor.seat:
             raise GameError("不能对自己发起单挑。")
-        self._assert_knight_duel_target(actor, target_seat)
         target = self._player_by_seat(target_seat)
+        self._assert_can_target_by_skill(actor, target)
         if target.status != "alive":
             raise GameError("只能对存活玩家发起生死单挑。")
 
         self._mark_turn_acted(actor)
         self._reveal_skill_user(actor)
+        if self._is_copying_echo(actor, "demon"):
+            self._complete_echo_copy_use(actor)
         self._add_log(
-            f"【技能暴露】{actor.seat}号【{actor.name}】（恶魔之子）向 {target.seat}号【{target.name}】发起生死单挑（剪刀石头布）！"
+            f"【技能暴露】{actor.seat}号【{actor.name}】（{ROLES[actor.role]['name']}）向 {target.seat}号【{target.name}】发起生死单挑（剪刀石头布）！"
         )
         self._add_feed(
             kind="skill_demon",
@@ -3615,6 +4399,416 @@ class GameEngine:
             "last_tie": None,
         }
         self._check_win_conditions()
+
+    def _action_skill_echo(self, actor: PlayerState, action: Dict[str, Any]) -> None:
+        if actor.role != "echo":
+            raise GameError("只有【回声】可以发动人格复制。")
+        self._can_use_active_skill(actor)
+        if actor.echo_copied_role is not None:
+            raise GameError(f"你当前正持有复制来的【{ROLES[actor.echo_copied_role]['skill_name']}】，请先使用它。")
+        if actor.echo_skill_used:
+            raise GameError("回声的【人格复制】整局限使用一次。")
+        if actor.echo_cooldown > 0:
+            raise GameError(f"回声的【人格复制】冷却中（还需等待 {actor.echo_cooldown} 个自己回合开始）。")
+
+        target_seat = int(action.get("target_seat", 0))
+        if target_seat == actor.seat:
+            raise GameError("不能复制自己。")
+        target = self._player_by_seat(target_seat)
+        self._assert_can_target_by_skill(actor, target)
+        if target.status != "alive":
+            raise GameError("只能复制存活玩家的技能。")
+        if target.role in ("bounty", "trickster", "echo"):
+            raise GameError(f"无法复制【{ROLES[target.role]['name']}】的技能。")
+
+        self._mark_turn_acted(actor)
+        self._reveal_skill_user(actor)
+        copied_role = target.role
+        actor.echo_copied_role = copied_role
+        # Intentionally hide copied_role from public logs and public feed!
+        self._add_log(
+            f"【人格复制】{actor.seat}号【{actor.name}】（回声）公开身份并复制了 {target.seat}号【{target.name}】的能力（具体技能保密）！"
+        )
+        self._add_feed(
+            kind="skill_echo",
+            icon="echo",
+            badge="人格复制",
+            actor=actor,
+            target=target,
+            detail="复制能力(保密)",
+            accent="purple",
+        )
+        self._emit_event("skill_echo", {"source_seat": actor.seat, "target_seat": target.seat})
+        self._emit_event(
+            "skill_echo_secret",
+            {
+                "seat": actor.seat,
+                "target_seat": target.seat,
+                "copied_role": copied_role,
+                "copied_role_name": ROLES[copied_role]["name"],
+                "copied_skill_name": ROLES[copied_role]["skill_name"],
+            },
+        )
+        self._check_win_conditions()
+
+    def _action_skill_vampire(self, actor: PlayerState, action: Dict[str, Any]) -> None:
+        if not self._has_skill(actor, "vampire"):
+            raise GameError("只有【吸血鬼】可以发动猩红注入。")
+        self._can_use_active_skill(actor)
+        is_echo = self._is_copying_echo(actor, "vampire")
+        if actor.vampire_mark_target_seat is not None:
+            raise GameError("当前已有激活的【猩红注入】标记，结束前无法再次施放。")
+        if not is_echo and actor.vampire_skill_used:
+            raise GameError("吸血鬼的【猩红注入】整局限使用一次。")
+        if not is_echo and actor.vampire_cooldown > 0:
+            raise GameError(f"吸血鬼的【猩红注入】冷却中（还需等待 {actor.vampire_cooldown} 个自己回合开始）。")
+
+        target_seat = int(action.get("target_seat", 0))
+        if target_seat == actor.seat:
+            raise GameError("不能对自己发动【猩红注入】。")
+        target = self._player_by_seat(target_seat)
+        self._assert_can_target_by_skill(actor, target)
+        if target.status != "alive":
+            raise GameError("只能对存活玩家打上【猩红注入】标记。")
+
+        self._mark_turn_acted(actor)
+        self._reveal_skill_user(actor)
+        if is_echo:
+            self._complete_echo_copy_use(actor)
+        actor.vampire_mark_target_seat = target.seat
+        actor.vampire_mark_turns = 0
+
+        healed = self._heal_vampire_overflow(actor, 1)
+        heal_note = f"，自身回复 {healed} 血（当前 {actor.hp} 血）" if healed > 0 else ""
+        self._add_log(
+            f"【猩红注入】{actor.seat}号【{actor.name}】（{ROLES[actor.role]['name']}）对 {target.seat}号【{target.name}】打上猩红标记，立刻吸取 1 血{heal_note}（接下来第 1/3/5/7 回合初持续吸取）！"
+        )
+        self._add_feed(
+            kind="skill_vampire",
+            icon="vampire",
+            badge="猩红注入 -1/+1♥",
+            actor=actor,
+            target=target,
+            detail="持续8回合",
+            accent="red",
+        )
+        self._emit_event(
+            "skill_vampire",
+            {"source_seat": actor.seat, "target_seat": target.seat, "healed": healed},
+        )
+        self._apply_damage(target.seat, 1, source_seat=actor.seat, allow_self_save=True, damage_kind="vampire_cast")
+        self._process_queue()
+
+    def _action_skill_ghost(self, actor: PlayerState) -> None:
+        if not self._has_skill(actor, "ghost"):
+            raise GameError("只有【幽灵】可以发动遁入虚空。")
+        self._can_use_active_skill(actor, allow_while_sealed=True)
+        is_echo = self._is_copying_echo(actor, "ghost")
+        if not is_echo and actor.ghost_skill_used:
+            raise GameError("幽灵的【遁入虚空】整局限使用一次。")
+        if not is_echo and actor.ghost_cooldown > 0:
+            raise GameError(f"幽灵的【遁入虚空】冷却中（还需等待 {actor.ghost_cooldown} 个自己回合开始）。")
+
+        self._mark_turn_acted(actor)
+        self._consume_echo_or_role_skill(
+            actor, "ghost", "ghost_skill_used", "ghost_cooldown", self.settings.ghost_cooldown_turns
+        )
+        self._reveal_skill_user(actor)
+
+        # Cleanse card debuffs, vampire mark, and all skill locks
+        actor.anti_heal_turns = 0
+        actor.poison_stage = None
+        actor.poison_ticks_remaining = 0
+        actor.poison_revealed = False
+        actor.chaos_active = False
+        self._break_vampire_marks_for(actor, reason="遁入虚空净化", start_cd=True)
+        self._unlock_locks_on_target(actor, reason_label="虚空", use_initiator_cd=True)
+
+        actor.ghost_void_turns = 4
+        self._add_log(
+            f"【遁入虚空】{actor.seat}号【{actor.name}】（{ROLES[actor.role]['name']}）解除全部负面状态与锁定，进入虚空 4 回合（全免疫且不可造成伤害）！"
+        )
+        self._add_feed(
+            kind="skill_ghost",
+            icon="ghost",
+            badge="遁入虚空 4回合",
+            actor=actor,
+            target_text="全解控·不可选中",
+            accent="blue",
+        )
+        self._emit_event("skill_ghost", {"seat": actor.seat, "turns": 4})
+
+    def _action_skill_succubus(self, actor: PlayerState, action: Dict[str, Any]) -> None:
+        if not self._has_skill(actor, "succubus"):
+            raise GameError("只有【魅魔】可以发动魅惑。")
+        self._can_use_active_skill(actor)
+        is_echo = self._is_copying_echo(actor, "succubus")
+        if not is_echo and actor.succubus_skill_used:
+            raise GameError("魅魔的【魅惑】整局限使用一次。")
+        if not is_echo and actor.succubus_cooldown > 0:
+            raise GameError(f"魅魔的【魅惑】冷却中（还需等待 {actor.succubus_cooldown} 个自己回合开始）。")
+
+        target_seat = int(action.get("target_seat", 0))
+        if target_seat == actor.seat:
+            raise GameError("不能魅惑自己。")
+        target = self._player_by_seat(target_seat)
+        self._assert_can_target_by_skill(actor, target)
+        if not ((target.status == "alive" and target.hp == 1) or target.status == "dying"):
+            raise GameError("【魅惑】只能选择仅剩 1 滴血或处于濒死状态的玩家。")
+        if target.role == "mom" and target.revealed:
+            raise GameError("已公开身份的【妈妈】无法被【魅惑】选中。")
+
+        self._mark_turn_acted(actor)
+        self._consume_echo_or_role_skill(
+            actor, "succubus", "succubus_skill_used", "succubus_cooldown", self.settings.succubus_cooldown_turns
+        )
+        self._reveal_skill_user(actor)
+
+        if target.role == "mom":
+            self._add_log(
+                f"【魅惑破隐】{actor.seat}号【{actor.name}】（{ROLES[actor.role]['name']}）对 {target.seat}号【{target.name}】发动【魅惑】，触发其身份暴露——竟然是【妈妈】！"
+            )
+            self._add_feed(
+                kind="skill_succubus",
+                icon="succubus",
+                badge="魅惑·暴露妈妈",
+                actor=actor,
+                target=target,
+                detail="真实身份:妈妈",
+                accent="pink",
+            )
+            self._emit_event("skill_succubus", {"source_seat": actor.seat, "target_seat": target.seat, "mom_exposed": True})
+            self._reveal_player(target, by_succubus=actor.seat)
+            self._check_win_conditions()
+            return
+
+        was_dying = target.status == "dying"
+        if was_dying:
+            self._revive_target(target, is_peach_card=False, fixed_hp=1)
+        target.bounty_rogue = False
+        if target.role == "bounty":
+            target.bounty_joined_faction = "killer"
+        target.faction = "killer"
+        target.charmed_to_killer = True
+        # Deliberately keep target.role unrevealed and report identically regardless of original faction!
+        self._add_log(
+            f"【魅惑归降】{actor.seat}号【{actor.name}】（{ROLES[actor.role]['name']}）魅惑了 {target.seat}号【{target.name}】"
+            + ("（从濒死状态救起），" if was_dying else "，")
+            + "使其公开归属杀手阵营并保留原有技能（原身份保密）！"
+        )
+        self._add_feed(
+            kind="skill_succubus",
+            icon="succubus",
+            badge="魅惑·归入杀手",
+            actor=actor,
+            target=target,
+            detail="已救起·杀手阵营" if was_dying else "杀手阵营",
+            accent="pink",
+        )
+        self._emit_event(
+            "skill_succubus",
+            {"source_seat": actor.seat, "target_seat": target.seat, "mom_exposed": False, "revived": was_dying},
+        )
+        self._check_same_faction_unlocks(target)
+        self._check_win_conditions()
+
+    def _action_skill_alchemist(self, actor: PlayerState, action: Dict[str, Any]) -> None:
+        if not self._has_skill(actor, "alchemist"):
+            raise GameError("只有【炼金术师】可以发动炼金术。")
+        self._can_use_active_skill(actor)
+        is_echo = self._is_copying_echo(actor, "alchemist")
+        if not is_echo:
+            if actor.alchemist_charges <= 0:
+                raise GameError("【炼金术】当前没有可用充能次数。")
+            if actor.alchemist_last_used_seq == self._turn_sequence:
+                raise GameError("每回合最多只能发动 1 次【炼金术】。")
+
+        card_ids = action.get("card_ids") or []
+        if not isinstance(card_ids, list) or not (1 <= len(card_ids) <= 3) or len(set(card_ids)) != len(card_ids):
+            raise GameError("请选择 1 到 3 张不同的手牌进行炼金转化。")
+        if len(actor.hand) < len(card_ids):
+            raise GameError("手牌数量不足。")
+
+        removed_cards = [self._pop_card(actor, str(cid)) for cid in card_ids]
+        for c in removed_cards:
+            self._discard_card(c)
+
+        new_cards: List[Dict[str, str]] = []
+        for orig in removed_cards:
+            weighted_pool = [
+                ctype
+                for ctype in CARD_TYPES
+                if ctype != orig["type"] and self.settings.deck_weights.get(ctype, 0) > 0
+            ]
+            if not weighted_pool:
+                weighted_pool = [ctype for ctype in CARD_TYPES if ctype != orig["type"]]
+            chosen_type = self.rng.choice(weighted_pool)
+            new_card = {"id": uuid.uuid4().hex[:10], "type": chosen_type}
+            actor.hand.append(new_card)
+            new_cards.append(new_card)
+
+        self._mark_turn_acted(actor)
+        self._reveal_skill_user(actor)
+        if is_echo:
+            self._complete_echo_copy_use(actor)
+        else:
+            actor.alchemist_charges -= 1
+            actor.alchemist_last_used_seq = self._turn_sequence
+            if (
+                self.settings.alchemist_cooldown_turns > 0
+                and actor.alchemist_charges < 2
+                and actor.alchemist_recharge_turns == 0
+            ):
+                actor.alchemist_recharge_turns = self.settings.alchemist_cooldown_turns
+
+        self._add_log(
+            f"【炼金术】{actor.seat}号【{actor.name}】（{ROLES[actor.role]['name']}）将 {len(removed_cards)} 张手牌炼化为 {len(new_cards)} 张不同类型的随机新牌！"
+        )
+        self._add_feed(
+            kind="skill_alchemist",
+            icon="alchemist",
+            badge=f"炼金 ×{len(removed_cards)}",
+            actor=actor,
+            target_text="转化为新牌",
+            accent="gold",
+        )
+        self._emit_event("skill_alchemist", {"seat": actor.seat, "count": len(removed_cards)})
+
+    def _action_skill_bishop(self, actor: PlayerState, action: Dict[str, Any]) -> None:
+        if not self._has_skill(actor, "bishop"):
+            raise GameError("只有【主教】可以发动赐福。")
+        self._can_use_active_skill(actor)
+        is_echo = self._is_copying_echo(actor, "bishop")
+        if not is_echo and actor.bishop_skill_used:
+            raise GameError("主教的【赐福】整局限使用一次。")
+        if not is_echo and actor.bishop_cooldown > 0:
+            raise GameError(f"主教的【赐福】冷却中（还需等待 {actor.bishop_cooldown} 个自己回合开始）。")
+
+        raw_target = action.get("target_seat")
+        target_seat = actor.seat if raw_target is None else int(raw_target)
+        target = self._player_by_seat(target_seat)
+        self._assert_can_target_by_skill(actor, target)
+        if target.status != "alive":
+            raise GameError("只能对存活玩家发动【赐福】。")
+
+        self._mark_turn_acted(actor)
+        self._consume_echo_or_role_skill(
+            actor, "bishop", "bishop_skill_used", "bishop_cooldown", self.settings.bishop_cooldown_turns
+        )
+        self._reveal_skill_user(actor)
+
+        immediate_first = (target.seat == self.current_seat)
+        target.bishop_blessing_turns = 2 if immediate_first else 3
+
+        self._add_log(
+            f"【圣光赐福】{actor.seat}号【{actor.name}】（{ROLES[actor.role]['name']}）为 {target.seat}号【{target.name}】降下 3 回合神圣赐福！"
+        )
+        self._add_feed(
+            kind="skill_bishop",
+            icon="bishop",
+            badge="圣光赐福 3回合",
+            actor=actor,
+            target=target,
+            detail="每回合随机增益",
+            accent="green",
+        )
+        self._emit_event("skill_bishop", {"source_seat": actor.seat, "target_seat": target.seat})
+        if immediate_first:
+            self._trigger_bishop_blessing(target)
+
+    def _action_skill_emperor(self, actor: PlayerState, action: Dict[str, Any]) -> None:
+        if not self._has_skill(actor, "emperor"):
+            raise GameError("只有【皇帝】可以发动御驾亲征。")
+        self._can_use_active_skill(actor)
+        is_echo = self._is_copying_echo(actor, "emperor")
+        if not is_echo and actor.emperor_skill_used:
+            raise GameError("皇帝的【御驾亲征】整局限使用一次。")
+        if not is_echo and actor.emperor_cooldown > 0:
+            raise GameError(f"皇帝的【御驾亲征】冷却中（还需等待 {actor.emperor_cooldown} 个自己回合开始）。")
+
+        if len(actor.hand) < 3:
+            raise GameError("发动【御驾亲征】需要手中至少持有 3 张手牌。")
+        card_ids = action.get("card_ids") or []
+        if not isinstance(card_ids, list) or len(card_ids) != 3 or len(set(card_ids)) != 3:
+            raise GameError("必须自选丢弃 3 张不同的手牌来发动【御驾亲征】。")
+
+        target_seat = int(action.get("target_seat", 0))
+        if target_seat == actor.seat:
+            raise GameError("不能对自己发动【御驾亲征】。")
+        target = self._player_by_seat(target_seat)
+        self._assert_can_target_by_skill(actor, target)
+        if target.status != "alive":
+            raise GameError("只能指定存活玩家发动【御驾亲征】。")
+
+        for cid in card_ids:
+            self._discard_card(self._pop_card(actor, str(cid)))
+
+        self._mark_turn_acted(actor)
+        self._consume_echo_or_role_skill(
+            actor, "emperor", "emperor_skill_used", "emperor_cooldown", self.settings.emperor_cooldown_turns
+        )
+        self._reveal_skill_user(actor)
+        actor.emperor_ward_target_seat = target.seat
+        actor.emperor_ward_turns = 4
+
+        self._add_log(
+            f"【御驾亲征】{actor.seat}号【{actor.name}】（{ROLES[actor.role]['name']}）弃置 3 张牌钦点 {target.seat}号【{target.name}】！4回合内 {target.seat}号 无法对其造成伤害、撒毒、混乱或用技能选中他！"
+        )
+        self._add_feed(
+            kind="skill_emperor",
+            icon="emperor",
+            badge="御驾亲征 4回合",
+            actor=actor,
+            target=target,
+            detail="免疫伤害/毒/乱/技",
+            accent="gold",
+        )
+        self._emit_event("skill_emperor", {"source_seat": actor.seat, "target_seat": target.seat, "turns": 4})
+
+    def _action_skill_thief(self, actor: PlayerState, action: Dict[str, Any]) -> None:
+        if not self._has_skill(actor, "thief"):
+            raise GameError("只有【窃贼】可以发动盗窃。")
+        self._can_use_active_skill(actor)
+        is_echo = self._is_copying_echo(actor, "thief")
+        if not is_echo and actor.thief_skill_used:
+            raise GameError("窃贼的【盗窃】整局限使用一次。")
+        if not is_echo and actor.thief_cooldown > 0:
+            raise GameError(f"窃贼的【盗窃】冷却中（还需等待 {actor.thief_cooldown} 个自己回合开始）。")
+
+        target_seat = int(action.get("target_seat", 0))
+        if target_seat == actor.seat:
+            raise GameError("不能盗窃自己。")
+        target = self._player_by_seat(target_seat)
+        self._assert_can_target_by_skill(actor, target)
+        if not target.hand:
+            raise GameError("目标玩家当前没有手牌，无法对其发动【盗窃】。")
+
+        stolen = list(target.hand)
+        target.hand.clear()
+        actor.hand.extend(stolen)
+
+        self._mark_turn_acted(actor)
+        self._consume_echo_or_role_skill(
+            actor, "thief", "thief_skill_used", "thief_cooldown", self.settings.thief_cooldown_turns
+        )
+        self._reveal_skill_user(actor)
+
+        self._add_log(
+            f"【妙手盗窃】{actor.seat}号【{actor.name}】（{ROLES[actor.role]['name']}）身份公开，夺走了 {target.seat}号【{target.name}】全部 {len(stolen)} 张手牌！"
+        )
+        self._add_feed(
+            kind="skill_thief",
+            icon="thief",
+            badge=f"盗窃 ×{len(stolen)}牌",
+            actor=actor,
+            target=target,
+            detail="拿走全部手牌",
+            accent="purple",
+        )
+        self._emit_event(
+            "skill_thief",
+            {"source_seat": actor.seat, "target_seat": target.seat, "count": len(stolen)},
+        )
 
     # ------------------------------------------------------------------
     # Projected state for client rendering
@@ -3649,8 +4843,12 @@ class GameEngine:
             faction_name = FACTION_NAMES.get(faction_id, faction_id)
         elif viewer_known_role:
             role_id = viewer_known_role
-            faction_id = ROLES[role_id]["faction"]
+            faction_id = p.faction if p.charmed_to_killer else ROLES[role_id]["faction"]
             faction_name = FACTION_NAMES.get(faction_id, faction_id)
+        elif p.charmed_to_killer:
+            role_id = None
+            faction_id = "killer"
+            faction_name = FACTION_NAMES["killer"]
         elif can_see_role:
             role_id = p.role
             faction_id = p.faction
@@ -3661,10 +4859,20 @@ class GameEngine:
             faction_name = None
 
         locking_cowboy = next(
-            (cp for cp in self.players if cp.cowboy_target_seat == p.seat and cp.status == "alive"),
+            (cp for cp in self.players if self._has_skill(cp, "cowboy") and cp.cowboy_target_seat == p.seat and cp.status == "alive"),
             None,
         )
         dueling_knight = self._active_dueling_knight_for(p)
+        marking_vampire = next(
+            (vp for vp in self.players if vp.vampire_mark_target_seat == p.seat and vp.status == "alive"),
+            None,
+        )
+        blocking_emperor = next(
+            (ep for ep in self.players if ep.emperor_ward_target_seat == p.seat and ep.emperor_ward_turns > 0 and ep.status == "alive"),
+            None,
+        )
+        can_see_self_skill_state = is_self or p.revealed or god_view
+        echo_copied = p.echo_copied_role if (is_self or god_view) else None
 
         return {
             "player_id": p.player_id,
@@ -3693,8 +4901,10 @@ class GameEngine:
                 else []
             ),
             "killer_skill_used": p.killer_skill_used if (is_self or p.revealed or god_view) else False,
+            "killer_cooldown": p.killer_cooldown if (is_self or p.revealed or god_view) else 0,
             "lord_reveals_used": p.lord_reveals_used if (is_self or p.revealed or god_view) else 0,
             "lord_skill_used": p.lord_skill_used if (is_self or p.revealed or god_view) else False,
+            "lord_cooldown": p.lord_cooldown if (is_self or p.revealed or god_view) else 0,
             "mom_passive_used": p.mom_passive_used if (is_self or p.revealed or god_view) else False,
             "cowboy_recover_turns": p.cowboy_recover_turns if (is_self or p.revealed or god_view) else 0,
             "knight_recover_turns": p.knight_recover_turns if (is_self or p.revealed or god_view) else 0,
@@ -3705,10 +4915,16 @@ class GameEngine:
             "knight_skill_used": p.knight_skill_used if (is_self or p.revealed or god_view) else False,
             "knight_duel_target_seat": p.knight_duel_target_seat,
             "reaper_skill_used": p.reaper_skill_used if (is_self or p.revealed or god_view) else False,
+            "reaper_cooldown": p.reaper_cooldown if (is_self or p.revealed or god_view) else 0,
             "doctor_skill_used": p.doctor_skill_used if (is_self or p.revealed or god_view) else False,
             "detective_skill_used": p.detective_skill_used if (is_self or p.revealed or god_view) else False,
             "assassin_skill_used": p.assassin_skill_used if (is_self or p.revealed or god_view) else False,
+            "assassin_cooldown": p.assassin_cooldown if (is_self or p.revealed or god_view) else 0,
+            "loyalist_cooldown": p.loyalist_cooldown if (is_self or p.revealed or god_view) else 0,
+            "loyalist_uses": p.loyalist_uses if (is_self or p.revealed or god_view) else 0,
+            "cactus_skill_used": p.cactus_skill_used if (is_self or p.revealed or god_view) else False,
             "cactus_cooldown": p.cactus_cooldown if (is_self or p.revealed or god_view) else 0,
+            "madman_skill_used": p.madman_skill_used if (is_self or p.revealed or god_view) else False,
             "madman_cooldown": p.madman_cooldown if (is_self or p.revealed or god_view) else 0,
             "bounty_joined_faction": p.bounty_joined_faction if (is_self or god_view) else None,
             "bounty_rogue": p.bounty_rogue,
@@ -3725,8 +4941,38 @@ class GameEngine:
             "locked_by_cowboy_charge": locking_cowboy.cowboy_charge if locking_cowboy else 0,
             "dueling_knight_seat": dueling_knight.seat if dueling_knight else None,
             "dying_rounds_left": (
-                0 if (p.role == "undead" and p.undead_immortal_revealed) else (p.dying_rounds_left if p.status == "dying" else 0)
+                0 if (self._has_skill(p, "undead") and p.undead_immortal_revealed) else (p.dying_rounds_left if p.status == "dying" else 0)
             ),
+            "echo_copied_role": echo_copied,
+            "echo_copied_role_name": ROLES[echo_copied]["name"] if echo_copied else None,
+            "echo_copied_skill_name": ROLES[echo_copied]["skill_name"] if echo_copied else None,
+            "echo_skill_used": p.echo_skill_used if can_see_self_skill_state else False,
+            "echo_cooldown": p.echo_cooldown if can_see_self_skill_state else 0,
+            "vampire_skill_used": p.vampire_skill_used if can_see_self_skill_state else False,
+            "vampire_cooldown": p.vampire_cooldown if can_see_self_skill_state else 0,
+            "vampire_mark_target_seat": p.vampire_mark_target_seat,
+            "vampire_mark_turns": p.vampire_mark_turns,
+            "vampire_marked_by_seat": marking_vampire.seat if marking_vampire else None,
+            "ghost_skill_used": p.ghost_skill_used if can_see_self_skill_state else False,
+            "ghost_cooldown": p.ghost_cooldown if can_see_self_skill_state else 0,
+            "ghost_void_turns": p.ghost_void_turns,
+            "succubus_skill_used": p.succubus_skill_used if can_see_self_skill_state else False,
+            "succubus_cooldown": p.succubus_cooldown if can_see_self_skill_state else 0,
+            "charmed_to_killer": p.charmed_to_killer,
+            "alchemist_charges": p.alchemist_charges if can_see_self_skill_state else 0,
+            "alchemist_recharge_turns": p.alchemist_recharge_turns if can_see_self_skill_state else 0,
+            "alchemist_used_this_turn": (p.alchemist_last_used_seq == self._turn_sequence) if is_self else False,
+            "bishop_skill_used": p.bishop_skill_used if can_see_self_skill_state else False,
+            "bishop_cooldown": p.bishop_cooldown if can_see_self_skill_state else 0,
+            "bishop_blessing_turns": p.bishop_blessing_turns,
+            "bishop_damage_boost": p.bishop_damage_boost if can_see_self_skill_state else 0,
+            "emperor_skill_used": p.emperor_skill_used if can_see_self_skill_state else False,
+            "emperor_cooldown": p.emperor_cooldown if can_see_self_skill_state else 0,
+            "emperor_ward_target_seat": p.emperor_ward_target_seat,
+            "emperor_ward_turns": p.emperor_ward_turns,
+            "blocked_by_emperor_seat": blocking_emperor.seat if blocking_emperor else None,
+            "thief_skill_used": p.thief_skill_used if can_see_self_skill_state else False,
+            "thief_cooldown": p.thief_cooldown if can_see_self_skill_state else 0,
         }
 
     def get_state_for(self, viewer_player_id: str) -> Dict[str, Any]:
@@ -3754,6 +5000,8 @@ class GameEngine:
         projected_events: List[Dict[str, Any]] = []
         for evt in self.events[-20:]:
             if evt.get("type") == "bounty_contract" and evt.get("seat") != viewer.seat:
+                continue
+            if evt.get("type") == "skill_echo_secret" and not god_view and evt.get("seat") != viewer.seat:
                 continue
             if evt.get("type") == "card_drawn" and evt.get("seat") != viewer.seat:
                 redacted = dict(evt)
@@ -3820,6 +5068,8 @@ class GameEngine:
         projected_events: List[Dict[str, Any]] = []
         for evt in self.events[-20:]:
             if evt.get("type") == "bounty_contract":
+                continue
+            if evt.get("type") == "skill_echo_secret" and not effective_god_view:
                 continue
             if evt.get("type") == "card_drawn" and not effective_god_view:
                 redacted = dict(evt)

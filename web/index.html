@@ -16,7 +16,7 @@
     <div class="connect-shell">
       <div class="connect-topbar">
         <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-          <span id="app-version-pill" class="pill">版本 v1.3.2 · PC端</span>
+          <span id="app-version-pill" class="pill">版本 v1.4.0 · PC端</span>
           <button id="btn-nameplate-edit" class="btn btn-sm nameplate-pill" title="点击直接改名">
             🏷️ <span id="nameplate-text">未起名 · 点这里报上大名</span>
           </button>
@@ -193,16 +193,68 @@
               <input type="number" data-setting="revive_hp" min="1" max="10" value="1" />
             </div>
             <div class="setting-item">
-              <label>刺客死亡公布身份最多次数 (0~5)</label>
-              <input type="number" data-setting="lord_reveal_max_uses" min="0" max="5" value="1" />
-            </div>
-            <div class="setting-item">
               <label>忠臣自爆伤害 (1~10)</label>
               <input type="number" data-setting="loyalist_damage" min="1" max="10" value="3" />
             </div>
             <div class="setting-item">
               <label>旁观席位人数上限 (0~20)</label>
               <input type="number" data-setting="max_spectators" min="0" max="20" value="8" />
+            </div>
+            <div class="setting-item">
+              <label>仙人掌-荆棘冷却回合 (0为一次性，默认1)</label>
+              <input type="number" data-setting="cactus_cooldown_turns" min="0" max="10" value="1" />
+            </div>
+            <div class="setting-item">
+              <label>疯子-疯狂抽牌冷却回合 (0为一次性，默认1)</label>
+              <input type="number" data-setting="madman_cooldown_turns" min="0" max="10" value="1" />
+            </div>
+            <div class="setting-item">
+              <label>杀手-斩杀冷却回合 (0为一次性，默认4)</label>
+              <input type="number" data-setting="killer_cooldown_turns" min="0" max="10" value="4" />
+            </div>
+            <div class="setting-item">
+              <label>领主-领域压制冷却回合 (0为一次性，默认4)</label>
+              <input type="number" data-setting="lord_cooldown_turns" min="0" max="10" value="4" />
+            </div>
+            <div class="setting-item">
+              <label>刺客-刺杀冷却回合 (0为一次性，默认4)</label>
+              <input type="number" data-setting="assassin_cooldown_turns" min="0" max="10" value="4" />
+            </div>
+            <div class="setting-item">
+              <label>死神-死亡收割冷却回合 (0为一次性，默认5)</label>
+              <input type="number" data-setting="reaper_cooldown_turns" min="0" max="10" value="5" />
+            </div>
+            <div class="setting-item">
+              <label>炼金术师-炼金术充能回合 (0为仅限2次不充能，默认4)</label>
+              <input type="number" data-setting="alchemist_cooldown_turns" min="0" max="10" value="4" />
+            </div>
+            <div class="setting-item">
+              <label>主教-赐福冷却回合 (0为一次性，默认3)</label>
+              <input type="number" data-setting="bishop_cooldown_turns" min="0" max="10" value="3" />
+            </div>
+            <div class="setting-item">
+              <label>皇帝-御驾亲征冷却回合 (0为一次性，默认4)</label>
+              <input type="number" data-setting="emperor_cooldown_turns" min="0" max="10" value="4" />
+            </div>
+            <div class="setting-item">
+              <label>吸血鬼-猩红注入冷却回合 (0为一次性，默认5)</label>
+              <input type="number" data-setting="vampire_cooldown_turns" min="0" max="10" value="5" />
+            </div>
+            <div class="setting-item">
+              <label>幽灵-遁入虚空冷却回合 (0为一次性，默认4)</label>
+              <input type="number" data-setting="ghost_cooldown_turns" min="0" max="10" value="4" />
+            </div>
+            <div class="setting-item">
+              <label>魅魔-魅惑冷却回合 (0为一次性，默认0)</label>
+              <input type="number" data-setting="succubus_cooldown_turns" min="0" max="10" value="0" />
+            </div>
+            <div class="setting-item">
+              <label>窃贼-盗窃冷却回合 (0为一次性，默认5)</label>
+              <input type="number" data-setting="thief_cooldown_turns" min="0" max="10" value="5" />
+            </div>
+            <div class="setting-item">
+              <label>回声-人格复制冷却回合 (0为一次性，默认4)</label>
+              <input type="number" data-setting="echo_cooldown_turns" min="0" max="10" value="4" />
             </div>
 
             <div class="rule-section-anchor full" id="rule-sec-rules">
@@ -294,25 +346,33 @@
             </div>
 
             <div class="setting-item full" id="rule-sec-roles">
-              <label id="role-pool-summary">职业池勾选（17职业 · 第三阵营整局最多1人）</label>
+              <label id="role-pool-summary">职业池勾选（25职业 · 第三阵营整局最多1人）</label>
               <div class="role-pool-grid" id="role-pool-grid">
                 <label class="role-chip faction-mom"><input type="checkbox" data-role-pool="mom" checked disabled />妈妈（必出）</label>
-                <label class="role-chip faction-mom"><input type="checkbox" data-role-pool="guard" checked />守卫（奶血）</label>
-                <label class="role-chip faction-mom"><input type="checkbox" data-role-pool="loyalist" checked />忠臣（自爆）</label>
+                <label class="role-chip faction-mom"><input type="checkbox" data-role-pool="guard" checked />守卫（生命守护）</label>
+                <label class="role-chip faction-mom"><input type="checkbox" data-role-pool="loyalist" checked />忠臣（忠烈自爆）</label>
                 <label class="role-chip faction-mom"><input type="checkbox" data-role-pool="cowboy" checked />牛仔（午时已到）</label>
                 <label class="role-chip faction-mom"><input type="checkbox" data-role-pool="knight" checked />骑士（决斗）</label>
-                <label class="role-chip faction-mom"><input type="checkbox" data-role-pool="doctor" checked />医生（复活）</label>
-                <label class="role-chip faction-mom"><input type="checkbox" data-role-pool="detective" checked />侦探（查身份）</label>
-                <label class="role-chip faction-killer"><input type="checkbox" data-role-pool="killer" checked />杀手（暗杀）</label>
-                <label class="role-chip faction-killer"><input type="checkbox" data-role-pool="assassin" checked />刺客（猜职业）</label>
-                <label class="role-chip faction-killer"><input type="checkbox" data-role-pool="lord" checked />领主（封锁）</label>
+                <label class="role-chip faction-mom"><input type="checkbox" data-role-pool="doctor" checked />医生（起死回生）</label>
+                <label class="role-chip faction-mom"><input type="checkbox" data-role-pool="detective" checked />侦探（真相大白）</label>
+                <label class="role-chip faction-mom"><input type="checkbox" data-role-pool="alchemist" checked />炼金术师（炼金术）</label>
+                <label class="role-chip faction-mom"><input type="checkbox" data-role-pool="bishop" checked />主教（赐福）</label>
+                <label class="role-chip faction-mom"><input type="checkbox" data-role-pool="emperor" checked />皇帝（御驾亲征）</label>
+                <label class="role-chip faction-killer"><input type="checkbox" data-role-pool="killer" checked />杀手（斩杀）</label>
+                <label class="role-chip faction-killer"><input type="checkbox" data-role-pool="assassin" checked />刺客（刺杀）</label>
+                <label class="role-chip faction-killer"><input type="checkbox" data-role-pool="lord" checked />领主（领域压制）</label>
                 <label class="role-chip faction-killer"><input type="checkbox" data-role-pool="undead" checked />亡灵（不灭）</label>
-                <label class="role-chip faction-killer"><input type="checkbox" data-role-pool="reaper" checked />死神（斩1血）</label>
-                <label class="role-chip faction-killer"><input type="checkbox" data-role-pool="cactus" checked />仙人掌（反伤）</label>
-                <label class="role-chip faction-killer"><input type="checkbox" data-role-pool="madman" checked />疯子（抽牌）</label>
+                <label class="role-chip faction-killer"><input type="checkbox" data-role-pool="reaper" checked />死神（死亡收割）</label>
+                <label class="role-chip faction-killer"><input type="checkbox" data-role-pool="cactus" checked />仙人掌（荆棘）</label>
+                <label class="role-chip faction-killer"><input type="checkbox" data-role-pool="madman" checked />疯子（疯狂抽牌）</label>
+                <label class="role-chip faction-killer"><input type="checkbox" data-role-pool="vampire" checked />吸血鬼（猩红注入）</label>
+                <label class="role-chip faction-killer"><input type="checkbox" data-role-pool="ghost" checked />幽灵（遁入虚空）</label>
+                <label class="role-chip faction-killer"><input type="checkbox" data-role-pool="succubus" checked />魅魔（魅惑）</label>
+                <label class="role-chip faction-killer"><input type="checkbox" data-role-pool="thief" checked />窃贼（盗窃）</label>
                 <label class="role-chip faction-third"><input type="checkbox" data-role-pool="demon" checked />恶魔之子（第三）</label>
                 <label class="role-chip faction-third"><input type="checkbox" data-role-pool="bounty" checked />赏金猎人（第三）</label>
                 <label class="role-chip faction-third"><input type="checkbox" data-role-pool="trickster" checked />欺诈师（第三）</label>
+                <label class="role-chip faction-third"><input type="checkbox" data-role-pool="echo" checked />回声（第三）</label>
               </div>
             </div>
 
@@ -544,7 +604,7 @@
           <div class="setting-row-block setting-inline-card">
             <div>
               <strong style="font-size:14px;">版本信息与热更新</strong>
-              <div style="font-size:12px;color:var(--ink-muted);" id="set-version-info">当前 v1.3.2</div>
+              <div style="font-size:12px;color:var(--ink-muted);" id="set-version-info">当前 v1.4.0</div>
             </div>
             <button id="btn-set-check-update" class="btn btn-sm btn-gold">去瞄一眼新版</button>
           </div>
@@ -727,7 +787,7 @@
       <h3>去 GitHub 瞄一眼新版</h3>
       <div id="upd-status-box" class="upd-status-box">
         <div class="upd-ver-row">
-          <span>当前版本：<strong id="upd-cur-ver">v1.3.2</strong></span>
+          <span>当前版本：<strong id="upd-cur-ver">v1.4.0</strong></span>
           <span>最新版本：<strong id="upd-latest-ver">还没看</strong></span>
         </div>
         <div id="upd-message" class="upd-message">点下面“再查一次”，去 GitHub Releases 看看有没有更新包。</div>

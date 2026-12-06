@@ -1,6 +1,6 @@
 // Cross-platform bridge abstracting PC desktop server vs Android WebView native shell
 
-export const CLIENT_APP_VERSION = "1.3.2";
+export const CLIENT_APP_VERSION = "1.4.0";
 export const CLIENT_PROTOCOL_VERSION = 2;
 
 const native = typeof window !== "undefined" ? window.KillMomNative || null : null;
@@ -375,17 +375,34 @@ export async function applyDownloadedUpdate() {
   return await resp.json();
 }
 
-export function bindLifecycle({ onPause, onResume }) {
+export function bindLifecycle({ onPause, onResume, onFocusChange }) {
+  const reportFocus = () => {
+    const focused = !document.hidden && (typeof document.hasFocus !== "function" || document.hasFocus());
+    onFocusChange?.(focused);
+  };
   document.addEventListener("visibilitychange", () => {
     if (document.hidden) {
       onPause?.();
     } else {
       onResume?.();
     }
+    reportFocus();
   });
-  window.addEventListener("pagehide", () => onPause?.());
+  window.addEventListener("blur", () => onFocusChange?.(false));
+  window.addEventListener("focus", () => reportFocus());
+  window.addEventListener("pagehide", () => {
+    onFocusChange?.(false);
+    onPause?.();
+  });
   window.__kmOnLifecycle = (state) => {
-    if (state === "pause") onPause?.();
-    if (state === "resume") onResume?.();
+    if (state === "pause") {
+      onFocusChange?.(false);
+      onPause?.();
+    }
+    if (state === "resume") {
+      onResume?.();
+      reportFocus();
+    }
   };
+  reportFocus();
 }

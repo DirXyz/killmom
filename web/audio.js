@@ -70,7 +70,11 @@ const EVENT_SFX_MAP = {
   game_over: "win",
 };
 
-const BGM_URL = "/static/assets/audio/bgm_main.mp3";
+const BGM_PLAYLIST = [
+  "/static/assets/audio/bgm_main.mp3",
+  "/static/assets/audio/bgm_2.mp3",
+  "/static/assets/audio/bgm_3.mp3",
+];
 const BGM_BASE_CALIBRATION = 0.26;
 
 export class SoundEngine {
@@ -87,21 +91,37 @@ export class SoundEngine {
     this._unlocked = false;
 
     this._bgmAudio = null;
+    this._currentBgmUrl = null;
     this._bgmFadeRaf = null;
     this._bgmFadeMult = 1.0;
     this._bgmTransitionId = 0;
     this._pendingBgmRestart = false;
     this._suspended = false;
+    this._windowFocused = typeof document !== "undefined" ? (!document.hidden && document.hasFocus()) : true;
     this._initBgmElement();
+  }
+
+  _pickRandomBgmUrl(excludeCurrent = true) {
+    if (BGM_PLAYLIST.length === 0) return "";
+    const pool =
+      excludeCurrent && this._currentBgmUrl && BGM_PLAYLIST.length > 1
+        ? BGM_PLAYLIST.filter((u) => u !== this._currentBgmUrl)
+        : BGM_PLAYLIST;
+    return pool[Math.floor(Math.random() * pool.length)];
   }
 
   _initBgmElement() {
     if (typeof Audio === "undefined") return;
     try {
-      const audio = new Audio(BGM_URL);
-      audio.loop = true;
+      const url = this._pickRandomBgmUrl(false);
+      const audio = new Audio(url);
+      audio.loop = false;
       audio.preload = "auto";
       audio.volume = 0;
+      audio.addEventListener("ended", () => {
+        this.restartBgm();
+      });
+      this._currentBgmUrl = url;
       this._bgmAudio = audio;
     } catch (_) {
       this._bgmAudio = null;
@@ -175,9 +195,14 @@ export class SoundEngine {
   restartBgm() {
     const audio = this._bgmAudio;
     if (!audio) return;
+    const nextUrl = this._pickRandomBgmUrl(true);
     if (!this._unlocked) {
       this._pendingBgmRestart = true;
       try {
+        if (nextUrl && nextUrl !== this._currentBgmUrl) {
+          this._currentBgmUrl = nextUrl;
+          audio.src = nextUrl;
+        }
         audio.currentTime = 0;
       } catch (_) {}
       return;
@@ -189,9 +214,13 @@ export class SoundEngine {
     const startFromZero = () => {
       if (token !== this._bgmTransitionId) return;
       try {
+        if (nextUrl && nextUrl !== this._currentBgmUrl) {
+          this._currentBgmUrl = nextUrl;
+          audio.src = nextUrl;
+        }
         audio.currentTime = 0;
       } catch (_) {}
-      if (this._suspended || targetGain <= 0.002) {
+      if (this._suspended || !this._windowFocused || targetGain <= 0.002) {
         this._bgmFadeMult = 1.0;
         this._applyBgmVolumeNow();
         if (!audio.paused) audio.pause();
@@ -215,11 +244,22 @@ export class SoundEngine {
     }
   }
 
+  setWindowFocused(focused) {
+    const next = Boolean(focused);
+    if (this._windowFocused === next) return;
+    this._windowFocused = next;
+    if (!next && this._bgmFadeRaf) {
+      cancelAnimationFrame(this._bgmFadeRaf);
+      this._bgmFadeRaf = null;
+    }
+    this._syncBgmState();
+  }
+
   _syncBgmState() {
     const audio = this._bgmAudio;
     if (!audio) return;
     const targetGain = this._effectiveBgmGain();
-    const shouldPlay = this._unlocked && !this._suspended && targetGain > 0.002;
+    const shouldPlay = this._unlocked && !this._suspended && this._windowFocused && targetGain > 0.002;
     this._applyBgmVolumeNow();
     if (shouldPlay) {
       if (audio.paused) {

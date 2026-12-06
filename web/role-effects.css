@@ -15,9 +15,11 @@
 
 .seat-pod:not(.dead, .dying):is(
   [data-role-art="mom"], [data-role-art="guard"], [data-role-art="doctor"], [data-role-art="loyalist"],
+  [data-role-art="alchemist"], [data-role-art="bishop"], [data-role-art="emperor"],
   [data-role-art="cactus"], [data-role-art="cowboy"], [data-role-art="knight"], [data-role-art="detective"],
   [data-role-art="killer"], [data-role-art="assassin"], [data-role-art="lord"], [data-role-art="reaper"],
-  [data-role-art="bounty"], [data-role-art="madman"], [data-role-art="demon"]
+  [data-role-art="vampire"], [data-role-art="ghost"], [data-role-art="succubus"], [data-role-art="thief"],
+  [data-role-art="bounty"], [data-role-art="madman"], [data-role-art="demon"], [data-role-art="echo"]
 ) {
   background-image: var(--role-card-fill);
 }
@@ -25,12 +27,20 @@
 [data-role-art="mom"] { --role-card-fill: linear-gradient(140deg, #fff8de, #f7e6bc); --role-motif: #ad653f; }
 [data-role-art="guard"] { --role-card-fill: linear-gradient(140deg, #fce7ef, #edc1d4); --role-motif: #b45081; }
 [data-role-art="doctor"] { --role-card-fill: linear-gradient(140deg, #eefaf0, #cfe9dc); --role-motif: #329268; }
+[data-role-art="alchemist"] { --role-card-fill: linear-gradient(140deg, #e6fffb, #a7f3d0); --role-motif: #0f766e; }
+[data-role-art="bishop"] { --role-card-fill: linear-gradient(140deg, #fffbeb, #fde68a); --role-motif: #b45309; }
+[data-role-art="emperor"] { --role-card-fill: linear-gradient(140deg, #fef9c3, #fca5a5); --role-motif: #991b1b; }
 [data-role-art="loyalist"] { --role-card-fill: linear-gradient(140deg, #eff8fb, #bedcf0); }
 [data-role-art="cactus"] { --role-card-fill: linear-gradient(140deg, #ebf9d8, #c0e4a6); --role-motif: #53862f; }
 [data-role-art="cowboy"] { --role-card-fill: linear-gradient(140deg, #ffe0dc, #f4867b); --role-motif: #953839; }
 [data-role-art="knight"] { --role-card-fill: linear-gradient(140deg, #ffeed5, #f5bf8f); --role-motif: #8c5336; }
 [data-role-art="detective"] { --role-card-fill: linear-gradient(140deg, #fffad7, #f3dc96); --role-motif: #966b29; }
 [data-role-art="killer"] { --role-card-fill: linear-gradient(140deg, #f9bab9, #d97880); --role-motif: #711c30; }
+[data-role-art="vampire"] { --role-card-fill: linear-gradient(140deg, #ffe4e6, #fda4af); --role-motif: #9f1239; }
+[data-role-art="ghost"] { --role-card-fill: linear-gradient(140deg, #f0f9ff, #bae6fd); --role-motif: #0284c7; }
+[data-role-art="succubus"] { --role-card-fill: linear-gradient(140deg, #fdf2f8, #f9a8d4); --role-motif: #be185d; }
+[data-role-art="thief"] { --role-card-fill: linear-gradient(140deg, #eef2ff, #c7d2fe); --role-motif: #4338ca; }
+[data-role-art="echo"] { --role-card-fill: linear-gradient(140deg, #f5f3ff, #ddd6fe); --role-motif: #6d28d9; }
 [data-role-art="assassin"] { --role-card-fill: linear-gradient(140deg, #f6d3dc, #bc819d); }
 [data-role-art="lord"] { --role-card-fill: linear-gradient(140deg, #edf5f1, #bfd6d1); }
 [data-role-art="reaper"] { --role-card-fill: linear-gradient(140deg, #514467, #2e2747); --role-motif: #cba1f2; }

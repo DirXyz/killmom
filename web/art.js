@@ -1,4 +1,4 @@
-// Stylized Cartoon SVG portraits (17 roles), toy cards (21 cards), Overwatch Deadeye & tumbleweed art, and hard-edged VFX engine
+// Stylized Cartoon SVG portraits (25 roles), toy cards (21 cards), Overwatch Deadeye & tumbleweed art, and hard-edged VFX engine
 
 export const ROLE_META = {
   mom: {
@@ -8,7 +8,7 @@ export const ROLE_META = {
     color: "#15994d",
     accent: "#2ed573",
     skillName: "母爱复苏",
-    desc: "被动：首次濒死救援轮数耗尽自然流血出局时，自动1血复活并暴露身份（整局限1次；被死神/恶魔/刺客秒杀不触发）。妈妈彻底阵亡且杀手阵营仍有活人，杀手阵营获胜！",
+    desc: "被动：首次濒死救援轮数耗尽自然流血出局时，自动1血复活并暴露身份（整局限1次；被死神/恶魔/刺客秒杀不触发）。妈妈彻底阵亡则妈妈阵营无法获胜！",
   },
   guard: {
     name: "守卫",
@@ -16,8 +16,8 @@ export const ROLE_META = {
     factionName: "妈妈阵营",
     color: "#0f62bd",
     accent: "#1e90ff",
-    skillName: "生命转移",
-    desc: "暴露身份并将 1~全部 生命转给任意存活玩家（可超初始上限，全转则自己濒死）。",
+    skillName: "生命守护",
+    desc: "无CD无限制：暴露身份并将 1~全部 生命转给任意存活玩家（可超初始上限，全转则自己濒死）。",
   },
   loyalist: {
     name: "忠臣",
@@ -26,7 +26,7 @@ export const ROLE_META = {
     color: "#c78a00",
     accent: "#ffc312",
     skillName: "忠烈自爆",
-    desc: "暴露身份并自杀濒死，对圆桌左右相邻存活玩家造成巨额不可闪避伤害。",
+    desc: "暴露身份并自杀濒死，对圆桌左右相邻存活玩家造成巨额不可闪避伤害（被拉起后需4回合CD且再次自爆伤害-1）。",
   },
   cowboy: {
     name: "牛仔",
@@ -70,8 +70,8 @@ export const ROLE_META = {
     factionName: "杀手阵营",
     color: "#c41d30",
     accent: "#ff4757",
-    skillName: "暗杀",
-    desc: "整局限1次暴露身份对存活玩家造成1点伤害并扣除1点最大生命值（最低减至1）。",
+    skillName: "斩杀",
+    desc: "默认4回合CD（设为0则整局1次）：暴露身份对存活玩家造成1点伤害并扣除1点最大生命值（最低减至1）。",
   },
   assassin: {
     name: "刺客",
@@ -79,8 +79,8 @@ export const ROLE_META = {
     factionName: "杀手阵营",
     color: "#be185d",
     accent: "#ff6b81",
-    skillName: "精准刺杀",
-    desc: "整局限1次暴露身份并猜一名未公开玩家的职业：猜对打至1血（1血直接出局，亡灵进濒死）；猜错仅消耗技能。",
+    skillName: "刺杀",
+    desc: "默认4回合CD（设为0则整局1次）：暴露身份并猜未公开玩家职业：猜对公开对方身份并打至1血（1血出局）；猜错仅暴露自己并进CD。",
   },
   lord: {
     name: "领主",
@@ -88,8 +88,8 @@ export const ROLE_META = {
     factionName: "杀手阵营",
     color: "#9f1239",
     accent: "#fb7185",
-    skillName: "威压封锁",
-    desc: "整局限1次（若目标公开为同阵营自动解封并在自身2回合后恢复）：暴露身份封锁一名玩家，直至其下回合结束前禁抽禁出禁闪禁自救。",
+    skillName: "领域压制",
+    desc: "默认4回合CD（设为0则整局1次；同阵营自动解封并在2回合恢复）：暴露身份封锁一名玩家，直至其下回合结束前禁抽禁出禁闪禁自救。",
   },
   undead: {
     name: "亡灵",
@@ -98,7 +98,7 @@ export const ROLE_META = {
     color: "#4338ca",
     accent: "#818cf8",
     skillName: "亡灵不灭",
-    desc: "第1轮濒死与常人无异不可被【斩】；超过1轮暴露身份触发可重复【不灭】并可被【斩】击杀（可用【闪】躲【斩】）；第1轮复活回1血不减上限，超1轮每次复活最大血量-1并回满。",
+    desc: "第1轮濒死与常人无异不可被【斩】；超过1轮触发【不灭】暴露身份，此时可正常摸牌、对他人出【桃】/【净化】、用【闪】躲【斩】，不灭复活上限-1并回满。",
   },
   reaper: {
     name: "死神",
@@ -106,8 +106,8 @@ export const ROLE_META = {
     factionName: "杀手阵营",
     color: "#581c87",
     accent: "#a855f7",
-    skillName: "灵魂收割",
-    desc: "整局限1次暴露身份，直接收割一名当前仅剩1血的存活玩家强制出局（亡灵则进入濒死）。",
+    skillName: "死亡收割",
+    desc: "默认5回合CD（设为0则整局1次）：暴露身份直接收割一名当前仅剩1血的存活玩家强制出局（亡灵则进入濒死）。",
   },
   cactus: {
     name: "仙人掌",
@@ -115,8 +115,8 @@ export const ROLE_META = {
     factionName: "杀手阵营",
     color: "#15803d",
     accent: "#4ade80",
-    skillName: "尖刺反伤",
-    desc: "受到杀、斩、群体锦囊或常规伤害技能时可暴露身份无效该次伤害并反伤出牌者1血（不可闪避），每2回合冷却。",
+    skillName: "荆棘",
+    desc: "受到非锁定伤害时可暴露身份抵消最多2点伤害（超出部分仍会受到）并反伤出牌者1血（不可闪避），默认1回合CD（可修改，0为一次性）。",
   },
   madman: {
     name: "疯子",
@@ -125,7 +125,7 @@ export const ROLE_META = {
     color: "#b91c1c",
     accent: "#fb7185",
     skillName: "疯狂抽牌",
-    desc: "暴露身份扣除自己1滴血并随机抽2张牌（1血亦可发动进濒死自救），1回合间隔冷却。",
+    desc: "暴露身份扣除自己1滴血并随机抽2张牌（1血亦可发动进濒死自救），默认1回合CD（可修改，0为一次性）。",
   },
   demon: {
     name: "恶魔之子",
@@ -134,7 +134,7 @@ export const ROLE_META = {
     color: "#6423ba",
     accent: "#9c51ff",
     skillName: "生死单挑",
-    desc: "暴露身份随时发起剪刀石头布单挑（平局重猜），败者直接出局且无法自救。",
+    desc: "无CD无限制：暴露身份随时发起剪刀石头布单挑（平局重猜），败者直接出局；单挑杀死妈妈则直接获胜。",
   },
   bounty: {
     name: "赏金猎人",
@@ -143,7 +143,7 @@ export const ROLE_META = {
     color: "#0f766e",
     accent: "#14b8a6",
     skillName: "阵营契约",
-    desc: "开局偷看谁便加入其真实阵营；若仅剩1滴血则暴露并永久退队成独狼，仅自己存活时独赢。",
+    desc: "开局偷看谁便加入其真实阵营；若仅剩1滴血则暴露、摸2张牌并永久退队成独狼，仅自己存活时独赢。",
   },
   trickster: {
     name: "欺诈师",
@@ -152,7 +152,79 @@ export const ROLE_META = {
     color: "#c026d3",
     accent: "#e879f9",
     skillName: "身份伪装",
-    desc: "独立第三阵营（独活获胜）；开局被查看时会伪装成与查看者同一阵营的随机身份。",
+    desc: "独立第三阵营（独活获胜）；被查看时伪装成查看者同阵营随机身份；被侦探暴露身份时抽取2张牌。",
+  },
+  alchemist: {
+    name: "炼金术师",
+    faction: "mom",
+    factionName: "妈妈阵营",
+    color: "#0d9488",
+    accent: "#2dd4bf",
+    skillName: "炼金术",
+    desc: "开局满2层充能（每人每回合限1次）：选择1~3张手牌随机转化为不同类型新牌。默认每4回合充能1层（设0则整局仅2次且不充能）。",
+  },
+  bishop: {
+    name: "主教",
+    faction: "mom",
+    factionName: "妈妈阵营",
+    color: "#d97706",
+    accent: "#fbbf24",
+    skillName: "赐福",
+    desc: "默认3回合CD（设0为一次性）：对任意存活玩家（含自己）赐福3回合：每回合随机得+1血(禁疗先解/满血得回春)、本回合下伤+1或抽1牌（自己/当前回合者立即触发第1次）。",
+  },
+  emperor: {
+    name: "皇帝",
+    faction: "mom",
+    factionName: "妈妈阵营",
+    color: "#b45309",
+    accent: "#fde047",
+    skillName: "御驾亲征",
+    desc: "默认4回合CD（设0为一次性）：手牌≥3张时自选弃3张并指定一名存活玩家，4回合内该玩家无法对你造成伤害、撒毒、混乱，也无法用技能选中你。",
+  },
+  vampire: {
+    name: "吸血鬼",
+    faction: "killer",
+    factionName: "杀手阵营",
+    color: "#991b1b",
+    accent: "#f43f5e",
+    skillName: "猩红注入",
+    desc: "对存活玩家打标记立刻吸1血（可溢出），随后第1/3/5/7回合初各吸1血（可被无懈可击抵消）；任意一方濒死或满8回合解除标记后转默认5回合CD（设0为一次性）。",
+  },
+  ghost: {
+    name: "幽灵",
+    faction: "killer",
+    factionName: "杀手阵营",
+    color: "#0284c7",
+    accent: "#7dd3fc",
+    skillName: "遁入虚空",
+    desc: "默认4回合CD（发动起算，设0为一次性）：解除全部负面状态与技能锁定，进入虚空4回合免疫单体牌、指向技与群体牌，期间不可对他人造成伤害。",
+  },
+  succubus: {
+    name: "魅魔",
+    faction: "killer",
+    factionName: "杀手阵营",
+    color: "#db2777",
+    accent: "#f472b6",
+    skillName: "魅惑",
+    desc: "默认一次性（开局可设CD）：选择仅剩1血或濒死玩家（已公开妈妈不可选）：未公开妈妈将暴露身份；其余目标濒死救起并归入杀手阵营，保留技能且不露原身份。",
+  },
+  thief: {
+    name: "窃贼",
+    faction: "killer",
+    factionName: "杀手阵营",
+    color: "#4f46e5",
+    accent: "#a78bfa",
+    skillName: "盗窃",
+    desc: "默认5回合CD（设0为一次性）：暴露身份并夺走任意持有手牌玩家（存活/濒死/出局均可）的全部手牌，全员可见盗窃结果。",
+  },
+  echo: {
+    name: "回声",
+    faction: "echo",
+    factionName: "回声阵营",
+    color: "#7c3aed",
+    accent: "#c4b5fd",
+    skillName: "人格复制",
+    desc: "独立第三阵营（不变阵营）：公开身份并复制目标技能（禁赏金/欺诈，全员不知复制何技），用1次后变回并进4回合CD（可调）。忠臣自爆保1血；亡灵须复活后再变回。",
   },
 };
 
@@ -274,7 +346,7 @@ export const CARD_META = {
     badge: "驱散",
     color: "#0d9488",
     accent: "#2dd4bf",
-    desc: "指定任意存活玩家清除禁疗、显性中毒与未触发混沌（保密结果，不伤妙手回春与潜伏毒）；若濒死玩家带【妙手回春】可直接消耗回春1血救起。",
+    desc: "指定任意存活玩家清除禁疗、所有中毒（含潜伏毒）与未触发混沌（保密结果，不伤妙手回春）；若其他濒死玩家带【妙手回春】可直接消耗回春1血救起（不能自救）。",
   },
   anti_heal: {
     name: "禁疗",
@@ -456,6 +528,71 @@ export function getRoleSvg(roleId) {
         <circle cx="29" cy="39" r="3.5" fill="${INK}"/>
         <circle cx="51" cy="39" r="3.5" fill="${INK}"/>
         <path d="M27 50 Q40 56 53 49" fill="none" stroke="${INK}" stroke-width="3" stroke-linecap="round"/>
+      </svg>`;
+    case "alchemist":
+      return `<svg viewBox="0 0 80 80" class="art-svg">
+        <rect width="80" height="80" rx="14" fill="#ccfbf1"/>
+        <path d="M32 14 H48 V27 L61 52 C64 60 58 67 48 67 H32 C22 67 16 60 19 52 L32 27 Z" fill="#14b8a6" stroke="${INK}" stroke-width="3.2" stroke-linejoin="round"/>
+        <path d="M24 51 Q40 45 56 51 C57 59 52 63 40 63 C28 63 23 59 24 51 Z" fill="#fde047"/>
+        <circle cx="35" cy="54" r="3" fill="#ffffff"/>
+        <circle cx="45" cy="44" r="2.5" fill="#99f6e4"/>
+        <rect x="30" y="10" width="20" height="6" rx="3" fill="#f59e0b" stroke="${INK}" stroke-width="2.4"/>
+      </svg>`;
+    case "bishop":
+      return `<svg viewBox="0 0 80 80" class="art-svg">
+        <rect width="80" height="80" rx="14" fill="#fef3c7"/>
+        <circle cx="40" cy="40" r="25" fill="#fbbf24" fill-opacity="0.32" stroke="#f59e0b" stroke-width="2.6" stroke-dasharray="5 3"/>
+        <path d="M26 58 V37 C26 24 34 15 40 12 C46 15 54 24 54 37 V58 Z" fill="#ffffff" stroke="${INK}" stroke-width="3.2" stroke-linejoin="round"/>
+        <path d="M40 23 V49 M30 34 H50" stroke="#d97706" stroke-width="6" stroke-linecap="round"/>
+      </svg>`;
+    case "emperor":
+      return `<svg viewBox="0 0 80 80" class="art-svg">
+        <rect width="80" height="80" rx="14" fill="#fef08a"/>
+        <path d="M16 55 L20 26 L32 37 L40 16 L48 37 L60 26 L64 55 Z" fill="#fbbf24" stroke="${INK}" stroke-width="3.3" stroke-linejoin="round"/>
+        <rect x="16" y="55" width="48" height="11" rx="5" fill="#dc2626" stroke="${INK}" stroke-width="3"/>
+        <circle cx="40" cy="40" r="5" fill="#ef4444" stroke="${INK}" stroke-width="2.2"/>
+        <circle cx="24" cy="44" r="3.5" fill="#38bdf8" stroke="${INK}" stroke-width="1.8"/>
+        <circle cx="56" cy="44" r="3.5" fill="#38bdf8" stroke="${INK}" stroke-width="1.8"/>
+      </svg>`;
+    case "vampire":
+      return `<svg viewBox="0 0 80 80" class="art-svg">
+        <rect width="80" height="80" rx="14" fill="#ffe4e6"/>
+        <path d="M16 26 L28 45 L18 64 H62 L52 45 L64 26 L49 34 L40 26 L31 34 Z" fill="#1e2540" stroke="${INK}" stroke-width="3" stroke-linejoin="round"/>
+        <circle cx="40" cy="41" r="16" fill="#fda4af" stroke="${INK}" stroke-width="3"/>
+        <path d="M33 48 L36 55 L39 48 M41 48 L44 55 L47 48" fill="#ffffff" stroke="${INK}" stroke-width="1.8" stroke-linejoin="round"/>
+        <circle cx="34" cy="39" r="2.8" fill="#be123c"/><circle cx="46" cy="39" r="2.8" fill="#be123c"/>
+      </svg>`;
+    case "ghost":
+      return `<svg viewBox="0 0 80 80" class="art-svg">
+        <rect width="80" height="80" rx="14" fill="#e0f2fe"/>
+        <path d="M22 64 V37 C22 22 30 14 40 14 C50 14 58 22 58 37 V64 L50 57 L40 64 L30 57 Z" fill="#bae6fd" stroke="${INK}" stroke-width="3.2" stroke-linejoin="round"/>
+        <ellipse cx="33" cy="36" rx="4" ry="5.5" fill="${INK}"/>
+        <ellipse cx="47" cy="36" rx="4" ry="5.5" fill="${INK}"/>
+        <circle cx="34" cy="34" r="1.5" fill="#ffffff"/><circle cx="48" cy="34" r="1.5" fill="#ffffff"/>
+        <ellipse cx="40" cy="47" rx="5" ry="3.5" fill="#38bdf8"/>
+      </svg>`;
+    case "succubus":
+      return `<svg viewBox="0 0 80 80" class="art-svg">
+        <rect width="80" height="80" rx="14" fill="#fce7f3"/>
+        <path d="M22 28 C14 20 18 11 26 14 C28 19 29 24 31 27 M58 28 C66 20 62 11 54 14 C52 19 51 24 49 27" fill="#ec4899" stroke="${INK}" stroke-width="3" stroke-linejoin="round"/>
+        <circle cx="40" cy="42" r="20" fill="#f472b6" stroke="${INK}" stroke-width="3.2"/>
+        <path d="M40 35 C36 30 28 33 30 41 C32 47 40 53 40 53 C40 53 48 47 50 41 C52 33 44 30 40 35 Z" fill="#fff1f2" stroke="${INK}" stroke-width="2.4"/>
+      </svg>`;
+    case "thief":
+      return `<svg viewBox="0 0 80 80" class="art-svg">
+        <rect width="80" height="80" rx="14" fill="#ede9fe"/>
+        <circle cx="40" cy="42" r="23" fill="#4f46e5" stroke="${INK}" stroke-width="3.4"/>
+        <path d="M21 35 Q40 41 59 35 L56 47 Q40 43 24 47 Z" fill="${INK}"/>
+        <circle cx="33" cy="40" r="3" fill="#fde047"/><circle cx="47" cy="40" r="3" fill="#fde047"/>
+        <rect x="47" y="13" width="16" height="21" rx="3" fill="#38bdf8" stroke="${INK}" stroke-width="2.6" transform="rotate(14 55 23)"/>
+      </svg>`;
+    case "echo":
+      return `<svg viewBox="0 0 80 80" class="art-svg">
+        <rect width="80" height="80" rx="14" fill="#ede9fe"/>
+        <circle cx="40" cy="40" r="26" fill="none" stroke="#8b5cf6" stroke-width="3.2" stroke-dasharray="6 4"/>
+        <circle cx="40" cy="40" r="18" fill="#a78bfa" stroke="${INK}" stroke-width="3.2"/>
+        <path d="M31 35 Q40 27 49 35 M31 46 Q40 54 49 46" fill="none" stroke="#ffffff" stroke-width="3.4" stroke-linecap="round"/>
+        <circle cx="40" cy="40" r="4" fill="#fde047" stroke="${INK}" stroke-width="2"/>
       </svg>`;
     default:
       return `<svg viewBox="0 0 80 80" class="art-svg">
@@ -665,8 +802,10 @@ const CARDS_KEYS = new Set([
 ]);
 const ROLES_KEYS = new Set([
   "mom", "guard", "loyalist", "cowboy", "knight", "doctor", "detective",
+  "alchemist", "bishop", "emperor",
   "killer", "assassin", "lord", "undead", "reaper", "cactus", "madman",
-  "demon", "bounty", "trickster",
+  "vampire", "ghost", "succubus", "thief",
+  "demon", "bounty", "trickster", "echo",
 ]);
 
 export class Spring1D {
@@ -697,9 +836,12 @@ export class Spring1D {
 
 let _cachedFeltUrl = null;
 let _cachedPaperUrl = null;
+let _lastSurfaceQuality = null;
 
 export function initSurfaceTextures(quality = "high") {
   if (typeof document === "undefined") return;
+  if (_lastSurfaceQuality === quality) return;
+  _lastSurfaceQuality = quality;
   const root = document.documentElement;
   if (quality === "low") {
     root.style.setProperty("--felt-noise-img", "none");

@@ -53,8 +53,17 @@ const screens = {
 };
 const ACTIVE_ROLE_SKILLS = new Set([
   "guard", "loyalist", "cowboy", "knight", "doctor", "detective",
-  "killer", "assassin", "lord", "reaper", "madman", "demon",
+  "alchemist", "bishop", "emperor",
+  "killer", "assassin", "lord", "reaper", "madman",
+  "vampire", "ghost", "succubus", "thief",
+  "demon", "echo",
 ]);
+
+function effectiveSkillRole(p) {
+  if (!p) return null;
+  if (p.role === "echo" && p.echo_copied_role) return p.echo_copied_role;
+  return p.role;
+}
 let roleTapTimer;
 const seatEffectTimers = new Map();
 const seatCardImpacts = new Map();
@@ -114,6 +123,7 @@ const state = {
   discardSelected: new Set(),
   lastEventId: 0,
   lastFeedCount: 0,
+  lastFeedMaxId: 0,
   lastDrawFeedCount: 0,
   speakingTimers: new Map(),
   guardTargetSeat: null,
@@ -121,6 +131,10 @@ const state = {
   assassinTargetSeat: null,
   loyalistConfirmOpen: false,
   imperialEdictCardId: null,
+  alchemistModalOpen: false,
+  alchemistSelected: new Set(),
+  emperorTargetSeat: null,
+  emperorSelected: new Set(),
   cutinTimer: null,
   selfDeathTimer: null,
   joyCardIndex: 0,
@@ -175,6 +189,15 @@ const voice = new VoiceChat(
       const voiceSlot = state.you.is_spectator
         ? 100 + Math.max(0, state.you.spectator_index ?? 0)
         : state.you.slot_index;
+      if (!isTalking) {
+        if (state.you.is_spectator) {
+          const sp = state.lobby?.spectators?.[Math.max(0, state.you.spectator_index ?? 0)];
+          if (sp) sp.speaking = false;
+        } else {
+          const lp = state.lobby?.players?.[state.you.slot_index];
+          if (lp) lp.speaking = false;
+        }
+      }
       markSlotSpeaking(voiceSlot, isTalking ? 1200 : 0);
     }
   },
@@ -312,15 +335,19 @@ function updateSpeakingRings() {
     state.lobby.players.forEach((lp, idx) => {
       const el = document.querySelector(`[data-lobby-slot="${idx}"]`);
       if (el) {
-        const active = lp.speaking || (state.speakingTimers.get(idx) || 0) > now;
-        el.classList.toggle("speaking", active);
+        const isSelfSlot = !state.you?.is_spectator && state.you?.slot_index === idx;
+        const active =
+          (isSelfSlot ? voice.transmitting : (lp.speaking || (state.speakingTimers.get(idx) || 0) > now));
+        el.classList.toggle("speaking", Boolean(active));
       }
     });
     (state.lobby.spectators || []).forEach((sp, sIdx) => {
       const el = document.querySelector(`[data-lobby-spec="${sIdx}"]`);
       if (el) {
-        const active = sp.speaking || (state.speakingTimers.get(100 + sIdx) || 0) > now;
-        el.classList.toggle("speaking", active);
+        const isSelfSpec = Boolean(state.you?.is_spectator) && state.you?.spectator_index === sIdx;
+        const active =
+          (isSelfSpec ? voice.transmitting : (sp.speaking || (state.speakingTimers.get(100 + sIdx) || 0) > now));
+        el.classList.toggle("speaking", Boolean(active));
       }
     });
   }
@@ -331,8 +358,11 @@ function updateSpeakingRings() {
       const pod = document.querySelector(`[data-seat-pod="${gp.seat}"]`);
       if (pod && idx !== undefined) {
         const lp = state.lobby.players[idx];
-        const active = (lp && lp.speaking) || (state.speakingTimers.get(idx) || 0) > now;
-        pod.classList.toggle("speaking", active);
+        const isSelfSlot = !state.you?.is_spectator && gp.player_id === state.you?.player_id;
+        const active = isSelfSlot
+          ? voice.transmitting
+          : ((lp && lp.speaking) || (state.speakingTimers.get(idx) || 0) > now);
+        pod.classList.toggle("speaking", Boolean(active));
       }
     });
   }
@@ -382,6 +412,12 @@ bindLifecycle({
     sound.resume();
     voice.resume();
   },
+  onFocusChange: (focused) => {
+    sound.setWindowFocused(focused);
+    if (!focused && voice.transmitting && !voice.loopback) {
+      voice.stopTalking();
+    }
+  },
 });
 
 // ------------------------------------------------------------------
@@ -389,8 +425,11 @@ bindLifecycle({
 // ------------------------------------------------------------------
 
 function applyAllClientSettings(cfg) {
-  document.body.classList.remove("quality-low", "quality-medium", "quality-high");
-  document.body.classList.add(`quality-${cfg.graphics_quality || "high"}`);
+  const targetQClass = `quality-${cfg.graphics_quality || "high"}`;
+  if (!document.body.classList.contains(targetQClass)) {
+    document.body.classList.remove("quality-low", "quality-medium", "quality-high");
+    document.body.classList.add(targetQClass);
+  }
   document.documentElement.style.setProperty("--shake-scale", String((cfg.shake_intensity ?? 100) / 100));
   initSurfaceTextures(cfg.graphics_quality || "high");
 
@@ -905,6 +944,25 @@ function handleServerMessage(msg) {
     spawnSeatInteraction(msg.from_seat, msg.target_seat, msg.kind);
     return;
   }
+  if (msg.type === "voice_state") {
+    const isSpeaking = Boolean(msg.speaking);
+    if (state.lobby) {
+      (state.lobby.players || []).forEach((lp, idx) => {
+        if (lp.player_id === msg.player_id) {
+          lp.speaking = isSpeaking;
+          if (!isSpeaking) state.speakingTimers.delete(idx);
+        }
+      });
+      (state.lobby.spectators || []).forEach((sp, sIdx) => {
+        if (sp.player_id === msg.player_id) {
+          sp.speaking = isSpeaking;
+          if (!isSpeaking) state.speakingTimers.delete(100 + sIdx);
+        }
+      });
+    }
+    updateSpeakingRings();
+    return;
+  }
   if (msg.type === "state") {
     state.you = msg.you;
     state.lobby = msg.lobby;
@@ -924,6 +982,7 @@ function handleServerMessage(msg) {
       state.discardSelected.clear();
       state.lastEventId = 0;
       state.lastFeedCount = 0;
+      state.lastFeedMaxId = 0;
       state.lastDrawFeedCount = 0;
       $("prompt-modal").classList.add("hidden");
       $("self-death-overlay").classList.add("hidden");
@@ -937,8 +996,12 @@ function handleServerMessage(msg) {
       if (prevPhase === null || (prevPhase === "game_over" && state.game.phase !== "game_over")) {
         state.lastEventId = 0;
         state.lastFeedCount = 0;
+        state.lastFeedMaxId = 0;
         state.lastDrawFeedCount = 0;
+        state.lastChatRenderCount = 0;
         state.lastGameOverShown = false;
+        const feedEl = $("csgo-feed");
+        if (feedEl) feedEl.innerHTML = "";
         $("gameover-banner-overlay")?.classList.add("hidden");
         if (prevPhase === "game_over") {
           sound.restartBgm();
@@ -1236,7 +1299,7 @@ function processNewEvents(events) {
       triggerSeatJuice(evt.source_seat, "juice-bounce");
       spawnSkillAccent(evt.source_seat, "cactus", "免伤");
       if (evt.target_seat) flySkillEffect(evt.source_seat, evt.target_seat, "cactus", "反伤");
-      showCutIn(getRoleSvg("cactus"), "仙人掌 · 尖刺反伤", `${seatName(evt.source_seat)} 免伤并反伤 1 血`, "#22c55e");
+      showCutIn(getRoleSvg("cactus"), "仙人掌 · 荆棘", `${seatName(evt.source_seat)} 抵消伤害并反伤 1 血`, "#22c55e");
     } else if (evt.type === "skill_madman") {
       triggerSeatJuice(evt.seat, "juice-bounce");
       spawnSkillAccent(evt.seat, "madman", `+${evt.drawn} 牌`);
@@ -1319,7 +1382,7 @@ function processNewEvents(events) {
       flySkillEffect(evt.source_seat, evt.target_seat, "guard", "♥");
       spawnFloatText(evt.source_seat, `-${evt.amount}♥`, "#db2777");
       spawnFloatText(evt.target_seat, `+${evt.amount}♥`, "#2ed573");
-      showCutIn(getRoleSvg("guard"), "守卫 · 生命转移", `${seatName(evt.source_seat)} 为 ${seatName(evt.target_seat)} 转移 ${evt.amount} 血`, "#1e90ff");
+      showCutIn(getRoleSvg("guard"), "守卫 · 生命守护", `${seatName(evt.source_seat)} 为 ${seatName(evt.target_seat)} 守护转移 ${evt.amount} 血`, "#1e90ff");
     } else if (evt.type === "skill_loyalist") {
       triggerCameraPunch(true);
       triggerSeatJuice(evt.source_seat, "hit-flash");
@@ -1352,27 +1415,27 @@ function processNewEvents(events) {
       triggerSeatJuice(evt.source_seat, "juice-bounce");
       triggerSeatJuice(evt.target_seat, "hit-flash");
       spawnCardImpact(evt.target_seat, "assassin", "命中");
-      showCutIn(getRoleSvg("assassin"), "刺客 · 精准刺杀命中", `${seatName(evt.source_seat)} 猜中 ${seatName(evt.target_seat)} 身份！`, "#ff2e4c");
+      showCutIn(getRoleSvg("assassin"), "刺客 · 刺杀命中", `${seatName(evt.source_seat)} 猜中并公开 ${seatName(evt.target_seat)} 身份！`, "#ff2e4c");
     } else if (evt.type === "skill_assassin_miss") {
       triggerSeatJuice(evt.source_seat, "juice-bounce");
       spawnSkillAccent(evt.source_seat, "assassin-miss", "未中");
-      showCutIn(getRoleSvg("assassin"), "刺客 · 猜错失效", `${seatName(evt.source_seat)} 刺杀判断失误，身份已暴露`, "#ff6b81");
+      showCutIn(getRoleSvg("assassin"), "刺客 · 刺杀失手", `${seatName(evt.source_seat)} 猜测落空，身份已暴露`, "#ff6b81");
     } else if (evt.type === "skill_killer") {
       triggerCameraPunch(true);
       triggerSeatJuice(evt.source_seat, "juice-bounce");
       spawnSkillAccent(evt.source_seat, "killer", "出手");
-      showCutIn(getRoleSvg("killer"), "杀手 · 暗杀", `${seatName(evt.source_seat)} 突袭 ${seatName(evt.target_seat)}`, "#ff4757");
+      showCutIn(getRoleSvg("killer"), "杀手 · 斩杀", `${seatName(evt.source_seat)} 突袭 ${seatName(evt.target_seat)}`, "#ff4757");
     } else if (evt.type === "skill_lord") {
       triggerCameraPunch(false);
       triggerSeatJuice(evt.source_seat, "juice-bounce");
-      showCutIn(getRoleSvg("lord"), "领主 · 威压封锁",
-        evt.deferred ? `${seatName(evt.target_seat)} 下回合生效` : `${seatName(evt.target_seat)} 已被封锁`, "#be123c");
+      showCutIn(getRoleSvg("lord"), "领主 · 领域压制",
+        evt.deferred ? `${seatName(evt.target_seat)} 下回合生效` : `${seatName(evt.target_seat)} 已被压制`, "#be123c");
     } else if (evt.type === "skill_reaper") {
       triggerCameraPunch(true);
       triggerSeatJuice(evt.source_seat, "juice-bounce");
       triggerSeatJuice(evt.target_seat, "hit-flash");
       spawnCardImpact(evt.target_seat, "reaper", evt.outcome === "dying" ? "亡灵濒死" : "出局");
-      showCutIn(getRoleSvg("reaper"), "死神 · 灵魂收割", `${seatName(evt.source_seat)} → ${seatName(evt.target_seat)}`, "#a855f7");
+      showCutIn(getRoleSvg("reaper"), "死神 · 死亡收割", `${seatName(evt.source_seat)} → ${seatName(evt.target_seat)}`, "#a855f7");
     } else if (evt.type === "bounty_contract" && !isSpectator && evt.seat === g.my_seat) {
       showCutIn(getRoleSvg("bounty"), "赏金猎人 · 契约生效", `已加入${g.players.find((p) => p.seat === evt.seat)?.faction_name || ""}`, "#ca8a04");
     } else if (evt.type === "bounty_rogue") {
@@ -1387,6 +1450,53 @@ function processNewEvents(events) {
       triggerCameraPunch(false);
       triggerSeatJuice(evt.source_seat, "juice-bounce");
       showCutIn(getRoleSvg("demon"), "恶魔之子 · 生死单挑", `${seatName(evt.source_seat)} 挑战 ${seatName(evt.target_seat)}`, "#9c51ff");
+    } else if (evt.type === "skill_echo") {
+      triggerSeatJuice(evt.source_seat, "juice-bounce");
+      showCutIn(getRoleSvg("echo"), "回声 · 人格复制", `${seatName(evt.source_seat)} 复制了 ${seatName(evt.target_seat)} 的能力（技能保密）`, "#7c3aed");
+    } else if (evt.type === "skill_echo_secret" && !isSpectator && evt.seat === g.my_seat) {
+      showToast(`你已复制 ${evt.target_seat}号 的技能：【${evt.copied_role_name} · ${evt.copied_skill_name}】`, false);
+    } else if (evt.type === "skill_vampire") {
+      triggerSeatJuice(evt.source_seat, "juice-bounce");
+      triggerSeatJuice(evt.target_seat, "hit-flash");
+      spawnFloatText(evt.target_seat, "-1♥ 猩红标记", "#f43f5e");
+      if (evt.healed > 0) spawnFloatText(evt.source_seat, `+${evt.healed}♥`, "#2ed573");
+      showCutIn(getRoleSvg("vampire"), "吸血鬼 · 猩红注入", `${seatName(evt.source_seat)} 标记了 ${seatName(evt.target_seat)}`, "#be123c");
+    } else if (evt.type === "vampire_drain") {
+      triggerSeatJuice(evt.target_seat, "hit-flash");
+      spawnFloatText(evt.target_seat, "-1♥ 吸取", "#f43f5e");
+      if (evt.healed > 0) spawnFloatText(evt.source_seat, `+${evt.healed}♥`, "#2ed573");
+    } else if (evt.type === "skill_ghost") {
+      triggerSeatJuice(evt.seat, "juice-bounce");
+      showCutIn(getRoleSvg("ghost"), "幽灵 · 遁入虚空", `${seatName(evt.seat)} 全解控进入虚空 4 回合`, "#0284c7");
+    } else if (evt.type === "skill_succubus") {
+      triggerSeatJuice(evt.source_seat, "juice-bounce");
+      triggerSeatJuice(evt.target_seat, "juice-bounce");
+      showCutIn(
+        getRoleSvg("succubus"),
+        evt.mom_exposed ? "魅魔 · 暴露妈妈" : "魅魔 · 魅惑",
+        evt.mom_exposed
+          ? `${seatName(evt.target_seat)} 竟是【妈妈】，身份已暴露！`
+          : `${seatName(evt.target_seat)} 被魅惑归入杀手阵营！`,
+        "#db2777"
+      );
+    } else if (evt.type === "skill_alchemist") {
+      triggerSeatJuice(evt.seat, "juice-bounce");
+      showCutIn(getRoleSvg("alchemist"), "炼金术师 · 炼金术", `${seatName(evt.seat)} 炼化转化了 ${evt.count || 1} 张牌`, "#0d9488");
+    } else if (evt.type === "skill_bishop") {
+      triggerSeatJuice(evt.source_seat, "juice-bounce");
+      triggerSeatJuice(evt.target_seat, "juice-bounce");
+      showCutIn(getRoleSvg("bishop"), "主教 · 圣光赐福", `${seatName(evt.source_seat)} 为 ${seatName(evt.target_seat)} 赐福 3 回合`, "#d97706");
+    } else if (evt.type === "bishop_blessing") {
+      const bMap = { heal: "赐福回复/回春 ✨", damage_boost: "赐福下次伤害 +1 ⚔", draw: "赐福额外摸 1 牌 🃏" };
+      spawnFloatText(evt.target_seat, bMap[evt.effect] || "圣光赐福 ✨", "#d97706");
+    } else if (evt.type === "skill_emperor") {
+      triggerSeatJuice(evt.source_seat, "juice-bounce");
+      showCutIn(getRoleSvg("emperor"), "皇帝 · 御驾亲征", `${seatName(evt.source_seat)} 4回合免疫 ${seatName(evt.target_seat)} 的攻势`, "#b45309");
+    } else if (evt.type === "skill_thief") {
+      triggerSeatJuice(evt.source_seat, "juice-bounce");
+      triggerSeatJuice(evt.target_seat, "hit-flash");
+      spawnFloatText(evt.source_seat, `盗取 ${evt.count} 牌`, "#4f46e5");
+      showCutIn(getRoleSvg("thief"), "窃贼 · 妙手盗窃", `${seatName(evt.source_seat)} 拿走了 ${seatName(evt.target_seat)} 全部 ${evt.count} 张手牌`, "#4f46e5");
     } else if (evt.type === "duel_tie" || evt.type === "duel_resolved") {
       const choices = { rock: "✊ 石头", paper: "✋ 布", scissors: "✌ 剪刀" };
       const tied = evt.type === "duel_tie";
@@ -2039,7 +2149,7 @@ function syncSettingsForm(settings, isHost) {
     } else {
       cb.checked = enabled.has(roleId);
       cb.disabled = !isHost;
-      if (cb.checked && ["demon", "bounty", "trickster"].includes(roleId)) {
+      if (cb.checked && ["demon", "bounty", "trickster", "echo"].includes(roleId)) {
         thirdCount++;
       }
     }
@@ -2272,7 +2382,30 @@ function isSeatTargetable(p) {
   }
 
   const kind = state.targetMode.kind;
+  const effRole = effectiveSkillRole(me);
+  const isImmortalUndeadDying = Boolean(
+    me && effRole === "undead" && me.status === "dying" && me.undead_immortal
+  );
+  if (p.seat !== me.seat && p.ghost_void_turns > 0) {
+    return false;
+  }
+  const blockedEmperor = Boolean(
+    me?.blocked_by_emperor_seat &&
+    me.blocked_by_emperor_seat === p.seat &&
+    (kind.startsWith("skill_") || ["card_strike", "card_slash", "card_crossbow", "card_poison", "card_chaos"].includes(kind))
+  );
+  if (blockedEmperor) {
+    return false;
+  }
+  if ((kind === "card_strike" || kind === "card_slash" || kind === "card_crossbow") && me?.ghost_void_turns > 0) {
+    return false;
+  }
   if (kind === "card_peach_any") {
+    const canEchoUndeadSelfSave = Boolean(
+      isImmortalUndeadDying && me?.role === "echo" && p.seat === g.my_seat && p.status === "dying" && p.anti_heal_turns === 0
+    );
+    if (canEchoUndeadSelfSave) return true;
+    if (isImmortalUndeadDying && p.seat === g.my_seat) return false;
     return (
       (p.status === "dying" && p.anti_heal_turns === 0) ||
       (p.status === "alive" && p.hp < p.max_hp && (p.anti_heal_turns === 0 || p.poison_visible))
@@ -2281,13 +2414,14 @@ function isSeatTargetable(p) {
   if (kind === "card_slash") {
     return (
       p.seat !== g.my_seat &&
-      (p.status === "alive" || (p.status === "dying" && p.role === "undead" && p.undead_immortal))
+      (p.status === "alive" || (p.status === "dying" && p.undead_immortal))
     );
   }
   if (kind === "card_purify") {
+    if (isImmortalUndeadDying && p.seat === g.my_seat) return false;
     return (
       p.status === "alive" ||
-      (p.status === "dying" && Boolean(p.miracle_heal_buff) && p.anti_heal_turns === 0)
+      (p.seat !== g.my_seat && p.status === "dying" && Boolean(p.miracle_heal_buff) && p.anti_heal_turns === 0)
     );
   }
   if (kind === "card_steal" || kind === "card_dismantle") {
@@ -2313,6 +2447,22 @@ function isSeatTargetable(p) {
   }
   if (kind === "skill_reaper") {
     return p.seat !== g.my_seat && p.status === "alive" && p.hp === 1;
+  }
+  if (kind === "skill_echo") {
+    return p.seat !== g.my_seat && p.status === "alive" && !["bounty", "trickster", "echo"].includes(p.role || "");
+  }
+  if (kind === "skill_succubus") {
+    return (
+      p.seat !== g.my_seat &&
+      ((p.status === "alive" && p.hp === 1) || p.status === "dying") &&
+      !(p.role === "mom" && p.revealed)
+    );
+  }
+  if (kind === "skill_bishop") {
+    return p.status === "alive";
+  }
+  if (kind === "skill_thief") {
+    return p.seat !== g.my_seat && p.hand_count > 0;
   }
   return p.seat !== g.my_seat && p.status === "alive";
 }
@@ -2393,8 +2543,43 @@ function handleSeatClick(seat) {
     sendGameAction({ type: "skill_killer", target_seat: seat });
   } else if (tm.kind === "skill_demon") {
     sendGameAction({ type: "skill_demon", target_seat: seat });
+  } else if (tm.kind === "skill_echo") {
+    sendGameAction({ type: "skill_echo", target_seat: seat });
+  } else if (tm.kind === "skill_vampire") {
+    sendGameAction({ type: "skill_vampire", target_seat: seat });
+  } else if (tm.kind === "skill_succubus") {
+    sendGameAction({ type: "skill_succubus", target_seat: seat });
+  } else if (tm.kind === "skill_bishop") {
+    sendGameAction({ type: "skill_bishop", target_seat: seat });
+  } else if (tm.kind === "skill_emperor") {
+    state.emperorTargetSeat = seat;
+    state.emperorSelected = new Set();
+  } else if (tm.kind === "skill_thief") {
+    sendGameAction({ type: "skill_thief", target_seat: seat });
   }
   renderGame();
+}
+
+function _buildFeedItemEl(item, isNew) {
+  const actorHtml = item.actor_seat
+    ? `<span class="feed-actor">${item.actor_seat}号 ${esc(item.actor_name)}</span>`
+    : "";
+  const targetHtml = item.target_seat
+    ? `<span class="feed-target">${item.target_seat}号 ${esc(item.target_name)}</span>`
+    : item.target_name
+      ? `<span class="feed-target">${esc(item.target_name)}</span>`
+      : "";
+  const detailHtml = item.detail ? `<span class="feed-detail">${esc(item.detail)}</span>` : "";
+  const row = document.createElement("div");
+  row.className = `feed-item accent-${item.accent || "gray"}${isNew ? " feed-item-new" : ""}`;
+  row.dataset.feedId = String(item.id);
+  row.innerHTML = `
+    ${actorHtml}
+    <span class="feed-mid">${getFeedIconSvg(item.icon)}<span>${esc(item.badge)}</span></span>
+    ${targetHtml}
+    ${detailHtml}
+  `;
+  return row;
 }
 
 function renderCsgoFeed(feedItems) {
@@ -2405,34 +2590,37 @@ function renderCsgoFeed(feedItems) {
   const wasNearBottom = feedEl.scrollHeight - scrollTop - feedEl.clientHeight < 36;
 
   if (!feedItems || feedItems.length === 0) {
-    feedEl.innerHTML = `<div style="color:var(--ink-muted);font-size:12px;text-align:center;padding:24px 0;">等待开局交互播报…</div>`;
+    if (!feedEl.querySelector(".feed-empty-tip")) {
+      feedEl.innerHTML = `<div class="feed-empty-tip" style="color:var(--ink-muted);font-size:12px;text-align:center;padding:24px 0;">等待开局交互播报…</div>`;
+    }
     state.lastFeedCount = 0;
+    state.lastFeedMaxId = 0;
     return;
   }
 
-  feedEl.innerHTML = feedItems
-    .map((item) => {
-      const actorHtml = item.actor_seat
-        ? `<span class="feed-actor">${item.actor_seat}号 ${esc(item.actor_name)}</span>`
-        : "";
-      const targetHtml = item.target_seat
-        ? `<span class="feed-target">${item.target_seat}号 ${esc(item.target_name)}</span>`
-        : item.target_name
-          ? `<span class="feed-target">${esc(item.target_name)}</span>`
-          : "";
-      const detailHtml = item.detail ? `<span class="feed-detail">${esc(item.detail)}</span>` : "";
-      return `
-        <div class="feed-item accent-${esc(item.accent || "gray")}">
-          ${actorHtml}
-          <span class="feed-mid">${getFeedIconSvg(item.icon)}<span>${esc(item.badge)}</span></span>
-          ${targetHtml}
-          ${detailHtml}
-        </div>
-      `;
-    })
-    .join("");
+  feedEl.querySelector(".feed-empty-tip")?.remove();
+  const latestId = feedItems[feedItems.length - 1].id || 0;
+  const isReset = state.lastFeedMaxId === 0 || latestId < state.lastFeedMaxId;
 
-  if (wasNearBottom || (!platformInfo.isAndroid && feedItems.length > state.lastFeedCount)) {
+  if (isReset) {
+    feedEl.innerHTML = "";
+    feedItems.forEach((item) => feedEl.appendChild(_buildFeedItemEl(item, false)));
+    state.lastFeedMaxId = latestId;
+    feedEl.scrollTop = feedEl.scrollHeight;
+    state.lastFeedCount = feedItems.length;
+    return;
+  }
+
+  const newItems = feedItems.filter((item) => (item.id || 0) > state.lastFeedMaxId);
+  if (newItems.length > 0) {
+    newItems.forEach((item) => feedEl.appendChild(_buildFeedItemEl(item, true)));
+    while (feedEl.children.length > 120) {
+      feedEl.removeChild(feedEl.firstElementChild);
+    }
+    state.lastFeedMaxId = latestId;
+  }
+
+  if (wasNearBottom || (!platformInfo.isAndroid && newItems.length > 0)) {
     feedEl.scrollTop = feedEl.scrollHeight;
   } else if (platformInfo.isAndroid) {
     feedEl.scrollTop = scrollTop;
@@ -2489,6 +2677,37 @@ $("my-role-panel").addEventListener("click", (event) => {
   }, 280);
 });
 
+function positionSeatPopover(menuEl) {
+  if (!menuEl) return;
+  menuEl.classList.remove("open-right", "open-below", "open-above");
+  menuEl.style.marginTop = "";
+  const stage = $("table-stage");
+  const bounds = stage ? stage.getBoundingClientRect() : { left: 0, right: window.innerWidth, top: 0, bottom: window.innerHeight };
+  const minX = Math.max(8, bounds.left + 8);
+  const maxX = Math.min(window.innerWidth - 8, bounds.right - 8);
+  const minY = Math.max(8, bounds.top + 8);
+  const maxY = Math.min(window.innerHeight - 8, bounds.bottom - 8);
+
+  let rect = menuEl.getBoundingClientRect();
+  if (rect.left < minX) {
+    menuEl.classList.add("open-right");
+    rect = menuEl.getBoundingClientRect();
+    if (rect.right > maxX) {
+      menuEl.classList.remove("open-right");
+      menuEl.classList.add(rect.top > (minY + maxY) / 2 ? "open-above" : "open-below");
+      rect = menuEl.getBoundingClientRect();
+    }
+  } else if (rect.right > maxX) {
+    menuEl.classList.add(rect.top > (minY + maxY) / 2 ? "open-above" : "open-below");
+    rect = menuEl.getBoundingClientRect();
+  }
+  if (rect.top < minY) {
+    menuEl.style.marginTop = `${Math.round(minY - rect.top)}px`;
+  } else if (rect.bottom > maxY) {
+    menuEl.style.marginTop = `${Math.round(maxY - rect.bottom)}px`;
+  }
+}
+
 function emojiControlHtml() {
   const options = EMOJI_OPTIONS.map((em) =>
     `<button type="button" class="emoji-choice-btn" data-send-emoji="${em.id}" aria-label="${em.label}" title="${em.label}">${em.glyph}</button>`
@@ -2514,7 +2733,7 @@ function bindEmojiControls(root) {
       state.openEmojiMenu = false;
       const now = Date.now();
       if (now >= state.lastEmojiSendTs) {
-        state.lastEmojiSendTs = now + 2500;
+        state.lastEmojiSendTs = now + 1000;
         sendWs({ type: "send_emoji", emoji: button.dataset.sendEmoji });
       } else {
         showToast("表情冷却中，稍后再发~", true);
@@ -2575,43 +2794,77 @@ function renderCardDescBox(cardType) {
 function isCardUsable(card, me, g, isMyAction, isMyDiscard) {
   if (isMyDiscard) return true;
   if (!isMyAction) return false;
+  const effRole = effectiveSkillRole(me);
+  const isImmortalUndeadDying = effRole === "undead" && me.status === "dying" && me.undead_immortal;
+  if (isImmortalUndeadDying) {
+    if (card.type === "peach") {
+      return g.players.some((p) => {
+        if (p.seat === me.seat) {
+          return me.role === "echo" && me.anti_heal_turns === 0;
+        }
+        if (p.ghost_void_turns > 0) return false;
+        if (me.dueling_knight_seat && p.seat !== me.dueling_knight_seat) return false;
+        return (
+          (p.status === "dying" && p.anti_heal_turns === 0) ||
+          (p.status === "alive" && p.hp < p.max_hp && (p.anti_heal_turns === 0 || p.poison_visible))
+        );
+      });
+    }
+    if (card.type === "purify") {
+      return g.players.some((p) => {
+        if (p.seat === me.seat || p.ghost_void_turns > 0) return false;
+        if (me.dueling_knight_seat && p.seat !== me.dueling_knight_seat) return false;
+        return p.status === "alive" || (p.status === "dying" && Boolean(p.miracle_heal_buff) && p.anti_heal_turns === 0);
+      });
+    }
+    return false;
+  }
   if (card.type === "purify") {
     if (me.sealed_active || me.cowboy_target_seat) {
       return Boolean(g.settings.purify_cleans_skills);
     }
     return g.players.some((p) => {
+      if (p.seat !== me.seat && p.ghost_void_turns > 0) return false;
       if (me.dueling_knight_seat && p.seat !== me.seat && p.seat !== me.dueling_knight_seat) {
         return false;
       }
       return (
         p.status === "alive" ||
-        (p.status === "dying" && Boolean(p.miracle_heal_buff) && p.anti_heal_turns === 0)
+        (p.seat !== me.seat && p.status === "dying" && Boolean(p.miracle_heal_buff) && p.anti_heal_turns === 0)
       );
     });
   }
   if (me.sealed_active || me.cowboy_target_seat) return false;
 
   const allowedOthers = g.players.filter(
-    (p) => p.seat !== me.seat && (!me.dueling_knight_seat || p.seat === me.dueling_knight_seat)
+    (p) =>
+      p.seat !== me.seat &&
+      p.ghost_void_turns === 0 &&
+      (!me.dueling_knight_seat || p.seat === me.dueling_knight_seat)
+  );
+  const nonEmperorOthers = allowedOthers.filter(
+    (p) => !me.blocked_by_emperor_seat || me.blocked_by_emperor_seat !== p.seat
   );
 
   if (card.type === "strike") {
-    return g.attacks_used_this_turn < 1 && allowedOthers.some((p) => p.status === "alive");
+    return me.ghost_void_turns === 0 && g.attacks_used_this_turn < 1 && nonEmperorOthers.some((p) => p.status === "alive");
   }
   if (card.type === "slash") {
     return (
+      me.ghost_void_turns === 0 &&
       g.attacks_used_this_turn < 1 &&
-      allowedOthers.some(
-        (p) => p.status === "alive" || (p.status === "dying" && p.role === "undead" && p.undead_immortal)
+      nonEmperorOthers.some(
+        (p) => p.status === "alive" || (p.status === "dying" && p.undead_immortal)
       )
     );
   }
   if (card.type === "crossbow") {
     const hasStrike = (me.hand || []).some((c) => c.type === "strike");
-    return g.attacks_used_this_turn < 1 && hasStrike && allowedOthers.some((p) => p.status === "alive");
+    return me.ghost_void_turns === 0 && g.attacks_used_this_turn < 1 && hasStrike && nonEmperorOthers.some((p) => p.status === "alive");
   }
   if (card.type === "peach") {
     return g.players.some((p) => {
+      if (p.seat !== me.seat && p.ghost_void_turns > 0) return false;
       if (me.dueling_knight_seat && p.seat !== me.seat && p.seat !== me.dueling_knight_seat) {
         return false;
       }
@@ -2634,20 +2887,24 @@ function isCardUsable(card, me, g, isMyAction, isMyDiscard) {
   }
   if (card.type === "miracle_heal") {
     return g.players.some((p) => {
+      if (p.seat !== me.seat && p.ghost_void_turns > 0) return false;
       if (me.dueling_knight_seat && p.seat !== me.seat && p.seat !== me.dueling_knight_seat) {
         return false;
       }
       return p.status === "alive" || p.status === "dying";
     });
   }
-  if (card.type === "anti_heal" || card.type === "poison" || card.type === "chaos") {
+  if (card.type === "anti_heal") {
     return allowedOthers.some((p) => p.status === "alive");
   }
-  if (card.type === "ex_nihilo") {
-    return true;
+  if (card.type === "poison" || card.type === "chaos") {
+    return nonEmperorOthers.some((p) => p.status === "alive");
   }
-  if (card.type === "imperial_edict" || card.type === "savage_assault" || card.type === "arrow_barrage") {
-    return !me.dueling_knight_seat;
+  if (card.type === "ex_nihilo" || card.type === "imperial_edict") {
+    return card.type === "ex_nihilo" || !me.dueling_knight_seat;
+  }
+  if (card.type === "savage_assault" || card.type === "arrow_barrage") {
+    return me.ghost_void_turns === 0 && !me.dueling_knight_seat;
   }
   if (card.type === "peach_garden") {
     return !me.dueling_knight_seat;
@@ -2660,6 +2917,12 @@ function renderGame() {
   if (!g) return;
   const isSpectator = Boolean(g.is_spectator || state.you?.is_spectator);
   const me = g.players.find((p) => p.seat === g.my_seat);
+  if (!canLocalSpeak() && voice.transmitting && !voice.loopback) {
+    voice.stopTalking();
+  }
+  const meCanAct = Boolean(
+    me && (me.status === "alive" || (me.status === "dying" && me.undead_immortal))
+  );
 
   $("game-turn-badge").textContent = `第 ${g.turn_number} 回合`;
   const subLabel =
@@ -2716,7 +2979,7 @@ function renderGame() {
     !g.active_prompt &&
     g.current_seat === g.my_seat &&
     g.sub_phase === "draw" &&
-    me?.status === "alive" &&
+    meCanAct &&
     !me?.sealed_active &&
     !me?.cowboy_target_seat;
   const drawPopup = $("draw-popup");
@@ -2746,12 +3009,14 @@ function renderGame() {
     const isFollowedSeat = isSpectator && g.follow_seat === p.seat;
     const targetable = isSeatTargetable(p);
     const knownFactionClass = p.faction ? `known-${p.faction}` : "";
+    const hasOpenMenu = (isSelfSeat && state.openEmojiMenu) || (!isSelfSeat && state.openInteractSeat === p.seat);
 
     const pod = document.createElement("div");
     pod.dataset.seatPod = String(p.seat);
     if (p.role) pod.dataset.roleArt = p.role;
     pod.className = [
       "seat-pod",
+      hasOpenMenu ? "menu-open" : "",
       seatEffectTimers.has(p.seat) ? "role-effect-active" : "",
       g.events?.some((event) => event.id > state.lastEventId &&
         event.type === "skill_detective" && event.target_seat === p.seat) ? "role-reveal-pending" : "",
@@ -2762,6 +3027,7 @@ function renderGame() {
       g.phase === "playing" && g.current_seat === p.seat ? "active-turn" : "",
       p.status === "dying" ? "dying" : "",
       p.undead_immortal ? "immortal-undead" : "",
+      p.ghost_void_turns > 0 && p.status === "alive" ? "ghost-void" : "",
       p.status === "dead" ? "dead" : "",
       targetable ? "targetable" : "",
       isFollowedSeat ? "following" : "",
@@ -2778,11 +3044,11 @@ function renderGame() {
     const roleMeta = p.role ? ROLE_META[p.role] : null;
     const roleLabel = roleMeta
       ? `<span class="seat-role-name" style="color:${roleMeta.color};" title="${p.revealed ? "身份已公开" : "当前视角已知"}">${roleMeta.name}</span>${factionBadge(p, roleMeta)}`
-      : `<span style="color:#64748b;">未知身份</span>`;
+      : `<span style="color:#64748b;">未知身份</span>${p.faction_name ? factionBadge(p, {}) : ""}`;
 
     let statusText = `${p.hand_count} 张牌`;
     if (p.status === "dying") {
-      if (p.role === "undead" && p.undead_immortal) {
+      if (p.undead_immortal) {
         statusText = "亡灵濒死（仅限斩杀）";
       } else {
         statusText =
@@ -2808,8 +3074,8 @@ function renderGame() {
       : peekNotes;
 
     const chips = [];
-    if (p.sealed_active) chips.push(`<span class="mini-tag seal">领主封锁</span>`);
-    if (p.sealed_pending) chips.push(`<span class="mini-tag seal-pending">封锁待发</span>`);
+    if (p.sealed_active) chips.push(`<span class="mini-tag seal">领域压制</span>`);
+    if (p.sealed_pending) chips.push(`<span class="mini-tag seal-pending">压制待发</span>`);
     if (p.undead_immortal) chips.push(`<span class="mini-tag immortal">不灭</span>`);
     if (p.anti_heal_turns > 0) chips.push(`<span class="mini-tag anti-heal">禁疗</span>`);
     if (p.miracle_heal_buff) chips.push(`<span class="mini-tag miracle">妙手回春</span>`);
@@ -2821,10 +3087,25 @@ function renderGame() {
     if (p.wine_buff) chips.push(`<span class="mini-tag wine">酒+1伤</span>`);
     if (p.cowboy_target_seat) chips.push(`<span class="mini-tag wine">蓄力:${p.cowboy_charge}</span>`);
     if (p.cactus_cooldown > 0 && (isSelfSeat || p.revealed || g.god_view)) {
-      chips.push(`<span class="mini-tag cd">反伤CD:${p.cactus_cooldown}</span>`);
+      chips.push(`<span class="mini-tag cd">荆棘CD:${p.cactus_cooldown}</span>`);
     }
     if (p.madman_cooldown > 0 && (isSelfSeat || p.revealed || g.god_view)) {
       chips.push(`<span class="mini-tag cd">狂抽CD:${p.madman_cooldown}</span>`);
+    }
+    if (p.killer_cooldown > 0 && (isSelfSeat || p.revealed || g.god_view)) {
+      chips.push(`<span class="mini-tag cd">斩杀CD:${p.killer_cooldown}</span>`);
+    }
+    if (p.lord_cooldown > 0 && (isSelfSeat || p.revealed || g.god_view)) {
+      chips.push(`<span class="mini-tag cd">压制CD:${p.lord_cooldown}</span>`);
+    }
+    if (p.assassin_cooldown > 0 && (isSelfSeat || p.revealed || g.god_view)) {
+      chips.push(`<span class="mini-tag cd">刺杀CD:${p.assassin_cooldown}</span>`);
+    }
+    if (p.reaper_cooldown > 0 && (isSelfSeat || p.revealed || g.god_view)) {
+      chips.push(`<span class="mini-tag cd">收割CD:${p.reaper_cooldown}</span>`);
+    }
+    if (p.loyalist_cooldown > 0 && (isSelfSeat || p.revealed || g.god_view)) {
+      chips.push(`<span class="mini-tag cd">自爆CD:${p.loyalist_cooldown}</span>`);
     }
     if (p.cowboy_recover_turns > 0 && (isSelfSeat || p.revealed || g.god_view)) {
       chips.push(`<span class="mini-tag cd">技能恢复:${p.cowboy_recover_turns}</span>`);
@@ -2835,7 +3116,60 @@ function renderGame() {
     if (p.lord_recover_turns > 0 && (isSelfSeat || p.revealed || g.god_view)) {
       chips.push(`<span class="mini-tag cd">技能恢复:${p.lord_recover_turns}</span>`);
     }
+    if (p.ghost_void_turns > 0 && p.status === "alive") {
+      chips.push(`<span class="mini-tag ghost-void">虚空免疫:${p.ghost_void_turns}</span>`);
+    }
+    if (p.vampire_marked_by_seat) {
+      chips.push(`<span class="mini-tag vampire">猩红标记(#${p.vampire_marked_by_seat})</span>`);
+    }
+    if (p.bishop_blessing_turns > 0) {
+      chips.push(`<span class="mini-tag bishop">赐福:${p.bishop_blessing_turns}</span>`);
+    }
+    if (p.bishop_damage_boost > 0 && (isSelfSeat || p.revealed || g.god_view)) {
+      chips.push(`<span class="mini-tag bishop">下伤+${p.bishop_damage_boost}</span>`);
+    }
+    if (p.emperor_ward_target_seat && p.emperor_ward_turns > 0) {
+      chips.push(`<span class="mini-tag emperor">御驾→${p.emperor_ward_target_seat}号(${p.emperor_ward_turns})</span>`);
+    }
+    if (p.blocked_by_emperor_seat) {
+      chips.push(`<span class="mini-tag emperor">受御驾约束:#${p.blocked_by_emperor_seat}</span>`);
+    }
+    if (p.charmed_to_killer) {
+      chips.push(`<span class="mini-tag charmed">已被魅惑</span>`);
+    }
+    if (p.echo_copied_role_name && (isSelfSeat || g.god_view)) {
+      chips.push(`<span class="mini-tag echo">复制:${esc(p.echo_copied_role_name)}</span>`);
+    }
+    if (p.role === "alchemist" && (isSelfSeat || p.revealed || g.god_view)) {
+      chips.push(`<span class="mini-tag cd">炼金层数:${p.alchemist_charges}/2</span>`);
+    }
+    if (p.echo_cooldown > 0 && (isSelfSeat || p.revealed || g.god_view)) {
+      chips.push(`<span class="mini-tag cd">复制CD:${p.echo_cooldown}</span>`);
+    }
+    if (p.vampire_cooldown > 0 && (isSelfSeat || p.revealed || g.god_view)) {
+      chips.push(`<span class="mini-tag cd">猩红CD:${p.vampire_cooldown}</span>`);
+    }
+    if (p.ghost_cooldown > 0 && (isSelfSeat || p.revealed || g.god_view)) {
+      chips.push(`<span class="mini-tag cd">虚空CD:${p.ghost_cooldown}</span>`);
+    }
+    if (p.succubus_cooldown > 0 && (isSelfSeat || p.revealed || g.god_view)) {
+      chips.push(`<span class="mini-tag cd">魅惑CD:${p.succubus_cooldown}</span>`);
+    }
+    if (p.bishop_cooldown > 0 && (isSelfSeat || p.revealed || g.god_view)) {
+      chips.push(`<span class="mini-tag cd">赐福CD:${p.bishop_cooldown}</span>`);
+    }
+    if (p.emperor_cooldown > 0 && (isSelfSeat || p.revealed || g.god_view)) {
+      chips.push(`<span class="mini-tag cd">御驾CD:${p.emperor_cooldown}</span>`);
+    }
+    if (p.thief_cooldown > 0 && (isSelfSeat || p.revealed || g.god_view)) {
+      chips.push(`<span class="mini-tag cd">盗窃CD:${p.thief_cooldown}</span>`);
+    }
     const chipsHtml = chips.length > 0 ? `<div class="status-chips-row">${chips.join("")}</div>` : "";
+
+    const turnHintHtml =
+      !isSpectator && isSelfSeat && g.phase === "playing" && g.current_seat === p.seat
+        ? `<div class="seat-turn-hint">你的回合！</div>`
+        : "";
 
     const tumbleweedHtml = p.cowboy_target_seat
       ? `<div class="cowboy-tumbleweed" title="午时已到蓄力中">${getTumbleweedSvg()}</div>`
@@ -2844,7 +3178,7 @@ function renderGame() {
     const deadeyeHtml = cowboyDamage
       ? `<div class="deadeye-overlay">
            <img class="deadeye-card-art" src="/static/assets/roles/cowboy-lock.jpg" alt="" />
-           <span class="deadeye-dmg-pill">伤害 ${cowboyDamage} 滴</span>
+           <span class="deadeye-dmg-pill">被锁定 · ${cowboyDamage}伤</span>
            <span class="deadeye-gauge" aria-hidden="true">${"<i></i>".repeat(cowboyDamage)}</span>
          </div>`
       : "";
@@ -2877,6 +3211,7 @@ function renderGame() {
 
     pod.innerHTML = `
       ${roleCardArt(p)}
+      ${turnHintHtml}
       ${p.sealed_active ? '<span class="seat-chain-art" aria-hidden="true"><img src="/static/assets/roles/lord-seal.jpg" alt="" /></span>' : ""}
       ${cardImpactMarkup(p.seat)}
       ${p.undead_immortal ? `<span class="seat-undead-fire" aria-hidden="true">${skillArt("undead")}</span>` : ""}
@@ -2924,7 +3259,7 @@ function renderGame() {
           renderGame();
           return;
         }
-        state.lastInteractSendTs = now + 2500;
+        state.lastInteractSendTs = now + 1000;
         sendWs({ type: "send_interaction", target_seat: tSeat, kind: ikind });
         renderGame();
       });
@@ -2935,6 +3270,11 @@ function renderGame() {
       pod.addEventListener("click", () => handleSeatClick(p.seat));
     }
     seatsLayer.appendChild(pod);
+
+    const openMenuEl = pod.querySelector(".seat-interact-menu, .seat-emoji-menu");
+    if (openMenuEl) {
+      positionSeatPopover(openMenuEl);
+    }
   }
   $("player-bottom-hud").classList.toggle("hidden", isSpectator);
   $("spectator-hud").classList.toggle("hidden", !isSpectator);
@@ -3031,11 +3371,14 @@ function renderBottomHud(me) {
   if (!me) return;
 
   const meta = ROLE_META[me.role] || {};
+  const effRole = effectiveSkillRole(me);
+  const effMeta = ROLE_META[effRole] || meta;
   const factionNamesMap = {
     mom: "妈妈阵营",
     killer: "杀手阵营",
     demon: "恶魔阵营",
     trickster: "欺诈阵营",
+    echo: "回声阵营",
     bounty_solo: "独狼赏金猎人",
     third: "赏金中立（未绑定）",
   };
@@ -3047,6 +3390,10 @@ function renderBottomHud(me) {
         ? `契约阵营：已加入 ${factionNamesMap[me.bounty_joined_faction] || me.bounty_joined_faction}`
         : "契约阵营：中立待绑定（偷看玩家后加入其阵营）";
     bountyLineHtml = `<div class="my-bounty-faction">${esc(bText)}</div>`;
+  } else if (me.role === "echo" && me.echo_copied_role) {
+    bountyLineHtml = `<div class="my-bounty-faction">已复制技能：【${esc(me.echo_copied_role_name || effMeta.name)} · ${esc(me.echo_copied_skill_name || effMeta.skillName)}】</div>`;
+  } else if (me.charmed_to_killer) {
+    bountyLineHtml = `<div class="my-bounty-faction">魅惑归属：已转为【杀手阵营】（保留原技能）</div>`;
   }
   const rolePanel = $("my-role-panel");
   rolePanel.dataset.roleArt = me.role || "";
@@ -3101,16 +3448,22 @@ function renderBottomHud(me) {
       card_chaos: "施放混沌！悄悄点一名玩家扰乱",
       card_purify: "净化！点一名存活玩家清除状态，或点带【妙手回春】的濒死玩家救起",
       card_peach_any: "点残血/中毒玩家喂【桃】，或拉起濒死队友",
-      skill_guard_target: "挑个队友分他点血！",
+      skill_guard_target: "挑个队友施展【生命守护】分他点血！",
       skill_cowboy_lock: "午时已到！点你想瞄准的家伙",
       skill_knight: "拔剑吧！点一个人跟你单挑决斗",
-      skill_doctor: "妙手回春！点一个倒下的人救活",
+      skill_doctor: "起死回生！点一个倒下的人救活",
       skill_detective: "点个没露脸的，把老底全掀了！",
-      skill_assassin: "点个没露脸的家伙，猜猜他是啥牌！",
-      skill_lord: "威压降临！点一个家伙锁他一整轮",
-      skill_reaper: "点场上只剩 1 血的家伙，送他走！",
-      skill_killer: "暗算他！扣 1 血顺便砍 1 点血上限",
+      skill_assassin: "刺杀！点个没露脸的家伙猜职业！",
+      skill_lord: "领域压制！点一个家伙压制他",
+      skill_reaper: "死亡收割！点场上只剩 1 血的家伙！",
+      skill_killer: "斩杀！扣 1 血顺便砍 1 点血上限",
       skill_demon: "挑个人猜拳决生死，输了直接抬走！",
+      skill_echo: "人格复制！点一名玩家复制其技能（不可选赏金/欺诈）",
+      skill_vampire: "猩红注入！点一名存活玩家打上吸血标记",
+      skill_succubus: "魅惑！点仅剩 1 血或濒死的玩家（已公开妈妈除外）",
+      skill_bishop: "圣光赐福！点一名存活玩家（包括自己）降下 3 回合赐福",
+      skill_emperor: "御驾亲征！点一名存活玩家，再挑选 3 张牌弃置",
+      skill_thief: "盗窃！点任意持有手牌的玩家（存活/濒死/出局）拿走全部手牌",
     };
     targetText.textContent = labelMap[state.targetMode.kind] || "点桌上一个人当目标";
   } else {
@@ -3132,18 +3485,19 @@ function renderBottomHud(me) {
     }
   }
 
+  const canActTurn = me.status === "alive" || (me.status === "dying" && me.undead_immortal);
   const isMyAction =
     g.phase === "playing" &&
     !g.active_prompt &&
     g.current_seat === me.seat &&
     g.sub_phase === "action" &&
-    me.status === "alive";
+    canActTurn;
   const isMyDiscard =
     g.phase === "playing" &&
     !g.active_prompt &&
     g.current_seat === me.seat &&
     g.sub_phase === "discard" &&
-    me.status === "alive";
+    canActTurn;
 
   const handEl = $("hand-cards");
   handEl.classList.toggle("hand-sealed", Boolean(me.sealed_active));
@@ -3204,41 +3558,68 @@ function renderBottomHud(me) {
 
   const canSkill = canClickRoleSkill(me, g);
   const skillBtn = $("btn-skill-use");
-  if (me.role === "mom") {
-    skillBtn.textContent = me.mom_passive_used ? "被动：母爱复苏（已触发）" : "被动：母爱复苏（1血保底）";
+  const isEchoCopy = me.role === "echo" && Boolean(me.echo_copied_role);
+  const displaySkillName = isEchoCopy
+    ? `${effMeta.skillName || effRole} (复制)`
+    : meta.skillName || "技能";
+
+  if (effRole === "mom") {
+    skillBtn.textContent = !isEchoCopy && me.mom_passive_used ? "被动：母爱复苏（已触发）" : "被动：母爱复苏（1血保底）";
     skillBtn.disabled = true;
-  } else if (["undead", "bounty", "trickster", "cactus"].includes(me.role)) {
-    const cdText = me.role === "cactus" && me.cactus_cooldown > 0 ? ` (冷却:${me.cactus_cooldown})` : "";
-    skillBtn.textContent = `被动：${meta.skillName || "特性"}${cdText}`;
+  } else if (["undead", "bounty", "trickster", "cactus"].includes(effRole)) {
+    const cdText = effRole === "cactus" && !isEchoCopy
+      ? (me.cactus_skill_used ? " (已用尽)" : me.cactus_cooldown > 0 ? ` (冷却:${me.cactus_cooldown})` : "")
+      : "";
+    skillBtn.textContent = `被动：${displaySkillName}${cdText}`;
     skillBtn.disabled = true;
-  } else if (me.role === "madman" && me.madman_cooldown > 0) {
-    skillBtn.textContent = `疯狂抽牌 冷却(${me.madman_cooldown})`;
-    skillBtn.disabled = true;
-  } else if (me.role === "cowboy" && me.cowboy_target_seat) {
+  } else if (effRole === "cowboy" && me.cowboy_target_seat) {
     skillBtn.textContent = `开枪！午时已到 (${me.cowboy_charge}伤)`;
     skillBtn.disabled = !canSkill;
-  } else if (
+  } else if (!isEchoCopy && effRole === "alchemist") {
+    if (me.alchemist_charges <= 0) {
+      skillBtn.textContent = me.alchemist_recharge_turns > 0 ? `炼金术 充能(${me.alchemist_recharge_turns})` : "炼金术已用尽";
+      skillBtn.disabled = true;
+    } else if (me.alchemist_used_this_turn) {
+      skillBtn.textContent = `炼金术 本回合已用 (${me.alchemist_charges}/2)`;
+      skillBtn.disabled = true;
+    } else {
+      skillBtn.textContent = `发动：炼金术 (${me.alchemist_charges}/2层${me.alchemist_recharge_turns ? `·充${me.alchemist_recharge_turns}` : ""})`;
+      skillBtn.disabled = !canSkill;
+    }
+  } else if (!isEchoCopy && effRole === "vampire" && me.vampire_mark_target_seat) {
+    skillBtn.textContent = `猩红注入中 (${Math.max(0, 8 - (me.vampire_mark_turns || 0))}轮)`;
+    skillBtn.disabled = true;
+  } else if (!isEchoCopy && (
     (me.role === "cowboy" && me.cowboy_recover_turns > 0) ||
     (me.role === "knight" && me.knight_recover_turns > 0) ||
     (me.role === "lord" && me.lord_recover_turns > 0)
-  ) {
+  )) {
     const rec = me.cowboy_recover_turns || me.knight_recover_turns || me.lord_recover_turns;
     skillBtn.textContent = `${meta.skillName || "技能"} 恢复冷却(${rec})`;
     skillBtn.disabled = true;
-  } else if (
-    (me.role === "cowboy" && me.cowboy_skill_used) ||
-    (me.role === "knight" && me.knight_skill_used) ||
-    (me.role === "doctor" && me.doctor_skill_used) ||
-    (me.role === "detective" && me.detective_skill_used) ||
-    (me.role === "killer" && me.killer_skill_used) ||
-    (me.role === "assassin" && me.assassin_skill_used) ||
-    (me.role === "lord" && me.lord_skill_used) ||
-    (me.role === "reaper" && me.reaper_skill_used)
-  ) {
+  } else if (!isEchoCopy && (
+    (me.role === "madman" && me.madman_cooldown > 0) ||
+    (me.role === "killer" && me.killer_cooldown > 0) ||
+    (me.role === "assassin" && me.assassin_cooldown > 0) ||
+    (me.role === "lord" && me.lord_cooldown > 0) ||
+    (me.role === "reaper" && me.reaper_cooldown > 0) ||
+    (me.role === "loyalist" && me.loyalist_cooldown > 0) ||
+    (me.role === "echo" && me.echo_cooldown > 0) ||
+    (me.role === "vampire" && me.vampire_cooldown > 0) ||
+    (me.role === "ghost" && me.ghost_cooldown > 0) ||
+    (me.role === "succubus" && me.succubus_cooldown > 0) ||
+    (me.role === "bishop" && me.bishop_cooldown > 0) ||
+    (me.role === "emperor" && me.emperor_cooldown > 0) ||
+    (me.role === "thief" && me.thief_cooldown > 0)
+  )) {
+    const cdVal = me[`${me.role}_cooldown`] || 0;
+    skillBtn.textContent = `${meta.skillName || "技能"} 冷却(${cdVal})`;
+    skillBtn.disabled = true;
+  } else if (!isEchoCopy && me[`${me.role}_skill_used`]) {
     skillBtn.textContent = `${meta.skillName || "技能"}已用尽`;
     skillBtn.disabled = true;
   } else {
-    skillBtn.textContent = `发动：${meta.skillName || "技能"}`;
+    skillBtn.textContent = `发动：${displaySkillName}`;
     skillBtn.disabled = !canSkill;
   }
 
@@ -3256,20 +3637,37 @@ function renderBottomHud(me) {
 
 function canClickRoleSkill(me, g) {
   if (!me || g.is_spectator || state.you?.is_spectator) return false;
-  if (g.phase !== "playing" || g.active_prompt || me.status !== "alive" || me.sealed_active) return false;
-  if (me.role === "cowboy" && me.cowboy_target_seat) {
+  if (g.phase !== "playing" || g.active_prompt || me.status !== "alive") return false;
+  const effRole = effectiveSkillRole(me);
+  if (me.sealed_active && effRole !== "ghost") return false;
+  if (effRole === "cowboy" && me.cowboy_target_seat) {
     return true; // Cowboy can fire anytime once locked
   }
-  if (!ACTIVE_ROLE_SKILLS.has(me.role)) return false;
-  if (me.role === "madman" && me.madman_cooldown > 0) return false;
-  if (me.role === "cowboy" && me.cowboy_skill_used) return false;
-  if (me.role === "knight" && me.knight_skill_used) return false;
-  if (me.role === "doctor" && me.doctor_skill_used) return false;
-  if (me.role === "detective" && me.detective_skill_used) return false;
-  if (me.role === "killer" && me.killer_skill_used) return false;
-  if (me.role === "assassin" && me.assassin_skill_used) return false;
-  if (me.role === "lord" && me.lord_skill_used) return false;
-  if (me.role === "reaper" && me.reaper_skill_used) return false;
+  if (!ACTIVE_ROLE_SKILLS.has(effRole)) return false;
+  const isEchoCopy = me.role === "echo" && Boolean(me.echo_copied_role);
+  if (!isEchoCopy) {
+    if (me.role === "madman" && (me.madman_skill_used || me.madman_cooldown > 0)) return false;
+    if (me.role === "killer" && (me.killer_skill_used || me.killer_cooldown > 0)) return false;
+    if (me.role === "assassin" && (me.assassin_skill_used || me.assassin_cooldown > 0)) return false;
+    if (me.role === "lord" && (me.lord_skill_used || me.lord_cooldown > 0)) return false;
+    if (me.role === "reaper" && (me.reaper_skill_used || me.reaper_cooldown > 0)) return false;
+    if (me.role === "loyalist" && me.loyalist_cooldown > 0) return false;
+    if (me.role === "cowboy" && (me.cowboy_skill_used || me.cowboy_recover_turns > 0)) return false;
+    if (me.role === "knight" && (me.knight_skill_used || me.knight_recover_turns > 0)) return false;
+    if (me.role === "lord" && me.lord_recover_turns > 0) return false;
+    if (me.role === "doctor" && me.doctor_skill_used) return false;
+    if (me.role === "detective" && me.detective_skill_used) return false;
+    if (me.role === "echo" && (me.echo_skill_used || me.echo_cooldown > 0)) return false;
+    if (me.role === "vampire" && (me.vampire_skill_used || me.vampire_cooldown > 0 || me.vampire_mark_target_seat)) return false;
+    if (me.role === "ghost" && (me.ghost_skill_used || me.ghost_cooldown > 0)) return false;
+    if (me.role === "succubus" && (me.succubus_skill_used || me.succubus_cooldown > 0)) return false;
+    if (me.role === "bishop" && (me.bishop_skill_used || me.bishop_cooldown > 0)) return false;
+    if (me.role === "emperor" && (me.emperor_skill_used || me.emperor_cooldown > 0)) return false;
+    if (me.role === "thief" && (me.thief_skill_used || me.thief_cooldown > 0)) return false;
+    if (me.role === "alchemist" && (me.alchemist_charges <= 0 || me.alchemist_used_this_turn)) return false;
+  }
+  if (effRole === "emperor" && (me.hand || []).length < 3) return false;
+  if (effRole === "alchemist" && (me.hand || []).length < 1) return false;
   if (!g.settings.skills_anytime) {
     if (g.current_seat !== me.seat || g.sub_phase !== "action") return false;
   }
@@ -3356,6 +3754,7 @@ function onCardClick(card, isMyDiscard) {
     renderGame();
   } else if (card.type === "peach") {
     const validTargets = g.players.filter((p) => {
+      if (p.seat !== me.seat && p.ghost_void_turns > 0) return false;
       if (me.dueling_knight_seat && p.seat !== me.seat && p.seat !== me.dueling_knight_seat) {
         return false;
       }
@@ -3365,7 +3764,8 @@ function onCardClick(card, isMyDiscard) {
       );
     });
     if (validTargets.length === 1 && validTargets[0].seat === me.seat) {
-      sendGameAction({ type: "play_peach_heal", card_id: card.id, target_seat: me.seat });
+      const actType = me.status === "dying" ? "play_peach_revive" : "play_peach_heal";
+      sendGameAction({ type: actType, card_id: card.id, target_seat: me.seat });
     } else if (validTargets.length > 0) {
       state.targetMode = { kind: "card_peach_any", cardId: card.id };
       renderGame();
@@ -3385,6 +3785,10 @@ $("btn-cancel-target").addEventListener("click", () => {
   state.targetMode = null;
   state.guardTargetSeat = null;
   state.crossbowState = null;
+  state.emperorTargetSeat = null;
+  state.emperorSelected.clear();
+  state.alchemistModalOpen = false;
+  state.alchemistSelected.clear();
   renderGame();
 });
 
@@ -3406,46 +3810,73 @@ $("btn-skill-use").addEventListener("click", () => {
   const g = state.game;
   const me = g?.players.find((p) => p.seat === g.my_seat);
   if (!me || !canClickRoleSkill(me, g)) return;
-  if (me.role === "guard") {
+  const effRole = effectiveSkillRole(me);
+  if (effRole === "guard") {
     state.guardTargetSeat = null;
     state.targetMode = { kind: "skill_guard_target" };
     renderGame();
-  } else if (me.role === "loyalist") {
+  } else if (effRole === "loyalist") {
     state.loyalistConfirmOpen = true;
     renderPromptModal(me);
-  } else if (me.role === "cowboy") {
+  } else if (effRole === "cowboy") {
     if (me.cowboy_target_seat) {
       sendGameAction({ type: "skill_cowboy_fire" });
     } else {
       state.targetMode = { kind: "skill_cowboy_lock" };
       renderGame();
     }
-  } else if (me.role === "knight") {
+  } else if (effRole === "knight") {
     state.targetMode = { kind: "skill_knight" };
     renderGame();
-  } else if (me.role === "doctor") {
+  } else if (effRole === "doctor") {
     state.targetMode = { kind: "skill_doctor" };
     renderGame();
-  } else if (me.role === "detective") {
+  } else if (effRole === "detective") {
     state.targetMode = { kind: "skill_detective" };
     renderGame();
-  } else if (me.role === "assassin") {
+  } else if (effRole === "assassin") {
     state.assassinTargetSeat = null;
     state.targetMode = { kind: "skill_assassin" };
     renderGame();
-  } else if (me.role === "lord") {
+  } else if (effRole === "lord") {
     state.targetMode = { kind: "skill_lord" };
     renderGame();
-  } else if (me.role === "reaper") {
+  } else if (effRole === "reaper") {
     state.targetMode = { kind: "skill_reaper" };
     renderGame();
-  } else if (me.role === "killer") {
+  } else if (effRole === "killer") {
     state.targetMode = { kind: "skill_killer" };
     renderGame();
-  } else if (me.role === "madman") {
+  } else if (effRole === "madman") {
     sendGameAction({ type: "skill_madman" });
-  } else if (me.role === "demon") {
+  } else if (effRole === "demon") {
     state.targetMode = { kind: "skill_demon" };
+    renderGame();
+  } else if (effRole === "echo") {
+    state.targetMode = { kind: "skill_echo" };
+    renderGame();
+  } else if (effRole === "vampire") {
+    state.targetMode = { kind: "skill_vampire" };
+    renderGame();
+  } else if (effRole === "ghost") {
+    sendGameAction({ type: "skill_ghost" });
+  } else if (effRole === "succubus") {
+    state.targetMode = { kind: "skill_succubus" };
+    renderGame();
+  } else if (effRole === "alchemist") {
+    state.alchemistModalOpen = true;
+    state.alchemistSelected = new Set();
+    renderPromptModal(me);
+  } else if (effRole === "bishop") {
+    state.targetMode = { kind: "skill_bishop" };
+    renderGame();
+  } else if (effRole === "emperor") {
+    state.emperorTargetSeat = null;
+    state.emperorSelected = new Set();
+    state.targetMode = { kind: "skill_emperor" };
+    renderGame();
+  } else if (effRole === "thief") {
+    state.targetMode = { kind: "skill_thief" };
     renderGame();
   }
 });
@@ -3514,7 +3945,7 @@ function renderGuardAmountBar(me, g) {
     g.phase !== "playing" ||
     g.active_prompt ||
     !me ||
-    me.role !== "guard" ||
+    effectiveSkillRole(me) !== "guard" ||
     me.status !== "alive" ||
     me.hp <= 0
   ) {
@@ -3537,7 +3968,7 @@ function renderGuardAmountBar(me, g) {
   }
   bar.innerHTML = `
     <div style="font-size:13px;font-weight:900;color:#0e4a8a;">
-      向 ${target.seat}号 ${esc(target.name)} 转移生命值（使用后暴露身份）
+      生命守护 → 向 ${target.seat}号 ${esc(target.name)} 转移生命值（使用后暴露身份）
     </div>
     <div class="guard-amount-btns">
       ${btns.join("")}
@@ -3632,11 +4063,115 @@ function renderPromptModal(me) {
     return;
   }
 
+  if (state.alchemistModalOpen) {
+    const hand = me.hand || [];
+    if (hand.length === 0) {
+      state.alchemistModalOpen = false;
+      modal.classList.add("hidden");
+      return;
+    }
+    modal.classList.remove("hidden");
+    const cardsHtml = hand
+      .map((c) => {
+        const cm = CARD_META[c.type] || { name: c.type };
+        const sel = state.alchemistSelected.has(c.id) ? "selected" : "";
+        return `<button type="button" class="alchemy-pick-btn ${sel}" data-alch-card="${c.id}">${getCardSvg(c.type)}<span>${esc(cm.name)}</span></button>`;
+      })
+      .join("");
+    box.innerHTML = `
+      <h3>炼金术师 · 炼金术（选 1~3 张转化）</h3>
+      <p>挑选 1 到 3 张手牌，每张牌将随机变成一张与原类型不同的新牌！已选 ${state.alchemistSelected.size}/3 张：</p>
+      <div class="alchemy-card-grid">${cardsHtml}</div>
+      <div class="modal-actions">
+        <button id="m-alch-cancel" class="btn">取消</button>
+        <button id="m-alch-ok" class="btn btn-gold" ${state.alchemistSelected.size >= 1 && state.alchemistSelected.size <= 3 ? "" : "disabled"}>确认炼金 (${state.alchemistSelected.size})</button>
+      </div>
+    `;
+    box.querySelectorAll("[data-alch-card]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const cid = btn.getAttribute("data-alch-card");
+        if (state.alchemistSelected.has(cid)) {
+          state.alchemistSelected.delete(cid);
+        } else if (state.alchemistSelected.size < 3) {
+          state.alchemistSelected.add(cid);
+        }
+        renderPromptModal(me);
+      });
+    });
+    $("m-alch-cancel").onclick = () => {
+      state.alchemistModalOpen = false;
+      state.alchemistSelected.clear();
+      modal.classList.add("hidden");
+    };
+    $("m-alch-ok").onclick = () => {
+      const ids = Array.from(state.alchemistSelected);
+      state.alchemistModalOpen = false;
+      state.alchemistSelected.clear();
+      modal.classList.add("hidden");
+      sendGameAction({ type: "skill_alchemist", card_ids: ids });
+    };
+    return;
+  }
+
+  if (state.emperorTargetSeat) {
+    const tgt = g.players.find((x) => x.seat === state.emperorTargetSeat);
+    const hand = me.hand || [];
+    if (!tgt || tgt.status !== "alive" || hand.length < 3) {
+      state.emperorTargetSeat = null;
+      state.emperorSelected.clear();
+      modal.classList.add("hidden");
+      return;
+    }
+    modal.classList.remove("hidden");
+    const cardsHtml = hand
+      .map((c) => {
+        const cm = CARD_META[c.type] || { name: c.type };
+        const sel = state.emperorSelected.has(c.id) ? "selected" : "";
+        return `<button type="button" class="alchemy-pick-btn ${sel}" data-emp-card="${c.id}">${getCardSvg(c.type)}<span>${esc(cm.name)}</span></button>`;
+      })
+      .join("");
+    box.innerHTML = `
+      <h3>皇帝 · 御驾亲征（自选弃 3 张牌）</h3>
+      <p>钦点目标：<strong>${tgt.seat}号 ${esc(tgt.name)}</strong>。请选择要丢弃的 3 张手牌（${state.emperorSelected.size}/3）：</p>
+      <div class="alchemy-card-grid">${cardsHtml}</div>
+      <div class="modal-actions">
+        <button id="m-emp-cancel" class="btn">取消</button>
+        <button id="m-emp-ok" class="btn btn-gold" ${state.emperorSelected.size === 3 ? "" : "disabled"}>确认御驾亲征！</button>
+      </div>
+    `;
+    box.querySelectorAll("[data-emp-card]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const cid = btn.getAttribute("data-emp-card");
+        if (state.emperorSelected.has(cid)) {
+          state.emperorSelected.delete(cid);
+        } else if (state.emperorSelected.size < 3) {
+          state.emperorSelected.add(cid);
+        }
+        renderPromptModal(me);
+      });
+    });
+    $("m-emp-cancel").onclick = () => {
+      state.emperorTargetSeat = null;
+      state.emperorSelected.clear();
+      modal.classList.add("hidden");
+    };
+    $("m-emp-ok").onclick = () => {
+      const ids = Array.from(state.emperorSelected);
+      const tSeat = state.emperorTargetSeat;
+      state.emperorTargetSeat = null;
+      state.emperorSelected.clear();
+      modal.classList.add("hidden");
+      sendGameAction({ type: "skill_emperor", target_seat: tSeat, card_ids: ids });
+    };
+    return;
+  }
+
   if (state.loyalistConfirmOpen) {
     modal.classList.remove("hidden");
-    const dmg = Math.max(1, g.settings.loyalist_damage ?? g.settings.initial_hp - 1);
+    const baseDmg = Math.max(1, g.settings.loyalist_damage ?? g.settings.initial_hp - 1);
+    const dmg = Math.max(1, baseDmg - (me.loyalist_uses || 0));
     box.innerHTML = `
-      <h3>忠臣技能 · 忠烈自爆</h3>
+      <h3>忠臣 · 忠烈自爆</h3>
       <p>发动后你将暴露身份并立即自杀进入濒死，对圆桌左右相邻的存活玩家造成 ${dmg} 点不可闪避伤害！确定发动吗？</p>
       <div class="modal-actions">
         <button id="m-loy-cancel" class="btn">再想想</button>
@@ -3675,8 +4210,8 @@ function renderPromptModal(me) {
       })
       .join("");
     box.innerHTML = `
-      <h3>刺客 · 精准刺杀（猜职业）</h3>
-      <p>目标：<strong>${tgt.seat}号 ${esc(tgt.name)}</strong>。猜中令其降至 1 血（1 血直接出局）；猜错仅暴露身份并消耗技能。</p>
+      <h3>刺客 · 刺杀（猜职业）</h3>
+      <p>目标：<strong>${tgt.seat}号 ${esc(tgt.name)}</strong>。猜中公开其身份并令其降至 1 血（1 血直接出局）；猜错仅暴露身份。</p>
       <div class="guess-role-grid">${btnsHtml}</div>
       <div class="modal-actions">
         <button id="m-ass-cancel" class="btn">先不猜了</button>
@@ -3778,7 +4313,7 @@ function renderPromptModal(me) {
       ? `<button id="m-dr-nullify" class="btn btn-success">打出【无懈可击】</button>`
       : "";
     const cacBtn = p.can_cactus
-      ? `<button id="m-dr-cactus" class="btn btn-gold">仙人掌·尖刺反伤</button>`
+      ? `<button id="m-dr-cactus" class="btn btn-gold">仙人掌·荆棘</button>`
       : "";
     box.innerHTML = `
       <h3>不可闪避的伤害来袭！</h3>
@@ -3810,7 +4345,7 @@ function renderPromptModal(me) {
       ? `<button id="m-aoe-nullify" class="btn btn-blue">打出【无懈可击】</button>`
       : "";
     const cacBtn = p.can_cactus
-      ? `<button id="m-aoe-cactus" class="btn btn-gold">仙人掌·尖刺反伤</button>`
+      ? `<button id="m-aoe-cactus" class="btn btn-gold">仙人掌·荆棘</button>`
       : "";
     box.innerHTML = `
       <h3>${aoeName} 来袭！</h3>
@@ -3851,7 +4386,7 @@ function renderPromptModal(me) {
       ? `<button id="m-dodge-nullify" class="btn btn-blue">打出【无懈可击】</button>`
       : "";
     const cacBtn = p.can_cactus
-      ? `<button id="m-dodge-cactus" class="btn btn-gold">仙人掌·尖刺反伤</button>`
+      ? `<button id="m-dodge-cactus" class="btn btn-gold">仙人掌·荆棘</button>`
       : "";
     box.innerHTML = `
       <h3>有人动手啦！</h3>

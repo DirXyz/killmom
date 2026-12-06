@@ -517,6 +517,29 @@ class TestRoomServerE2E(unittest.IsolatedAsyncioTestCase):
                         self.assertFalse(ep.is_bot)
                         self.assertEqual(ep.name, "掉线重连侠")
 
+                        # Test voice_stop clears last_voice_ts & broadcasts speaking=False
+                        srv._find_member(orig_pid)[1].last_voice_ts = 999999999.0
+                        await ws1_back.send_str(json.dumps({"type": "voice_stop"}))
+                        v_msg = None
+                        deadline_v = asyncio.get_running_loop().time() + 2.0
+                        while asyncio.get_running_loop().time() < deadline_v:
+                            m = await asyncio.wait_for(ws_spec.receive(), timeout=2.0)
+                            if m.type == aiohttp.WSMsgType.TEXT:
+                                d = json.loads(m.data)
+                                if d.get("type") == "voice_state":
+                                    v_msg = d
+                                    break
+                        self.assertIsNotNone(v_msg)
+                        self.assertFalse(v_msg["speaking"])
+                        self.assertEqual(srv._find_member(orig_pid)[1].last_voice_ts, 0.0)
+
+                        # Test start_game resets chat history
+                        srv.engine = None
+                        self.assertGreaterEqual(len(srv.chat_history), 2)
+                        await ws1_back.send_str(json.dumps({"type": "start_game"}))
+                        await asyncio.sleep(0.12)
+                        self.assertEqual(srv.chat_history, [])
+
                     await ws_spec.close()
             finally:
                 await asyncio.wait_for(srv.stop(), timeout=5.0)

@@ -612,6 +612,7 @@ class RoomServer:
         if not member:
             return
         member.conn = None
+        member.last_voice_ts = 0.0
 
         if kind == "spectator":
             was_host = member.is_host
@@ -655,6 +656,7 @@ class RoomServer:
             return
 
         if mtype == "voice_stop":
+            member.last_voice_ts = 0.0
             await self._broadcast_json({"type": "voice_state", "player_id": player_id, "speaking": False})
             return
 
@@ -707,7 +709,7 @@ class RoomServer:
             if emoji not in ("like", "dislike", "laugh", "cry", "angry", "shock", "question"):
                 return
             now = time.monotonic()
-            if now - member.last_emoji_ts < 2.5:
+            if now - member.last_emoji_ts < 1.0:
                 await self._send_error(conn, "表情发送冷却中，稍后再发~")
                 return
             ep = self.engine._id_to_player.get(player_id)
@@ -742,7 +744,7 @@ class RoomServer:
             if not ep or target_seat == ep.seat or target_seat not in self.engine._seat_to_player:
                 return
             now = time.monotonic()
-            if now - member.last_interact_ts < 2.5:
+            if now - member.last_interact_ts < 1.0:
                 await self._send_error(conn, "互动冷却中，请稍后再试~")
                 return
             member.last_interact_ts = now
@@ -918,6 +920,8 @@ class RoomServer:
             except GameError as exc:
                 await self._send_error(conn, str(exc))
                 return
+            self.chat_history = []
+            self._next_chat_id = 1
             self._sync_prompt_timer()
             await self._broadcast_state()
             return

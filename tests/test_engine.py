@@ -2,7 +2,14 @@ import random
 import unittest
 
 from game.ai import find_pending_bot_action
-from game.constants import ALL_ROLE_ORDER, CLASSIC_ROLE_ORDER, ROLE_ORDER, RoomSettings
+from game.constants import (
+    ALL_ROLE_ORDER,
+    CLASSIC_ROLE_ORDER,
+    KILLER_POOL_ROLES,
+    ROLE_ORDER,
+    THIRD_FACTION_ROLES,
+    RoomSettings,
+)
 from game.engine import GameEngine, GameError, select_roles_for_game
 
 
@@ -105,9 +112,9 @@ class TestGameEngineRules(unittest.TestCase):
         self.assertEqual(mom.status, "dying")
         eng._handle_zero_hp(mom, force_instant_dead=True)
         self.assertEqual(mom.status, "dead")
-        # Guard + Loyalist + Demon still alive -> game continues!
-        self.assertEqual(eng.phase, "playing")
-        self.assertIsNone(eng.winner)
+        # Mom dead + Killers all dead + Demon (3rd faction) alive -> Demon wins immediately!
+        self.assertEqual(eng.phase, "game_over")
+        self.assertEqual(eng.winner, "demon")
 
     def test_mom_wins_when_all_non_mom_dead(self):
         eng = start_playing_engine(classic_settings(initial_hp=2))
@@ -162,6 +169,7 @@ class TestGameEngineRules(unittest.TestCase):
         self.assertEqual({e["target_seat"] for e in hits}, {2, 5})
 
     def test_loyalist_effect_excludes_cactus_that_reflects(self):
+        # Loyalists base damage 3 -> Cactus blocks max 2 damage and takes remaining 1!
         eng = start_playing_engine(classic_settings(initial_hp=4, skills_anytime=True))
         loyalist = seat_of(eng, "loyalist")
         cactus_seat, other_seat = eng._nearest_alive_neighbors(loyalist.seat)
@@ -172,8 +180,21 @@ class TestGameEngineRules(unittest.TestCase):
         eng.perform_action(loyalist.player_id, {"type": "skill_loyalist"})
         self.assertEqual(eng.active_prompt["target_seat"], cactus_seat)
         eng.perform_action(cactus.player_id, {"type": "respond_damage_react", "response_mode": "cactus"})
+        self.assertEqual(cactus.hp, 3)  # 3 - 2 mitigated = 1 piercing damage taken
         hits = [e for e in eng.events if e.get("damage_kind") == "loyalist_skill"]
-        self.assertEqual([e["target_seat"] for e in hits], [other_seat])
+        self.assertEqual({e["target_seat"] for e in hits}, {cactus_seat, other_seat})
+
+        # When damage <= 2 (e.g. loyalist_damage=2), Cactus blocks all 2 damage completely!
+        eng2 = start_playing_engine(classic_settings(initial_hp=4, loyalist_damage=2, skills_anytime=True))
+        loy2 = seat_of(eng2, "loyalist")
+        c2_seat, o2_seat = eng2._nearest_alive_neighbors(loy2.seat)
+        c2 = eng2._player_by_seat(c2_seat)
+        c2.role = "cactus"
+        c2.hand = []
+        eng2._player_by_seat(o2_seat).hand = []
+        eng2.perform_action(loy2.player_id, {"type": "skill_loyalist"})
+        eng2.perform_action(c2.player_id, {"type": "respond_damage_react", "response_mode": "cactus"})
+        self.assertEqual(c2.hp, 4)
 
     def test_killer_skill_once_and_dodge_setting(self):
         eng = start_playing_engine(classic_settings(initial_hp=4, killer_skill_dodgeable=True))
@@ -182,7 +203,8 @@ class TestGameEngineRules(unittest.TestCase):
         guard.hand = [{"id": "d1", "type": "dodge"}]
         eng.perform_action(killer.player_id, {"type": "skill_killer", "target_seat": guard.seat})
         self.assertTrue(killer.revealed)
-        self.assertTrue(killer.killer_skill_used)
+        self.assertEqual(killer.killer_cooldown, 4)
+        self.assertFalse(killer.killer_skill_used)
         self.assertEqual(eng.active_prompt["type"], "dodge")
         eng.perform_action(guard.player_id, {"type": "respond_dodge", "use_dodge": True, "card_id": "d1"})
         self.assertEqual(guard.hp, 4)
@@ -227,37 +249,40 @@ class TestGameEngineRules(unittest.TestCase):
         with self.assertRaises(GameError):
             eng.perform_action(assassin.player_id, {"type": "skill_assassin", "target_seat": guard.seat, "guessed_role": "guard"})
 
-        # Correct guess on >1 HP target drops them to 1 HP
+        # Correct guess on >1 HP target reveals them & drops them to 1 HP, puts Assassin on 4-turn CD
         killer.revealed = False
         eng.perform_action(assassin.player_id, {"type": "skill_assassin", "target_seat": killer.seat, "guessed_role": "killer"})
         self.assertTrue(assassin.revealed)
-        self.assertTrue(assassin.assassin_skill_used)
+        self.assertEqual(assassin.assassin_cooldown, 4)
+        self.assertTrue(killer.revealed)
         self.assertEqual(killer.hp, 1)
         self.assertEqual(killer.status, "alive")
 
-        # Wrong guess reveals & expends skill without hurting Assassin
-        assassin.assassin_skill_used = False
+        # Wrong guess reveals & enters 4-turn CD without hurting Assassin
+        assassin.assassin_cooldown = 0
         assassin.revealed = False
         assassin.hp = 4
         mom = seat_of(eng, "mom")
         mom.revealed = False
         eng.perform_action(assassin.player_id, {"type": "skill_assassin", "target_seat": mom.seat, "guessed_role": "guard"})
         self.assertTrue(assassin.revealed)
-        self.assertTrue(assassin.assassin_skill_used)
+        self.assertEqual(assassin.assassin_cooldown, 4)
         self.assertEqual(assassin.status, "alive")
         self.assertEqual(assassin.hp, 4)
 
         # Correct guess on 1-HP normal player -> direct death; 1-HP undead -> dying
-        assassin.assassin_skill_used = False
+        assassin.assassin_cooldown = 0
         killer.hp = 1
+        killer.revealed = False
         eng.perform_action(assassin.player_id, {"type": "skill_assassin", "target_seat": killer.seat, "guessed_role": "killer"})
         self.assertEqual(killer.status, "dead")
 
-        assassin.assassin_skill_used = False
+        assassin.assassin_cooldown = 0
         undead.hp = 1
         undead.revealed = False
         eng.perform_action(assassin.player_id, {"type": "skill_assassin", "target_seat": undead.seat, "guessed_role": "undead"})
         self.assertEqual(undead.status, "dying")
+        self.assertTrue(undead.revealed)
 
     def test_demon_duel_tie_replay_and_instant_death_no_self_save(self):
         eng = start_playing_engine(classic_settings(initial_hp=3, demon_duel_revivable=False))
@@ -695,7 +720,7 @@ class TestGameEngineRules(unittest.TestCase):
 
         eng.perform_action(lord.player_id, {"type": "skill_lord", "target_seat": guard.seat})
         self.assertTrue(lord.revealed)
-        self.assertTrue(lord.lord_skill_used)
+        self.assertEqual(lord.lord_cooldown, 4)
         self.assertTrue(guard.sealed_active)
 
         # Sealed Guard cannot dodge Strike or self-save with Peach!
@@ -729,16 +754,16 @@ class TestGameEngineRules(unittest.TestCase):
         with self.assertRaises(GameError):
             eng.perform_action(reaper.player_id, {"type": "skill_reaper", "target_seat": guard.seat})
 
-        # Reap 1-HP normal player -> forced dead (bypass self_save)
+        # Reap 1-HP normal player -> forced dead (bypass self_save), 5-turn CD
         guard.hp = 1
         guard.hand = [{"id": "p1", "type": "peach"}]
         eng.perform_action(reaper.player_id, {"type": "skill_reaper", "target_seat": guard.seat})
         self.assertTrue(reaper.revealed)
-        self.assertTrue(reaper.reaper_skill_used)
+        self.assertEqual(reaper.reaper_cooldown, 5)
         self.assertEqual(guard.status, "dead")
 
         # Reap 1-HP Undead -> dying state (with undead immortality intact)
-        reaper.reaper_skill_used = False
+        reaper.reaper_cooldown = 0
         undead.hp = 1
         undead.hand = [{"id": "p2", "type": "peach"}]
         eng.perform_action(reaper.player_id, {"type": "skill_reaper", "target_seat": undead.seat})
@@ -970,15 +995,15 @@ class TestGameEngineRules(unittest.TestCase):
             self.assertEqual(len(chosen), n)
             self.assertIn("mom", chosen)
             self.assertEqual(len(set(chosen)), n)
-            third_count = sum(1 for r in chosen if r in ("demon", "bounty", "trickster"))
+            third_count = sum(1 for r in chosen if r in THIRD_FACTION_ROLES)
             self.assertLessEqual(third_count, 1)
-            killer_count = sum(1 for r in chosen if r in ("killer", "assassin", "lord", "undead", "reaper"))
+            killer_count = sum(1 for r in chosen if r in KILLER_POOL_ROLES)
             self.assertGreaterEqual(killer_count, 1)
 
     def test_20_full_ai_games_complete_cleanly(self):
         for seed in range(1, 21):
             rng = random.Random(seed)
-            p_count = 4 + (seed % 12)  # exercises 4..15 players with random 17-role / 21-card pools
+            p_count = 4 + (seed % 12)  # exercises 4..15 players with random 25-role / 21-card pools
             eng = GameEngine(
                 make_specs(all_bots=True, count=p_count),
                 settings=RoomSettings(player_count=p_count, role_pool_mode="random", enabled_roles=list(ALL_ROLE_ORDER)),
@@ -992,7 +1017,7 @@ class TestGameEngineRules(unittest.TestCase):
                 eng.perform_action(bot_id, act)
                 steps += 1
             self.assertEqual(eng.phase, "game_over", f"Game did not finish in 2800 steps (seed={seed}, players={p_count})")
-            self.assertIn(eng.winner, ("mom", "killer", "demon", "trickster", "bounty_solo"))
+            self.assertIn(eng.winner, ("mom", "killer", "demon", "trickster", "bounty_solo", "echo"))
 
     def test_defaults_and_trickster_no_self_role_bug(self):
         ds = RoomSettings()
@@ -1082,18 +1107,18 @@ class TestGameEngineRules(unittest.TestCase):
         guard = seat_of(eng, "guard")
         reaper = seat_of(eng, "reaper")
 
-        # Madman skill at 2 HP -> -1 HP & +2 cards, cooldown = 2; can trigger at 1 HP for self-save
+        # Madman skill at 2 HP -> -1 HP & +2 cards, default cooldown = 1; can trigger at 1 HP for self-save
         madman.hp = 2
         madman.hand = []
         eng.perform_action(madman.player_id, {"type": "skill_madman"})
         self.assertTrue(madman.revealed)
         self.assertEqual(madman.hp, 1)
         self.assertEqual(len(madman.hand), 2)
-        self.assertEqual(madman.madman_cooldown, 2)
+        self.assertEqual(madman.madman_cooldown, 1)
         with self.assertRaises(GameError):
             eng.perform_action(madman.player_id, {"type": "skill_madman"})
 
-        # Cactus reflects Strike damage back to Guard, puts Cactus on 2-turn cooldown
+        # Cactus reflects Strike damage back to Guard, puts Cactus on default 1-turn cooldown
         eng.current_seat = guard.seat
         eng.sub_phase = "action"
         guard.hand = [{"id": "gs1", "type": "strike"}]
@@ -1104,7 +1129,7 @@ class TestGameEngineRules(unittest.TestCase):
         eng.perform_action(cactus.player_id, {"type": "respond_dodge", "response_mode": "cactus"})
         self.assertTrue(cactus.revealed)
         self.assertEqual(cactus.hp, 4)
-        self.assertEqual(cactus.cactus_cooldown, 2)
+        self.assertEqual(cactus.cactus_cooldown, 1)
         self.assertEqual(guard.hp, 3)
 
         # Reaper 1-HP execution bypasses Cactus completely
@@ -1336,7 +1361,7 @@ class TestGameEngineRules(unittest.TestCase):
         self.assertNotIn("混沌", eng.logs[-1])
 
         eng.perform_action(s1.player_id, {"type": "play_purify", "card_id": "pur_3", "target_seat": s3.seat})
-        self.assertEqual(s3.poison_stage, "pending")
+        self.assertIsNone(s3.poison_stage)  # Purify now cleanses unrevealed pending poison too!
 
         s2.miracle_heal_buff = True
         eng._apply_damage(s2.seat, 4, source_seat=None, allow_self_save=False)
@@ -1443,6 +1468,668 @@ class TestGameEngineRules(unittest.TestCase):
         p1_post = next(x for x in v2_post["players"] if x["seat"] == 1)
         self.assertIn(1, p2_post["peeked_by"])
         self.assertEqual(p1_post["peeked_target"], 2)
+
+    def test_v14_cooldowns_and_zero_once_mode(self):
+        roles = ["mom", "guard", "killer", "lord", "assassin", "reaper"]
+        eng = start_playing_engine(
+            RoomSettings(
+                player_count=6,
+                role_pool_mode="custom",
+                enabled_roles=roles,
+                initial_hp=4,
+                skills_anytime=True,
+                killer_cooldown_turns=4,
+                assassin_cooldown_turns=0,
+            )
+        )
+        killer = seat_of(eng, "killer")
+        assassin = seat_of(eng, "assassin")
+        guard = seat_of(eng, "guard")
+        lord = seat_of(eng, "lord")
+        guard.hp = 4
+        eng.perform_action(killer.player_id, {"type": "skill_killer", "target_seat": guard.seat})
+        self.assertEqual(killer.killer_cooldown, 4)
+        for _ in range(4):
+            eng._begin_turn(killer.seat)
+        self.assertEqual(killer.killer_cooldown, 0)
+        # Ready to use a 2nd time after 4 own turns!
+        eng.perform_action(killer.player_id, {"type": "skill_killer", "target_seat": guard.seat})
+        self.assertEqual(killer.killer_cooldown, 4)
+
+        # CD=0 -> strictly once per match
+        lord.revealed = False
+        eng.perform_action(assassin.player_id, {"type": "skill_assassin", "target_seat": lord.seat, "guessed_role": "guard"})
+        self.assertTrue(assassin.assassin_skill_used)
+        self.assertEqual(assassin.assassin_cooldown, 0)
+        eng._begin_turn(assassin.seat)
+        with self.assertRaises(GameError):
+            eng.perform_action(assassin.player_id, {"type": "skill_assassin", "target_seat": guard.seat, "guessed_role": "guard"})
+
+    def test_undead_immortal_stage_draw_heal_purify_no_self_save(self):
+        roles = ["mom", "guard", "killer", "undead", "reaper"]
+        eng = start_playing_engine(
+            RoomSettings(player_count=5, role_pool_mode="custom", enabled_roles=roles, initial_hp=4, skills_anytime=True)
+        )
+        undead = seat_of(eng, "undead")
+        guard = seat_of(eng, "guard")
+        killer = seat_of(eng, "killer")
+
+        eng.current_seat = undead.seat
+        eng._apply_damage(undead.seat, 4, source_seat=None, allow_self_save=False)
+        prev_seat = ((undead.seat - 2) % eng.num_players) + 1
+        eng.current_seat = prev_seat
+        eng.sub_phase = "action"
+        eng.perform_action(eng._player_by_seat(prev_seat).player_id, {"type": "end_turn"})
+        self.assertTrue(undead.undead_immortal_revealed)
+        self.assertEqual(eng.current_seat, undead.seat)  # Immortal dying Undead gets normal turn!
+        self.assertEqual(eng.sub_phase, "draw")
+
+        # Draw cards normally & enter action phase
+        eng.perform_action(undead.player_id, {"type": "draw_card"})
+        eng.perform_action(undead.player_id, {"type": "draw_card"})
+        self.assertEqual(eng.sub_phase, "action")
+
+        # Cannot play Strike, cannot Peach-revive self, CAN Peach-heal others and Purify others!
+        killer.hp = 2
+        killer.anti_heal_turns = 1
+        undead.hand = [
+            {"id": "u_st", "type": "strike"},
+            {"id": "u_pc1", "type": "peach"},
+            {"id": "u_pc2", "type": "peach"},
+            {"id": "u_pur", "type": "purify"},
+        ]
+        with self.assertRaises(GameError):
+            eng.perform_action(undead.player_id, {"type": "play_strike", "card_id": "u_st", "target_seat": guard.seat})
+        with self.assertRaises(GameError):
+            eng.perform_action(undead.player_id, {"type": "play_peach_revive", "card_id": "u_pc1", "target_seat": undead.seat})
+        with self.assertRaises(GameError):
+            eng.perform_action(undead.player_id, {"type": "play_purify", "card_id": "u_pur", "target_seat": undead.seat})
+
+        eng.perform_action(undead.player_id, {"type": "play_purify", "card_id": "u_pur", "target_seat": killer.seat})
+        self.assertEqual(killer.anti_heal_turns, 0)
+        eng.perform_action(undead.player_id, {"type": "play_peach_heal", "card_id": "u_pc1", "target_seat": killer.seat})
+        self.assertEqual(killer.hp, 3)
+
+    def test_demon_kills_mom_instant_win_and_mom_dead_blocks_mom_win(self):
+        eng = start_playing_engine(classic_settings(initial_hp=2, demon_duel_revivable=False))
+        mom = seat_of(eng, "mom")
+        demon = seat_of(eng, "demon")
+        eng.perform_action(demon.player_id, {"type": "skill_demon", "target_seat": mom.seat})
+        eng.perform_action(demon.player_id, {"type": "respond_duel", "choice": "rock"})
+        eng.perform_action(mom.player_id, {"type": "respond_duel", "choice": "scissors"})
+        # Demon killed Mom in duel -> Demon wins directly even though Killers are alive!
+        self.assertEqual(eng.phase, "game_over")
+        self.assertEqual(eng.winner, "demon")
+
+        # If Mom & all non-Mom die simultaneously, Mom faction NEVER wins!
+        eng2 = start_playing_engine(classic_settings(initial_hp=2))
+        for p in eng2.players:
+            if p.role not in ("guard",):
+                p.status = "dead"
+                p.hp = 0
+        self.assertTrue(eng2._check_win_conditions())
+        self.assertNotEqual(eng2.winner, "mom")
+
+    def test_loyalist_revive_cd_minus1_and_bounty_trickster_draws(self):
+        roles = ["mom", "loyalist", "doctor", "detective", "killer", "bounty"]
+        eng = start_playing_engine(
+            RoomSettings(player_count=6, role_pool_mode="custom", enabled_roles=roles, initial_hp=4, loyalist_damage=3, skills_anytime=True)
+        )
+        loyalist = seat_of(eng, "loyalist")
+        doctor = seat_of(eng, "doctor")
+        bounty = seat_of(eng, "bounty")
+
+        # Bounty turning rogue at 1 HP draws 2 cards
+        b_before = len(bounty.hand)
+        eng._apply_damage(bounty.seat, 3, source_seat=None, allow_self_save=False)
+        self.assertTrue(bounty.bounty_rogue)
+        self.assertEqual(len(bounty.hand), b_before + 2)
+
+        # Trickster exposed by Detective draws 2 cards
+        eng_t = start_playing_engine(
+            RoomSettings(
+                player_count=6,
+                role_pool_mode="custom",
+                enabled_roles=["mom", "guard", "detective", "killer", "assassin", "trickster"],
+                initial_hp=4,
+                skills_anytime=True,
+            )
+        )
+        detective = seat_of(eng_t, "detective")
+        trickster = seat_of(eng_t, "trickster")
+        t_before = len(trickster.hand)
+        trickster.revealed = False
+        eng_t.perform_action(detective.player_id, {"type": "skill_detective", "target_seat": trickster.seat})
+        self.assertTrue(trickster.revealed)
+        self.assertEqual(len(trickster.hand), t_before + 2)
+
+        # Loyalist revived enters 4-turn CD and deals -1 damage next explosion
+        for p in eng.players:
+            p.hand = []
+        eng.perform_action(loyalist.player_id, {"type": "skill_loyalist"})
+        self.assertEqual(loyalist.status, "dying")
+        # Player with miracle_heal_buff cannot purify-save themselves (must be saved by another player)
+        loyalist.miracle_heal_buff = True
+        loyalist.hand = [{"id": "l_pur", "type": "purify"}]
+        with self.assertRaises(GameError):
+            eng.perform_action(loyalist.player_id, {"type": "play_purify", "card_id": "l_pur", "target_seat": loyalist.seat})
+        loyalist.hand = []
+        eng.perform_action(doctor.player_id, {"type": "skill_doctor", "target_seat": loyalist.seat})
+        self.assertEqual(loyalist.status, "alive")
+        self.assertEqual(loyalist.loyalist_cooldown, 4)
+        with self.assertRaises(GameError):
+            eng.perform_action(loyalist.player_id, {"type": "skill_loyalist"})
+        for _ in range(4):
+            eng._begin_turn(loyalist.seat)
+        self.assertEqual(loyalist.loyalist_cooldown, 0)
+        n1, _ = eng._nearest_alive_neighbors(loyalist.seat)
+        n1p = eng._player_by_seat(n1)
+        hp_before = n1p.hp
+        n1p.hand = []
+        eng.perform_action(loyalist.player_id, {"type": "skill_loyalist"})
+        self.assertEqual(n1p.hp, max(0, hp_before - 2))  # 3 - 1 = 2 damage
+
+    def test_chaos_no_false_alarm_and_merged_feed(self):
+        eng = start_playing_engine(classic_settings(initial_hp=4))
+        s1 = eng._player_by_seat(1)
+        s2 = eng._player_by_seat(2)
+        eng.current_seat = s1.seat
+        eng.sub_phase = "action"
+
+        # When Chaos RNG lands on intended seat -> NO chaos_triggered event and NO [混乱] feed badge!
+        s1.chaos_active = True
+        s1.hand = [{"id": "st_ok", "type": "strike"}]
+        s2.hand = []
+        eng.rng = random.Random(0)
+        # Force rng.choice to return s2
+        orig_choice = eng.rng.choice
+        eng.rng.choice = lambda pool: s2 if s2 in pool else orig_choice(pool)
+        eng.perform_action(s1.player_id, {"type": "play_strike", "card_id": "st_ok", "target_seat": s2.seat})
+        self.assertFalse(any(e["type"] == "chaos_triggered" for e in eng.events))
+        self.assertFalse(any("混乱" in f["badge"] for f in eng.feed))
+
+        # When Chaos shifts target -> merged "[混乱] 杀" feed badge and NO separate "出牌随机偏移" item!
+        s1.chaos_active = True
+        eng.attacks_used_this_turn = 0
+        s3 = eng._player_by_seat(3)
+        s3.hand = []
+        s1.hand = [{"id": "st_sh", "type": "strike"}]
+        eng.rng.choice = lambda pool: s3 if s3 in pool else orig_choice(pool)
+        eng.perform_action(s1.player_id, {"type": "play_strike", "card_id": "st_sh", "target_seat": s2.seat})
+        self.assertTrue(any(e["type"] == "chaos_triggered" for e in eng.events))
+        self.assertFalse(any(f.get("target_name") == "出牌随机偏移" for f in eng.feed))
+        self.assertEqual(eng.feed[-1]["badge"], "[混乱] 杀")
+        self.assertEqual(eng.feed[-1]["target_seat"], s3.seat)
+
+    def test_echo_copy_privacy_loyalist_keep_1hp_undead_self_save_and_bounty_block(self):
+        eng = start_playing_engine(
+            RoomSettings(
+                player_count=6,
+                role_pool_mode="custom",
+                enabled_roles=["mom", "loyalist", "undead", "guard", "killer", "echo"],
+                initial_hp=4,
+                dying_rounds=1,
+                skills_anytime=True,
+                echo_cooldown_turns=4,
+            )
+        )
+        echo = seat_of(eng, "echo")
+        loyalist = seat_of(eng, "loyalist")
+        undead = seat_of(eng, "undead")
+        guard = seat_of(eng, "guard")
+        eng.current_seat = echo.seat
+        eng.sub_phase = "action"
+
+        # Guarded against copying Bounty or Trickster (even if coerced in custom setups)
+        saved_role = guard.role
+        guard.role = "bounty"
+        with self.assertRaises(GameError):
+            eng.perform_action(echo.player_id, {"type": "skill_echo", "target_seat": guard.seat})
+        guard.role = "trickster"
+        with self.assertRaises(GameError):
+            eng.perform_action(echo.player_id, {"type": "skill_echo", "target_seat": guard.seat})
+        guard.role = saved_role
+
+        # Copy Loyalist -> Echo reveals immediately, secret only to Echo, Loyalist self-bomb keeps 1 HP & starts 4-turn CD
+        eng.perform_action(echo.player_id, {"type": "skill_echo", "target_seat": loyalist.seat})
+        self.assertTrue(echo.revealed)
+        self.assertEqual(echo.echo_copied_role, "loyalist")
+        self.assertFalse(loyalist.revealed)
+
+        self_state = eng.get_state_for(echo.player_id)
+        other_state = eng.get_state_for(loyalist.player_id)
+        spec_state = eng.get_state_for_spectator(god_view=False)
+        self_me = next(x for x in self_state["players"] if x["seat"] == echo.seat)
+        other_echo = next(x for x in other_state["players"] if x["seat"] == echo.seat)
+        spec_echo = next(x for x in spec_state["players"] if x["seat"] == echo.seat)
+        self.assertEqual(self_me["echo_copied_role"], "loyalist")
+        self.assertIsNone(other_echo["echo_copied_role"])
+        self.assertIsNone(spec_echo["echo_copied_role"])
+        self.assertTrue(any(e["type"] == "skill_echo_secret" for e in self_state["events"]))
+        self.assertFalse(any(e["type"] == "skill_echo_secret" for e in other_state["events"]))
+        self.assertFalse(any(e["type"] == "skill_echo_secret" for e in spec_state["events"]))
+
+        # Clear hands so cactus doesn't interrupt
+        for p in eng.players:
+            p.hand = []
+        eng.perform_action(echo.player_id, {"type": "skill_loyalist"})
+        self.assertEqual(echo.status, "alive")
+        self.assertEqual(echo.hp, 1)  # Echo keeps 1 HP on copied loyalist self-bomb!
+        self.assertIsNone(echo.echo_copied_role)
+        self.assertEqual(echo.echo_cooldown, 4)
+
+        # Wait out 4 turns CD, then copy Undead
+        for _ in range(4):
+            eng._begin_turn(echo.seat)
+        self.assertEqual(echo.echo_cooldown, 0)
+        echo.hp = 4
+        eng.current_seat = echo.seat
+        eng.sub_phase = "action"
+        eng.perform_action(echo.player_id, {"type": "skill_echo", "target_seat": undead.seat})
+        self.assertEqual(echo.echo_copied_role, "undead")
+
+        # Put Echo into dying & advance 1 full round -> enters Immortal stage without reverting copy
+        eng._apply_damage(echo.seat, 4, source_seat=None, allow_self_save=False)
+        self.assertEqual(echo.status, "dying")
+        next_s = (echo.seat % eng.num_players) + 1
+        while next_s != echo.seat:
+            eng.current_seat = next_s
+            eng.sub_phase = "action"
+            eng._finish_advance_turn(next_s)
+            next_s = eng.current_seat
+            if next_s == echo.seat:
+                break
+        self.assertTrue(echo.undead_immortal_revealed)
+        self.assertEqual(echo.echo_copied_role, "undead")  # Still not reverted before revive!
+        # Immortal Echo-Undead can draw normally and self-Peach revive!
+        eng.sub_phase = "action"
+        echo.hand = [{"id": "echo_p", "type": "peach"}]
+        eng.perform_action(echo.player_id, {"type": "play_peach_revive", "card_id": "echo_p", "target_seat": echo.seat})
+        self.assertEqual(echo.status, "alive")
+        self.assertIsNone(echo.echo_copied_role)
+        self.assertEqual(echo.echo_cooldown, 4)
+
+    def test_vampire_mark_ticks_1357_overflow_nullify_and_dying_break(self):
+        eng = start_playing_engine(
+            RoomSettings(
+                player_count=6,
+                role_pool_mode="custom",
+                enabled_roles=["mom", "guard", "doctor", "vampire", "killer", "demon"],
+                initial_hp=4,
+                skills_anytime=True,
+                vampire_cooldown_turns=5,
+            )
+        )
+        vamp = seat_of(eng, "vampire")
+        tgt = seat_of(eng, "guard")
+        for p in eng.players:
+            p.hand = []
+        eng.current_seat = vamp.seat
+        eng.sub_phase = "action"
+
+        # Cast at 4 HP -> tgt 3 HP, vamp 5/4 HP (overflow allowed!)
+        eng.perform_action(vamp.player_id, {"type": "skill_vampire", "target_seat": tgt.seat})
+        self.assertEqual(tgt.hp, 3)
+        self.assertEqual(vamp.hp, 5)
+        self.assertEqual(vamp.vampire_cooldown, 0)  # CD starts only after mark ends
+
+        # Take 1 damage at 5 HP -> becomes 4 HP (not clamped down prematurely)
+        eng._apply_damage(vamp.seat, 1, source_seat=None, allow_self_save=False)
+        self.assertEqual(vamp.hp, 4)
+
+        # Turn 1 drain (+1/-1), Turn 2 skip, Turn 3 blocked by nullify, Turn 4 skip, Turn 5 with anti_heal + miracle_heal
+        tgt.hp = 4
+        eng._begin_turn(vamp.seat)  # Tick 1: triggers drain -> tgt 3, vamp 5
+        self.assertEqual(tgt.hp, 3)
+        self.assertEqual(vamp.hp, 5)
+        eng._begin_turn(vamp.seat)  # Tick 2: no drain
+        self.assertEqual(tgt.hp, 3)
+
+        tgt.hand = [{"id": "n_drain", "type": "nullify"}]
+        eng._begin_turn(vamp.seat)  # Tick 3: prompts nullify_trick for tgt
+        self.assertEqual(eng.active_prompt["type"], "nullify_trick")
+        eng.perform_action(tgt.player_id, {"type": "respond_nullify_trick", "use_nullify": True})
+        self.assertEqual(tgt.hp, 3)
+        self.assertEqual(vamp.hp, 5)
+
+        eng._begin_turn(vamp.seat)  # Tick 4: no drain
+        vamp.anti_heal_turns = 2
+        vamp.miracle_heal_buff = True
+        eng._begin_turn(vamp.seat)  # Tick 5: drains 1 & miracle heals through anti-heal -> vamp 6!
+        self.assertEqual(tgt.hp, 2)
+        self.assertEqual(vamp.hp, 6)
+        self.assertFalse(vamp.miracle_heal_buff)
+
+        tgt.hp = 4
+        eng._begin_turn(vamp.seat)  # Tick 6
+        eng._begin_turn(vamp.seat)  # Tick 7: tgt 3
+        self.assertEqual(tgt.hp, 3)
+        eng._begin_turn(vamp.seat)  # Tick 8: mark expires & 5-turn CD starts!
+        self.assertIsNone(vamp.vampire_mark_target_seat)
+        self.assertEqual(vamp.vampire_cooldown, 5)
+
+        # Verify dying breaks mark early & starts CD immediately
+        for _ in range(5):
+            eng._begin_turn(vamp.seat)
+        self.assertEqual(vamp.vampire_cooldown, 0)
+        tgt.hp = 1
+        eng.current_seat = vamp.seat
+        eng.sub_phase = "action"
+        eng.perform_action(vamp.player_id, {"type": "skill_vampire", "target_seat": tgt.seat})
+        self.assertEqual(tgt.status, "dying")
+        self.assertIsNone(vamp.vampire_mark_target_seat)
+        self.assertEqual(vamp.vampire_cooldown, 5)
+
+    def test_ghost_void_cleanse_locks_immunity_and_no_outgoing_damage(self):
+        eng = start_playing_engine(
+            RoomSettings(
+                player_count=6,
+                role_pool_mode="custom",
+                enabled_roles=["mom", "cowboy", "knight", "ghost", "lord", "demon"],
+                initial_hp=4,
+                skills_anytime=True,
+                ghost_cooldown_turns=4,
+                lord_cooldown_turns=0,
+            )
+        )
+        ghost = seat_of(eng, "ghost")
+        cowboy = seat_of(eng, "cowboy")
+        knight = seat_of(eng, "knight")
+        lord = seat_of(eng, "lord")
+        mom = seat_of(eng, "mom")
+        for p in eng.players:
+            p.hand = []
+
+        eng.current_seat = cowboy.seat
+        eng.sub_phase = "action"
+        eng.perform_action(cowboy.player_id, {"type": "skill_cowboy_lock", "target_seat": ghost.seat})
+        eng.perform_action(knight.player_id, {"type": "skill_knight", "target_seat": ghost.seat})
+        eng.perform_action(lord.player_id, {"type": "skill_lord", "target_seat": ghost.seat})
+        ghost.poison_stage = "active"
+        ghost.poison_ticks_remaining = 0
+        ghost.anti_heal_turns = 2
+        ghost.chaos_active = True
+
+        # Ghost can cast 遁入虚空 even when sealed -> cleanses debuffs + unlocks Cowboy/Knight/Lord (all 0-CD here -> 2-turn recovery!)
+        eng.perform_action(ghost.player_id, {"type": "skill_ghost"})
+        self.assertEqual(ghost.ghost_void_turns, 4)
+        self.assertEqual(ghost.ghost_cooldown, 4)
+        self.assertIsNone(ghost.poison_stage)
+        self.assertEqual(ghost.anti_heal_turns, 0)
+        self.assertFalse(ghost.chaos_active)
+        self.assertFalse(ghost.sealed_active)
+        self.assertIsNone(cowboy.cowboy_target_seat)
+        self.assertEqual(cowboy.cowboy_recover_turns, 2)
+        self.assertIsNone(knight.knight_duel_target_seat)
+        self.assertEqual(knight.knight_recover_turns, 2)
+        self.assertEqual(lord.lord_recover_turns, 2)
+
+        # Others cannot target Ghost with cards/skills and AOE / Edict skips Ghost
+        eng.current_seat = mom.seat
+        eng.sub_phase = "action"
+        mom.hand = [
+            {"id": "st_g", "type": "strike"},
+            {"id": "sa_g", "type": "savage_assault"},
+            {"id": "ed_g", "type": "imperial_edict"},
+        ]
+        with self.assertRaises(GameError):
+            eng.perform_action(mom.player_id, {"type": "play_strike", "card_id": "st_g", "target_seat": ghost.seat})
+        eng.perform_action(mom.player_id, {"type": "play_savage_assault", "card_id": "sa_g"})
+        self.assertEqual(ghost.hp, 4)  # skipped cleanly with no prompt
+        eng.perform_action(mom.player_id, {"type": "play_imperial_edict", "card_id": "ed_g", "mode": "draw_all"})
+        self.assertEqual(len(ghost.hand), 0)  # Ghost skipped by Imperial Edict too!
+
+        # Ghost cannot deal damage while in Void
+        eng.current_seat = ghost.seat
+        eng.sub_phase = "action"
+        ghost.hand = [{"id": "g_st", "type": "strike"}, {"id": "g_ex", "type": "ex_nihilo"}]
+        with self.assertRaises(GameError):
+            eng.perform_action(ghost.player_id, {"type": "play_strike", "card_id": "g_st", "target_seat": mom.seat})
+        # Non-damage cards work normally
+        eng.perform_action(ghost.player_id, {"type": "play_ex_nihilo", "card_id": "g_ex"})
+        self.assertGreaterEqual(len(ghost.hand), 2)
+
+    def test_succubus_charm_mom_expose_hidden_faction_convert_and_dying_revive(self):
+        eng = start_playing_engine(
+            RoomSettings(
+                player_count=6,
+                role_pool_mode="custom",
+                enabled_roles=["mom", "guard", "doctor", "succubus", "killer", "demon"],
+                initial_hp=4,
+                skills_anytime=True,
+                succubus_cooldown_turns=4,
+            )
+        )
+        mom = seat_of(eng, "mom")
+        guard = seat_of(eng, "guard")
+        succ = seat_of(eng, "succubus")
+        doc = seat_of(eng, "doctor")
+        eng.current_seat = succ.seat
+        eng.sub_phase = "action"
+
+        # Hidden Mom at 1 HP -> reveals Mom without converting faction
+        mom.hp = 1
+        eng.perform_action(succ.player_id, {"type": "skill_succubus", "target_seat": mom.seat})
+        self.assertTrue(mom.revealed)
+        self.assertEqual(mom.faction, "mom")
+        # Reset CD & verify revealed Mom CANNOT be selected
+        for _ in range(4):
+            eng._begin_turn(succ.seat)
+        with self.assertRaises(GameError):
+            eng.perform_action(succ.player_id, {"type": "skill_succubus", "target_seat": mom.seat})
+
+        # Charm dying Guard -> revives Guard at 1 HP, converts faction to killer, keeps Guard role hidden!
+        guard.status = "dying"
+        guard.hp = 0
+        guard.revealed = False
+        doc.revealed = False
+        eng.perform_action(succ.player_id, {"type": "skill_succubus", "target_seat": guard.seat})
+        self.assertEqual(guard.status, "alive")
+        self.assertEqual(guard.hp, 1)
+        self.assertEqual(guard.faction, "killer")
+        self.assertTrue(guard.charmed_to_killer)
+        self.assertFalse(guard.revealed)
+
+        # Public viewer sees killer faction on charmed player, WITHOUT knowing their original role!
+        doc_view = eng.get_state_for(doc.player_id)
+        doc_guard_view = next(x for x in doc_view["players"] if x["seat"] == guard.seat)
+        self.assertIsNone(doc_guard_view["role"])
+        self.assertEqual(doc_guard_view["faction"], "killer")
+        # Charmed Guard still retains Guard active skill and can even heal Killer teammate!
+        guard.hp = 2
+        killer = seat_of(eng, "killer")
+        killer.hp = 2
+        eng.perform_action(guard.player_id, {"type": "skill_guard", "target_seat": killer.seat, "amount": 1})
+        self.assertEqual(killer.hp, 3)
+
+    def test_alchemist_charges_convert_different_type_and_zero_mode(self):
+        eng = start_playing_engine(
+            RoomSettings(
+                player_count=6,
+                role_pool_mode="custom",
+                enabled_roles=["mom", "alchemist", "guard", "killer", "assassin", "demon"],
+                initial_hp=4,
+                skills_anytime=True,
+                alchemist_cooldown_turns=4,
+            )
+        )
+        alch = seat_of(eng, "alchemist")
+        guard = seat_of(eng, "guard")
+        eng.current_seat = alch.seat
+        eng.sub_phase = "action"
+        alch.hand = [
+            {"id": "a1", "type": "strike"},
+            {"id": "a2", "type": "strike"},
+            {"id": "a3", "type": "dodge"},
+        ]
+        eng.perform_action(alch.player_id, {"type": "skill_alchemist", "card_ids": ["a1", "a2"]})
+        self.assertEqual(alch.alchemist_charges, 1)
+        self.assertEqual(alch.alchemist_recharge_turns, 4)
+        self.assertEqual(len(alch.hand), 3)
+        # New cards transformed from a1/a2 cannot be "strike"!
+        converted = [c for c in alch.hand if c["id"] != "a3"]
+        self.assertTrue(all(c["type"] != "strike" for c in converted))
+        # Cannot cast a second time on the SAME player's turn
+        with self.assertRaises(GameError):
+            eng.perform_action(alch.player_id, {"type": "skill_alchemist", "card_ids": ["a3"]})
+        # On another player's turn (with skills_anytime=True), can use 2nd charge!
+        eng._begin_turn(guard.seat)
+        eng.sub_phase = "action"
+        eng.perform_action(alch.player_id, {"type": "skill_alchemist", "card_ids": ["a3"]})
+        self.assertEqual(alch.alchemist_charges, 0)
+        # 4 Alchemist turns later recovers 1 charge
+        for _ in range(4):
+            eng._begin_turn(alch.seat)
+        self.assertEqual(alch.alchemist_charges, 1)
+
+        # CD=0 mode -> starts with 2 charges and NEVER recharges
+        eng0 = start_playing_engine(
+            RoomSettings(
+                player_count=6,
+                role_pool_mode="custom",
+                enabled_roles=["mom", "alchemist", "guard", "killer", "assassin", "demon"],
+                alchemist_cooldown_turns=0,
+            )
+        )
+        alch0 = seat_of(eng0, "alchemist")
+        self.assertEqual(alch0.alchemist_charges, 2)
+        eng0._begin_turn(alch0.seat)
+        alch0.hand = [{"id": "z1", "type": "strike"}, {"id": "z2", "type": "dodge"}]
+        eng0.sub_phase = "action"
+        eng0.perform_action(alch0.player_id, {"type": "skill_alchemist", "card_ids": ["z1"]})
+        self.assertEqual(alch0.alchemist_charges, 1)
+        self.assertEqual(alch0.alchemist_recharge_turns, 0)
+
+    def test_bishop_blessing_immediate_self_3_effects_and_damage_boost(self):
+        eng = start_playing_engine(
+            RoomSettings(
+                player_count=6,
+                role_pool_mode="custom",
+                enabled_roles=["mom", "bishop", "guard", "killer", "assassin", "demon"],
+                initial_hp=4,
+                skills_anytime=True,
+                bishop_cooldown_turns=3,
+            )
+        )
+        bishop = seat_of(eng, "bishop")
+        killer = seat_of(eng, "killer")
+        for p in eng.players:
+            p.hand = []
+        eng.current_seat = bishop.seat
+        eng.sub_phase = "action"
+
+        # Test healing sub-branches deterministically via _trigger_bishop_blessing
+        bishop.anti_heal_turns = 2
+        bishop.hp = 3
+        eng._trigger_bishop_blessing(bishop, effect_choice="heal")  # Cleanses anti_heal first!
+        self.assertEqual(bishop.anti_heal_turns, 0)
+        self.assertEqual(bishop.hp, 3)
+
+        eng._trigger_bishop_blessing(bishop, effect_choice="heal")  # Now heals +1 to 4/4!
+        self.assertEqual(bishop.hp, 4)
+
+        eng._trigger_bishop_blessing(bishop, effect_choice="heal")  # Full HP + no anti-heal -> miracle_heal!
+        self.assertTrue(bishop.miracle_heal_buff)
+
+        # Self-cast on own turn immediately triggers 1st blessing and leaves 2!
+        eng.perform_action(bishop.player_id, {"type": "skill_bishop", "target_seat": bishop.seat})
+        self.assertEqual(bishop.bishop_blessing_turns, 2)
+        self.assertEqual(bishop.bishop_cooldown, 3)
+
+        # +1 damage boost boosts next attack damage & expires at turn end
+        bishop.bishop_damage_boost = 1
+        killer.hp = 4
+        bishop.hand = [{"id": "b_st", "type": "strike"}]
+        eng.perform_action(bishop.player_id, {"type": "play_strike", "card_id": "b_st", "target_seat": killer.seat})
+        self.assertEqual(killer.hp, 2)  # 1 base + 1 bishop boost = 2 dmg!
+        self.assertEqual(bishop.bishop_damage_boost, 0)
+
+    def test_emperor_decree_discard_3_and_4_turn_protection(self):
+        eng = start_playing_engine(
+            RoomSettings(
+                player_count=6,
+                role_pool_mode="custom",
+                enabled_roles=["mom", "emperor", "guard", "killer", "assassin", "demon"],
+                initial_hp=4,
+                skills_anytime=True,
+                emperor_cooldown_turns=4,
+            )
+        )
+        emp = seat_of(eng, "emperor")
+        killer = seat_of(eng, "killer")
+        for p in eng.players:
+            p.hand = []
+        eng.current_seat = emp.seat
+        eng.sub_phase = "action"
+
+        # < 3 cards rejected
+        emp.hand = [{"id": "e1", "type": "strike"}, {"id": "e2", "type": "dodge"}]
+        with self.assertRaises(GameError):
+            eng.perform_action(emp.player_id, {"type": "skill_emperor", "target_seat": killer.seat, "card_ids": ["e1", "e2"]})
+
+        # Exactly 3 cards allowed & discarded
+        emp.hand.append({"id": "e3", "type": "peach"})
+        eng.perform_action(emp.player_id, {"type": "skill_emperor", "target_seat": killer.seat, "card_ids": ["e1", "e2", "e3"]})
+        self.assertEqual(len(emp.hand), 0)
+        self.assertEqual(emp.emperor_ward_target_seat, killer.seat)
+        self.assertEqual(emp.emperor_ward_turns, 4)
+
+        # Killer cannot strike, poison, chaos, or skill-target Emperor; AOE skips Emperor!
+        eng.current_seat = killer.seat
+        eng.sub_phase = "action"
+        killer.hand = [
+            {"id": "k_st", "type": "strike"},
+            {"id": "k_po", "type": "poison"},
+            {"id": "k_ch", "type": "chaos"},
+            {"id": "k_sa", "type": "savage_assault"},
+        ]
+        with self.assertRaises(GameError):
+            eng.perform_action(killer.player_id, {"type": "play_strike", "card_id": "k_st", "target_seat": emp.seat})
+        with self.assertRaises(GameError):
+            eng.perform_action(killer.player_id, {"type": "play_poison", "card_id": "k_po", "target_seat": emp.seat})
+        with self.assertRaises(GameError):
+            eng.perform_action(killer.player_id, {"type": "play_chaos", "card_id": "k_ch", "target_seat": emp.seat})
+        with self.assertRaises(GameError):
+            eng.perform_action(killer.player_id, {"type": "skill_killer", "target_seat": emp.seat})
+        eng.perform_action(killer.player_id, {"type": "play_savage_assault", "card_id": "k_sa"})
+        self.assertEqual(emp.hp, 4)  # Exempt from Killer's AOE!
+
+    def test_thief_steal_all_cards_alive_dying_dead_and_empty_hand_reject(self):
+        eng = start_playing_engine(
+            RoomSettings(
+                player_count=6,
+                role_pool_mode="custom",
+                enabled_roles=["mom", "guard", "doctor", "thief", "killer", "demon"],
+                initial_hp=4,
+                skills_anytime=True,
+                thief_cooldown_turns=5,
+            )
+        )
+        thief = seat_of(eng, "thief")
+        guard = seat_of(eng, "guard")
+        eng.current_seat = thief.seat
+        eng.sub_phase = "action"
+        thief.hand = []
+
+        # Cannot target 0-hand player
+        guard.hand = []
+        with self.assertRaises(GameError):
+            eng.perform_action(thief.player_id, {"type": "skill_thief", "target_seat": guard.seat})
+
+        # Mark guard DEAD with cards remaining -> Thief still takes ALL cards, reveals identity, enters 5-turn CD!
+        guard.status = "dead"
+        guard.hand = [
+            {"id": "g1", "type": "peach"},
+            {"id": "g2", "type": "dodge"},
+            {"id": "g3", "type": "nullify"},
+        ]
+        eng.perform_action(thief.player_id, {"type": "skill_thief", "target_seat": guard.seat})
+        self.assertTrue(thief.revealed)
+        self.assertEqual(len(guard.hand), 0)
+        self.assertEqual(len(thief.hand), 3)
+        self.assertEqual(thief.thief_cooldown, 5)
+        self.assertIn("盗窃", eng.feed[-1]["badge"])
+        self.assertEqual(eng.feed[-1]["target_seat"], guard.seat)
 
 
 if __name__ == "__main__":
