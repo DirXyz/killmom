@@ -1386,6 +1386,7 @@ input, select, button {
 }
 .seat-pod.known-demon,
 .seat-pod.known-trickster,
+.seat-pod.known-echo,
 .seat-pod.known-bounty_solo,
 .seat-pod.known-third {
   background: linear-gradient(160deg, #f3e8ff 0%, #e9d5ff 100%);
@@ -2143,8 +2144,8 @@ input, select, button {
   padding-right: 12px;
   display: flex;
   flex-direction: column;
-  justify-content: space-between;
-  gap: 4px;
+  justify-content: flex-start;
+  gap: 6px;
 }
 .my-role-head {
   display: flex;
@@ -2159,7 +2160,10 @@ input, select, button {
   font-size: 11px;
   font-weight: 700;
   color: var(--ink-muted);
-  line-height: 1.35;
+  line-height: 1.38;
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
 }
 .my-hp-bar {
   display: flex;

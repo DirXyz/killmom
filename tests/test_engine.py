@@ -5,6 +5,7 @@ from game.ai import find_pending_bot_action
 from game.constants import (
     ALL_ROLE_ORDER,
     CLASSIC_ROLE_ORDER,
+    FACTION_NAMES,
     KILLER_POOL_ROLES,
     ROLE_ORDER,
     THIRD_FACTION_ROLES,
@@ -1523,9 +1524,9 @@ class TestGameEngineRules(unittest.TestCase):
         self.assertTrue(undead.undead_immortal_revealed)
         self.assertEqual(eng.current_seat, undead.seat)  # Immortal dying Undead gets normal turn!
         self.assertEqual(eng.sub_phase, "draw")
+        self.assertEqual(eng.draws_remaining, 1)  # Immortal Undead only draws 1 card
 
-        # Draw cards normally & enter action phase
-        eng.perform_action(undead.player_id, {"type": "draw_card"})
+        # Draw 1 card & auto-enter action phase
         eng.perform_action(undead.player_id, {"type": "draw_card"})
         self.assertEqual(eng.sub_phase, "action")
 
@@ -1921,11 +1922,13 @@ class TestGameEngineRules(unittest.TestCase):
         eng.current_seat = succ.seat
         eng.sub_phase = "action"
 
-        # Hidden Mom at 1 HP -> reveals Mom without converting faction
+        # Hidden Mom at 1 HP -> reveals Mom without converting faction, and Succubus draws 1 card
         mom.hp = 1
+        before_hand = len(succ.hand)
         eng.perform_action(succ.player_id, {"type": "skill_succubus", "target_seat": mom.seat})
         self.assertTrue(mom.revealed)
         self.assertEqual(mom.faction, "mom")
+        self.assertEqual(len(succ.hand), before_hand + 1)
         # Reset CD & verify revealed Mom CANNOT be selected
         for _ in range(4):
             eng._begin_turn(succ.seat)
@@ -2250,6 +2253,179 @@ class TestGameEngineRules(unittest.TestCase):
         self.assertEqual(mom.status, "alive")
         self.assertEqual(mom.hp, 1)
         self.assertTrue(mom.mom_passive_used)
+
+    def test_v143_patch_rules_comprehensive(self):
+        # 1. Alchemist default CD == 3 & all third-party factions display "独立阵营"
+        self.assertEqual(RoomSettings().alchemist_cooldown_turns, 3)
+        for fid in ("demon", "trickster", "bounty_solo", "echo", "third"):
+            self.assertEqual(FACTION_NAMES[fid], "独立阵营")
+
+        # 2. Bounty charmed by Succubus NEVER re-triggers lone wolf when dropping to 1 HP again,
+        #    and ALWAYS displays "杀手阵营" even if previously revealed as rogue!
+        eng_b = start_playing_engine(
+            RoomSettings(
+                player_count=6,
+                role_pool_mode="custom",
+                enabled_roles=["mom", "guard", "succubus", "killer", "assassin", "bounty"],
+                initial_hp=4,
+                skills_anytime=True,
+                succubus_cooldown_turns=4,
+            )
+        )
+        bounty = seat_of(eng_b, "bounty")
+        succ_b = seat_of(eng_b, "succubus")
+        guard_b = seat_of(eng_b, "guard")
+        eng_b._apply_damage(bounty.seat, 3, source_seat=None, allow_self_save=False)
+        self.assertTrue(bounty.bounty_rogue)
+        self.assertTrue(bounty.revealed)
+        self.assertEqual(bounty.faction, "bounty_solo")
+
+        eng_b.current_seat = succ_b.seat
+        eng_b.sub_phase = "action"
+        eng_b.perform_action(succ_b.player_id, {"type": "skill_succubus", "target_seat": bounty.seat})
+        self.assertFalse(bounty.bounty_rogue)
+        self.assertTrue(bounty.charmed_to_killer)
+        self.assertEqual(bounty.faction, "killer")
+        b_view = next(x for x in eng_b.get_state_for(guard_b.player_id)["players"] if x["seat"] == bounty.seat)
+        self.assertEqual(b_view["faction"], "killer")
+        self.assertEqual(b_view["faction_name"], "杀手阵营")
+
+        bounty.hp = 3
+        eng_b._apply_damage(bounty.seat, 2, source_seat=None, allow_self_save=False)
+        self.assertEqual(bounty.hp, 1)
+        self.assertFalse(bounty.bounty_rogue)
+        self.assertEqual(bounty.faction, "killer")
+
+        # 3. Ghost in Void cannot play Poison or Chaos
+        eng_g = start_playing_engine(
+            RoomSettings(
+                player_count=6,
+                role_pool_mode="custom",
+                enabled_roles=["mom", "guard", "doctor", "ghost", "killer", "demon"],
+                initial_hp=4,
+                skills_anytime=True,
+            )
+        )
+        ghost = seat_of(eng_g, "ghost")
+        mom_g = seat_of(eng_g, "mom")
+        eng_g.current_seat = ghost.seat
+        eng_g.sub_phase = "action"
+        eng_g.perform_action(ghost.player_id, {"type": "skill_ghost"})
+        ghost.hand = [{"id": "gp", "type": "poison"}, {"id": "gc", "type": "chaos"}]
+        with self.assertRaises(GameError):
+            eng_g.perform_action(ghost.player_id, {"type": "play_poison", "card_id": "gp", "target_seat": mom_g.seat})
+        with self.assertRaises(GameError):
+            eng_g.perform_action(ghost.player_id, {"type": "play_chaos", "card_id": "gc", "target_seat": mom_g.seat})
+
+        # 4. Immortal Undead can be killed by Wine Strike & Crossbow first Wine shot,
+        #    and can defend Slash OR Wine Strike with 1 Dodge OR 1 Nullify!
+        eng_u = start_playing_engine(
+            RoomSettings(
+                player_count=5,
+                role_pool_mode="custom",
+                enabled_roles=["mom", "guard", "killer", "undead", "demon"],
+                initial_hp=4,
+                skills_anytime=True,
+            )
+        )
+        mom_u = seat_of(eng_u, "mom")
+        guard_u = seat_of(eng_u, "guard")
+        undead_u = seat_of(eng_u, "undead")
+        eng_u.current_seat = undead_u.seat
+        eng_u._apply_damage(undead_u.seat, 4, source_seat=None, allow_self_save=False)
+        prev_u = ((undead_u.seat - 2) % eng_u.num_players) + 1
+        eng_u.current_seat = prev_u
+        eng_u.sub_phase = "action"
+        eng_u.perform_action(eng_u._player_by_seat(prev_u).player_id, {"type": "end_turn"})
+        self.assertTrue(undead_u.undead_immortal_revealed)
+
+        # Undead defends Slash using 1 Nullify
+        eng_u.current_seat = mom_u.seat
+        eng_u.sub_phase = "action"
+        eng_u.attacks_used_this_turn = 0
+        mom_u.hand = [{"id": "msl", "type": "slash"}, {"id": "mw", "type": "wine"}, {"id": "mst", "type": "strike"}]
+        undead_u.hand = [{"id": "unul", "type": "nullify"}, {"id": "udg", "type": "dodge"}]
+        eng_u.perform_action(mom_u.player_id, {"type": "play_slash", "card_id": "msl", "target_seat": undead_u.seat})
+        self.assertEqual(eng_u.active_prompt["type"], "dodge")
+        self.assertTrue(eng_u.active_prompt["can_nullify"])
+        self.assertTrue(eng_u.active_prompt["can_dodge"])
+        eng_u.perform_action(undead_u.player_id, {"type": "respond_dodge", "response_mode": "nullify"})
+        self.assertEqual(undead_u.status, "dying")
+
+        # Wine Strike -> requires only 1 Dodge (or 1 Nullify) to survive; empty-handed Undead dies!
+        eng_u.attacks_used_this_turn = 0
+        eng_u.perform_action(mom_u.player_id, {"type": "play_wine", "card_id": "mw"})
+        eng_u.perform_action(mom_u.player_id, {"type": "play_strike", "card_id": "mst", "target_seat": undead_u.seat})
+        self.assertEqual(eng_u.active_prompt["kind"], "undead_wine_strike")
+        self.assertEqual(eng_u.active_prompt["dodges_required"], 1)
+        eng_u.perform_action(undead_u.player_id, {"type": "respond_dodge", "response_mode": "dodge"})
+        self.assertEqual(undead_u.status, "dying")
+
+        # Crossbow + Wine Strike kills defenseless Immortal Undead
+        eng_u.current_seat = guard_u.seat
+        eng_u.sub_phase = "action"
+        eng_u.attacks_used_this_turn = 0
+        undead_u.hand = []
+        guard_u.hand = [
+            {"id": "gw", "type": "wine"},
+            {"id": "gxb", "type": "crossbow"},
+            {"id": "gst", "type": "strike"},
+        ]
+        eng_u.perform_action(guard_u.player_id, {"type": "play_wine", "card_id": "gw"})
+        eng_u.perform_action(
+            guard_u.player_id,
+            {"type": "play_crossbow", "card_id": "gxb", "target_seat": undead_u.seat, "strike_ids": ["gst"]},
+        )
+        self.assertEqual(undead_u.status, "dead")
+
+        # 5. Echo copies Succubus -> draws 1 when exposing Mom, or charms target into Echo "echo" ("独立阵营") & shared win!
+        eng_e = start_playing_engine(
+            RoomSettings(
+                player_count=6,
+                role_pool_mode="custom",
+                enabled_roles=["mom", "guard", "doctor", "succubus", "killer", "echo"],
+                initial_hp=4,
+                skills_anytime=True,
+                echo_cooldown_turns=4,
+            )
+        )
+        echo = seat_of(eng_e, "echo")
+        mom_e = seat_of(eng_e, "mom")
+        succ_e = seat_of(eng_e, "succubus")
+        guard_e = seat_of(eng_e, "guard")
+        eng_e.current_seat = echo.seat
+        eng_e.sub_phase = "action"
+        eng_e.perform_action(echo.player_id, {"type": "skill_echo", "target_seat": succ_e.seat})
+        mom_e.hp = 1
+        echo_before_hand = len(echo.hand)
+        eng_e.perform_action(echo.player_id, {"type": "skill_succubus", "target_seat": mom_e.seat})
+        self.assertTrue(mom_e.revealed)
+        self.assertEqual(mom_e.faction, "mom")
+        self.assertEqual(len(echo.hand), echo_before_hand + 1)
+
+        # Reset Echo CD & copy Succubus again -> charm dying Guard into Echo "echo" ("独立阵营")
+        for _ in range(4):
+            eng_e._begin_turn(echo.seat)
+        eng_e.sub_phase = "action"
+        eng_e.perform_action(echo.player_id, {"type": "skill_echo", "target_seat": succ_e.seat})
+        guard_e.hp = 1
+        eng_e.perform_action(echo.player_id, {"type": "skill_succubus", "target_seat": guard_e.seat})
+        self.assertEqual(guard_e.faction, "echo")
+        self.assertTrue(guard_e.charmed_to_echo)
+        g_view = next(x for x in eng_e.get_state_for(succ_e.player_id)["players"] if x["seat"] == guard_e.seat)
+        self.assertIsNone(g_view["role"])
+        self.assertEqual(g_view["faction"], "echo")
+        self.assertEqual(g_view["faction_name"], "独立阵营")
+
+        # Eliminate all non-echo players -> Echo & charmed Guard win together immediately!
+        for p in eng_e.players:
+            if p.faction != "echo":
+                p.status = "dead"
+                p.hp = 0
+        self.assertTrue(eng_e._check_win_conditions())
+        self.assertEqual(eng_e.phase, "game_over")
+        self.assertEqual(eng_e.winner, "echo")
+        self.assertEqual(eng_e.get_state_for(echo.player_id)["winner_name"], "独立阵营")
 
 
 if __name__ == "__main__":

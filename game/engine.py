@@ -65,6 +65,7 @@ class PlayerState:
     knight_duel_target_seat: Optional[int] = None
     bounty_joined_faction: Optional[str] = None
     bounty_rogue: bool = False
+    bounty_rogue_triggered: bool = False
     reaper_skill_used: bool = False
     reaper_cooldown: int = 0
     doctor_skill_used: bool = False
@@ -96,6 +97,7 @@ class PlayerState:
     succubus_skill_used: bool = False
     succubus_cooldown: int = 0
     charmed_to_killer: bool = False
+    charmed_to_echo: bool = False
     alchemist_charges: int = 2
     alchemist_recharge_turns: int = 0
     alchemist_last_used_seq: int = -1
@@ -484,8 +486,8 @@ class GameEngine:
         self._assert_knight_duel_target(actor, target.seat)
         if target.seat != actor.seat and self._is_ghost_void(target):
             raise GameError(f"{target.seat}号【{target.name}】处于【遁入虚空】状态，无法被单体卡牌选中！")
-        if offensive and actor.seat != target.seat and self._is_ghost_void(actor):
-            raise GameError("你当前处于【遁入虚空】状态，期间无法对他人造成伤害！")
+        if (offensive or poison_or_chaos) and actor.seat != target.seat and self._is_ghost_void(actor):
+            raise GameError("你当前处于【遁入虚空】状态，期间无法对他人造成伤害、施加混乱或暗中撒毒！")
         if (offensive or poison_or_chaos) and target.seat != actor.seat and self._is_emperor_protected_from(target, actor):
             raise GameError(
                 f"{target.seat}号发动了【御驾亲征】，你在生效期间无法对其造成伤害、撒毒或混沌！"
@@ -654,9 +656,11 @@ class GameEngine:
     def _same_faction_excl_bounty(self, a: PlayerState, b: PlayerState) -> bool:
         if a.seat == b.seat:
             return False
-        if (a.role == "bounty" and not a.charmed_to_killer) or (b.role == "bounty" and not b.charmed_to_killer):
+        a_charmed = a.charmed_to_killer or a.charmed_to_echo
+        b_charmed = b.charmed_to_killer or b.charmed_to_echo
+        if (a.role == "bounty" and not a_charmed) or (b.role == "bounty" and not b_charmed):
             return False
-        return a.faction == b.faction and a.faction in ("mom", "killer")
+        return a.faction == b.faction and a.faction in ("mom", "killer", "echo")
 
     def _check_same_faction_unlocks(self, target: PlayerState) -> None:
         for cp in self.players:
@@ -780,8 +784,12 @@ class GameEngine:
             and player.status == "alive"
             and player.hp == 1
             and not player.bounty_rogue
+            and not player.bounty_rogue_triggered
+            and not player.charmed_to_killer
+            and not player.charmed_to_echo
         ):
             player.bounty_rogue = True
+            player.bounty_rogue_triggered = True
             player.faction = "bounty_solo"
             drawn = self._draw_cards(player, 2)
             self._add_log(
@@ -825,7 +833,7 @@ class GameEngine:
 
         alive_players = [p for p in self.players if p.status == "alive"]
 
-        # Priority 1: Sole surviving independent third-faction player (Demon / Trickster / Bounty Solo)
+        # Priority 1: Sole surviving independent third-faction player (Demon / Trickster / Bounty Solo / Echo)
         if len(alive_players) == 1:
             sole = alive_players[0]
             if sole.faction in INDEPENDENT_WIN_FACTIONS:
@@ -835,6 +843,14 @@ class GameEngine:
                     f"场上仅剩 {sole.seat}号【{sole.name}】（{ROLES[sole.role]['name']}）独活，{fname}获胜！",
                 )
                 return True
+
+        # Priority 1b: Echo + any players charmed into Echo's independent faction win together once all others fall
+        if alive_players and {p.faction for p in alive_players} == {"echo"}:
+            self._finish_game(
+                "echo",
+                "场上仅剩回声所属的独立阵营成员存活，独立阵营共同获胜！",
+            )
+            return True
 
         mom = self._player_by_role("mom")
         killer_alive = any(
@@ -1280,10 +1296,15 @@ class GameEngine:
             etype = eff["type"]
             if etype == "strike_hit":
                 target = self._player_by_seat(eff["target_seat"])
-                if target.status != "alive":
+                is_undead_kill_shot = (
+                    eff.get("kind") == "undead_wine_strike"
+                    and target.status == "dying"
+                    and self._is_immortal_undead_dying(target)
+                )
+                if target.status != "alive" and not is_undead_kill_shot:
                     continue
                 source_seat = eff["source_seat"]
-                dodges_required = int(eff.get("dodges_required", 1))
+                dodges_required = 1 if is_undead_kill_shot else int(eff.get("dodges_required", 1))
                 is_other = source_seat is not None and source_seat != target.seat
                 dodge_count = sum(1 for c in target.hand if c["type"] == "dodge")
                 can_dodge = not target.sealed_active and dodge_count >= dodges_required
@@ -1293,13 +1314,17 @@ class GameEngine:
                     and not target.sealed_active
                     and any(c["type"] == "nullify" for c in target.hand)
                 )
-                can_cactus = bool(
-                    is_other
-                    and not target.sealed_active
-                    and self._has_skill(target, "cactus")
-                    and (
-                        self._is_copying_echo(target, "cactus")
-                        or (not target.cactus_skill_used and target.cactus_cooldown == 0)
+                can_cactus = (
+                    False
+                    if is_undead_kill_shot
+                    else bool(
+                        is_other
+                        and not target.sealed_active
+                        and self._has_skill(target, "cactus")
+                        and (
+                            self._is_copying_echo(target, "cactus")
+                            or (not target.cactus_skill_used and target.cactus_cooldown == 0)
+                        )
                     )
                 )
                 if can_dodge or can_nullify or can_cactus:
@@ -1316,6 +1341,10 @@ class GameEngine:
                         "can_cactus": can_cactus,
                     }
                     break
+                if is_undead_kill_shot:
+                    self._add_log(f"{target.seat}号【亡灵】无法防御【酒杀】，被彻底击杀出局！")
+                    self._mark_thoroughly_dead(target, badge="酒杀亡灵", target_text="不灭被酒杀彻底出局")
+                    continue
                 if target.sealed_active and (
                     dodge_count >= dodges_required or any(c["type"] == "nullify" for c in target.hand)
                 ):
@@ -1780,9 +1809,10 @@ class GameEngine:
             self.draws_remaining = 0
             self._add_log(f"--- 第 {self.turn_number} 回合：{player.seat}号【牛仔】蓄力锁定中，跳过抽牌且无法出牌 ---")
         elif self.settings.draw_per_turn > 0:
+            is_immortal_undead = self._is_immortal_undead_dying(player)
             self.sub_phase = "draw"
-            self.draws_remaining = self.settings.draw_per_turn
-            immortal_note = "（亡灵不灭阶段：可摸牌、对他人用桃/净化）" if self._is_immortal_undead_dying(player) else ""
+            self.draws_remaining = min(1, self.settings.draw_per_turn) if is_immortal_undead else self.settings.draw_per_turn
+            immortal_note = "（亡灵不灭阶段：仅可摸1张牌、对他人用桃/净化）" if is_immortal_undead else ""
             self._add_log(f"--- 第 {self.turn_number} 回合：{player.seat}号【{player.name}】回合开始{immortal_note} ---")
         else:
             self.sub_phase = "action"
@@ -2085,9 +2115,9 @@ class GameEngine:
         )
         actor.known_roles[target_seat] = perceived_role
 
-        if actor.role == "bounty" and not actor.bounty_rogue:
+        if actor.role == "bounty" and not actor.bounty_rogue and not actor.bounty_rogue_triggered and not actor.charmed_to_killer and not actor.charmed_to_echo:
             joined_faction = ROLES[perceived_role]["faction"]
-            if joined_faction in ("mom", "killer", "demon", "trickster"):
+            if joined_faction in ("mom", "killer", "demon", "trickster", "echo"):
                 actor.faction = joined_faction
                 actor.bounty_joined_faction = joined_faction
                 self._emit_event("bounty_contract", {"seat": actor.seat, "faction": joined_faction})
@@ -2232,7 +2262,20 @@ class GameEngine:
             raise GameError("不能对自己使用【杀】。")
         intended = self._player_by_seat(target_seat)
         self._assert_can_target_by_card(actor, intended, offensive=True)
-        if intended.status != "alive":
+        wine_active = bool(actor.wine_buff)
+        killing_dying_undead = (
+            wine_active
+            and intended.status == "dying"
+            and self._has_skill(intended, "undead")
+            and intended.undead_immortal_revealed
+        )
+        if intended.status != "alive" and not killing_dying_undead:
+            if (
+                intended.status == "dying"
+                and self._has_skill(intended, "undead")
+                and intended.undead_immortal_revealed
+            ):
+                raise GameError("普通【杀】无法击杀不灭【亡灵】，请使用【斩】或【酒杀】！")
             raise GameError("目标不是存活状态。")
 
         card = self._pop_card(actor, str(action.get("card_id", "")), "strike")
@@ -2245,6 +2288,33 @@ class GameEngine:
 
         target, shifted = self._resolve_chaos_target(actor, target_seat, allow_dying=False)
         chaos_prefix = "[混乱] " if shifted else ""
+
+        if bonus > 0 and target.status == "dying" and self._is_immortal_undead_dying(target):
+            self._add_log(
+                f"{chaos_prefix}{actor.seat}号【{actor.name}】对不灭状态的【亡灵】{target.seat}号【{target.name}】打出了【酒杀】（亡灵可用1张【闪】或【无懈可击】躲避）！"
+            )
+            self._add_feed(
+                kind="play_strike",
+                icon="strike",
+                badge=f"{chaos_prefix}酒杀亡灵",
+                actor=actor,
+                target=target,
+                detail="1闪或无懈可躲",
+                accent="red",
+            )
+            self._emit_event("card_strike", {"source_seat": actor.seat, "target_seat": target.seat, "damage": dmg})
+            self.effect_queue.append(
+                {
+                    "type": "strike_hit",
+                    "source_seat": actor.seat,
+                    "target_seat": target.seat,
+                    "amount": dmg,
+                    "dodges_required": 1,
+                    "kind": "undead_wine_strike",
+                }
+            )
+            self._process_queue()
+            return
 
         wine_note = f"（酒+1，伤害{dmg}，需2闪）" if bonus > 0 else ""
         self._add_log(f"{chaos_prefix}{actor.seat}号【{actor.name}】对 {target.seat}号【{target.name}】打出了【杀】{wine_note}！")
@@ -2300,7 +2370,7 @@ class GameEngine:
 
         if target.status == "dying" and self._has_skill(target, "undead"):
             self._add_log(
-                f"{chaos_prefix}{actor.seat}号【{actor.name}】对濒死的【亡灵】{target.seat}号【{target.name}】挥出【斩】（亡灵可用【闪】躲避）！"
+                f"{chaos_prefix}{actor.seat}号【{actor.name}】对濒死的【亡灵】{target.seat}号【{target.name}】挥出【斩】（亡灵可用1张【闪】或【无懈可击】躲避）！"
             )
             self._add_feed(
                 kind="play_slash",
@@ -2312,7 +2382,8 @@ class GameEngine:
             )
             self._emit_event("card_slash", {"source_seat": actor.seat, "target_seat": target.seat})
             has_dodge = any(c["type"] == "dodge" for c in target.hand)
-            if has_dodge and not target.sealed_active:
+            has_nullify = any(c["type"] == "nullify" for c in target.hand)
+            if (has_dodge or has_nullify) and not target.sealed_active:
                 self.active_prompt = {
                     "type": "dodge",
                     "target_seat": target.seat,
@@ -2320,8 +2391,8 @@ class GameEngine:
                     "kind": "undead_slash",
                     "amount": 1,
                     "dodges_required": 1,
-                    "can_dodge": True,
-                    "can_nullify": False,
+                    "can_dodge": has_dodge,
+                    "can_nullify": has_nullify,
                     "can_cactus": False,
                 }
             else:
@@ -2516,7 +2587,20 @@ class GameEngine:
             raise GameError("不能对自己使用【诸葛连弩】。")
         intended = self._player_by_seat(target_seat)
         self._assert_can_target_by_card(actor, intended, offensive=True)
-        if intended.status != "alive":
+        wine_active = bool(actor.wine_buff)
+        killing_dying_undead = (
+            wine_active
+            and intended.status == "dying"
+            and self._has_skill(intended, "undead")
+            and intended.undead_immortal_revealed
+        )
+        if intended.status != "alive" and not killing_dying_undead:
+            if (
+                intended.status == "dying"
+                and self._has_skill(intended, "undead")
+                and intended.undead_immortal_revealed
+            ):
+                raise GameError("【诸葛连弩】需带有【酒】效果的首张【酒杀】方可击杀不灭【亡灵】。")
             raise GameError("目标不是存活状态。")
 
         strike_ids = action.get("strike_ids") or []
@@ -2548,7 +2632,7 @@ class GameEngine:
             badge=f"{chaos_prefix}连弩 ×{count}",
             actor=actor,
             target=target,
-            detail="首杀带酒需2闪" if bonus > 0 else "可逐张闪避",
+            detail="首杀带酒杀亡灵" if (bonus > 0 and target.status == "dying") else ("首杀带酒需2闪" if bonus > 0 else "可逐张闪避"),
             accent="red",
         )
         self._emit_event(
@@ -2557,14 +2641,15 @@ class GameEngine:
         )
         for idx in range(count):
             is_wine_shot = idx == 0 and bonus > 0
+            is_undead_wine = is_wine_shot and target.status == "dying" and self._is_immortal_undead_dying(target)
             self.effect_queue.append(
                 {
                     "type": "strike_hit",
                     "source_seat": actor.seat,
                     "target_seat": target.seat,
                     "amount": 1 + (bonus if idx == 0 else 0),
-                    "dodges_required": 2 if is_wine_shot else 1,
-                    "kind": "strike",
+                    "dodges_required": 1 if is_undead_wine else (2 if is_wine_shot else 1),
+                    "kind": "undead_wine_strike" if is_undead_wine else "strike",
                 }
             )
         self._process_queue()
@@ -3250,8 +3335,9 @@ class GameEngine:
                     self._add_log(
                         f"[混乱] {actor.seat}号【{actor.name}】虽打出 {dodges_required} 张【闪】，但陷入混沌未能躲避成功！"
                     )
-                    if kind == "undead_slash":
-                        self._mark_thoroughly_dead(actor, badge="斩杀亡灵", target_text="混沌失闪彻底出局")
+                    if kind in ("undead_slash", "undead_wine_strike"):
+                        u_badge = "斩杀亡灵" if kind == "undead_slash" else "酒杀亡灵"
+                        self._mark_thoroughly_dead(actor, badge=u_badge, target_text="混沌失闪彻底出局")
                     else:
                         self.effect_queue.insert(
                             0,
@@ -3280,9 +3366,13 @@ class GameEngine:
             self._emit_event("card_dodge", {"seat": actor.seat, "source_seat": source_seat, "damage_kind": kind})
         else:
             self.active_prompt = None
-            if kind == "undead_slash":
-                self._add_log(f"{actor.seat}号【亡灵】未能打出【闪】，被【斩】彻底击杀出局！")
-                self._mark_thoroughly_dead(actor, badge="斩杀亡灵", target_text="濒死被斩彻底出局")
+            if kind in ("undead_slash", "undead_wine_strike"):
+                if kind == "undead_slash":
+                    self._add_log(f"{actor.seat}号【亡灵】未能躲避【斩】，被彻底击杀出局！")
+                    self._mark_thoroughly_dead(actor, badge="斩杀亡灵", target_text="濒死被斩彻底出局")
+                else:
+                    self._add_log(f"{actor.seat}号【亡灵】未能躲避【酒杀】，被彻底击杀出局！")
+                    self._mark_thoroughly_dead(actor, badge="酒杀亡灵", target_text="不灭被酒杀彻底出局")
             else:
                 self._add_log(f"{actor.seat}号【{actor.name}】未防御，承受本次 {amount} 点伤害。")
                 self.effect_queue.insert(
@@ -4612,19 +4702,20 @@ class GameEngine:
         self._reveal_skill_user(actor)
 
         if target.role == "mom":
+            drawn = self._draw_cards(actor, 1)
             self._add_log(
-                f"【魅惑破隐】{actor.seat}号【{actor.name}】（{ROLES[actor.role]['name']}）对 {target.seat}号【{target.name}】发动【魅惑】，触发其身份暴露——竟然是【妈妈】！"
+                f"【魅惑破隐】{actor.seat}号【{actor.name}】（{ROLES[actor.role]['name']}）对 {target.seat}号【{target.name}】发动【魅惑】，触发其身份暴露——竟然是【妈妈】！同时摸 {len(drawn)} 张牌！"
             )
             self._add_feed(
                 kind="skill_succubus",
                 icon="succubus",
-                badge="魅惑·暴露妈妈",
+                badge=f"魅惑·暴露妈妈 +{len(drawn)}牌",
                 actor=actor,
                 target=target,
                 detail="真实身份:妈妈",
                 accent="pink",
             )
-            self._emit_event("skill_succubus", {"source_seat": actor.seat, "target_seat": target.seat, "mom_exposed": True})
+            self._emit_event("skill_succubus", {"source_seat": actor.seat, "target_seat": target.seat, "mom_exposed": True, "drawn": len(drawn)})
             self._reveal_player(target, by_succubus=actor.seat)
             self._check_win_conditions()
             return
@@ -4633,28 +4724,40 @@ class GameEngine:
         if was_dying:
             self._revive_target(target, is_peach_card=False, fixed_hp=1)
         target.bounty_rogue = False
+        target.bounty_rogue_triggered = True
+        new_faction = actor.faction if is_echo else "killer"
+        if new_faction not in ("killer", "echo"):
+            new_faction = "echo" if is_echo else "killer"
         if target.role == "bounty":
-            target.bounty_joined_faction = "killer"
-        target.faction = "killer"
-        target.charmed_to_killer = True
+            target.bounty_joined_faction = new_faction
+        target.faction = new_faction
+        target.charmed_to_killer = (new_faction == "killer")
+        target.charmed_to_echo = (new_faction == "echo")
+        faction_label = FACTION_NAMES.get(new_faction, new_faction)
         # Deliberately keep target.role unrevealed and report identically regardless of original faction!
         self._add_log(
             f"【魅惑归降】{actor.seat}号【{actor.name}】（{ROLES[actor.role]['name']}）魅惑了 {target.seat}号【{target.name}】"
             + ("（从濒死状态救起），" if was_dying else "，")
-            + "使其公开归属杀手阵营并保留原有技能（原身份保密）！"
+            + f"使其公开归属{faction_label}并保留原有技能（原身份保密）！"
         )
         self._add_feed(
             kind="skill_succubus",
             icon="succubus",
-            badge="魅惑·归入杀手",
+            badge=f"魅惑·归入{faction_label}",
             actor=actor,
             target=target,
-            detail="已救起·杀手阵营" if was_dying else "杀手阵营",
-            accent="pink",
+            detail=f"已救起·{faction_label}" if was_dying else faction_label,
+            accent="pink" if new_faction == "killer" else "purple",
         )
         self._emit_event(
             "skill_succubus",
-            {"source_seat": actor.seat, "target_seat": target.seat, "mom_exposed": False, "revived": was_dying},
+            {
+                "source_seat": actor.seat,
+                "target_seat": target.seat,
+                "mom_exposed": False,
+                "revived": was_dying,
+                "joined_faction": new_faction,
+            },
         )
         self._check_same_faction_unlocks(target)
         self._check_win_conditions()
@@ -4893,16 +4996,28 @@ class GameEngine:
         # Note: if viewer peeked trickster, show disguised role unless revealed/god_view
         if god_view or is_self or p.revealed:
             role_id = p.role
-            faction_id = "third" if p.role == "bounty" and not (is_self or god_view or p.bounty_rogue) else p.faction
+            if p.charmed_to_killer:
+                faction_id = "killer"
+            elif p.charmed_to_echo:
+                faction_id = "echo"
+            elif p.role == "bounty" and not (is_self or god_view or p.bounty_rogue):
+                faction_id = "third"
+            else:
+                faction_id = p.faction
             faction_name = FACTION_NAMES.get(faction_id, faction_id)
         elif viewer_known_role:
             role_id = viewer_known_role
-            faction_id = p.faction if p.charmed_to_killer else ROLES[role_id]["faction"]
+            if p.charmed_to_killer:
+                faction_id = "killer"
+            elif p.charmed_to_echo:
+                faction_id = "echo"
+            else:
+                faction_id = ROLES[role_id]["faction"]
             faction_name = FACTION_NAMES.get(faction_id, faction_id)
-        elif p.charmed_to_killer:
+        elif p.charmed_to_killer or p.charmed_to_echo:
             role_id = None
-            faction_id = "killer"
-            faction_name = FACTION_NAMES["killer"]
+            faction_id = "killer" if p.charmed_to_killer else "echo"
+            faction_name = FACTION_NAMES.get(faction_id, faction_id)
         elif can_see_role:
             role_id = p.role
             faction_id = p.faction
@@ -5013,6 +5128,7 @@ class GameEngine:
             "succubus_skill_used": p.succubus_skill_used if can_see_self_skill_state else False,
             "succubus_cooldown": p.succubus_cooldown if can_see_self_skill_state else 0,
             "charmed_to_killer": p.charmed_to_killer,
+            "charmed_to_echo": p.charmed_to_echo,
             "alchemist_charges": p.alchemist_charges if can_see_self_skill_state else 0,
             "alchemist_recharge_turns": p.alchemist_recharge_turns if can_see_self_skill_state else 0,
             "alchemist_used_this_turn": (p.alchemist_last_used_seq == self._turn_sequence) if is_self else False,

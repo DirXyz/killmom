@@ -20,6 +20,8 @@ def _known_faction_for(bot: PlayerState, seat: int, engine: GameEngine) -> Optio
     target = engine._player_by_seat(seat)
     if target.charmed_to_killer:
         return "killer"
+    if target.charmed_to_echo:
+        return "echo"
     if target.revealed:
         if target.role == "bounty" and not target.bounty_rogue:
             return "third"
@@ -37,14 +39,18 @@ def _is_teammate(bot: PlayerState, role_or_faction: Optional[str], engine: Optio
         fac = _known_faction_for(bot, seat, engine)
         if not fac:
             return False
+        if bot.faction == "echo":
+            return fac == "echo"
         if _is_solo_faction(bot.faction):
             return False
         return fac == bot.faction
     if not role_or_faction:
         return False
+    fac = ROLES[role_or_faction]["faction"] if role_or_faction in ROLES else role_or_faction
+    if bot.faction == "echo":
+        return fac == "echo"
     if _is_solo_faction(bot.faction):
         return False
-    fac = ROLES[role_or_faction]["faction"] if role_or_faction in ROLES else role_or_faction
     return fac == bot.faction
 
 
@@ -53,14 +59,18 @@ def _is_enemy(bot: PlayerState, role_or_faction: Optional[str], engine: Optional
         fac = _known_faction_for(bot, seat, engine)
         if not fac:
             return False
+        if bot.faction == "echo":
+            return fac != "echo"
         if _is_solo_faction(bot.faction):
             return True
         return fac != bot.faction
     if not role_or_faction:
         return False
+    fac = ROLES[role_or_faction]["faction"] if role_or_faction in ROLES else role_or_faction
+    if bot.faction == "echo":
+        return fac != "echo"
     if _is_solo_faction(bot.faction):
         return True
-    fac = ROLES[role_or_faction]["faction"] if role_or_faction in ROLES else role_or_faction
     return fac != bot.faction
 
 
@@ -511,13 +521,13 @@ def find_pending_bot_action(
             return cur.player_id, {"type": "play_anti_heal", "card_id": anti_heal["id"], "target_seat": t_seat}
 
     poison = next((c for c in cur.hand if c["type"] == "poison"), None)
-    if poison:
+    if poison and not engine._is_ghost_void(cur):
         t_seat = _pick_attack_target(cur, engine, rng)
         if t_seat is not None:
             return cur.player_id, {"type": "play_poison", "card_id": poison["id"], "target_seat": t_seat}
 
     chaos = next((c for c in cur.hand if c["type"] == "chaos"), None)
-    if chaos:
+    if chaos and not engine._is_ghost_void(cur):
         t_seat = _pick_attack_target(cur, engine, rng)
         if t_seat is not None:
             return cur.player_id, {"type": "play_chaos", "card_id": chaos["id"], "target_seat": t_seat}
@@ -785,7 +795,7 @@ def find_pending_bot_action(
         crossbow = next((c for c in cur.hand if c["type"] == "crossbow"), None)
         strikes = [c for c in cur.hand if c["type"] == "strike"]
         if crossbow and strikes:
-            target_seat = _pick_attack_target(cur, engine, rng)
+            target_seat = _pick_attack_target(cur, engine, rng, include_dying_undead=cur.wine_buff)
             if target_seat is not None:
                 tgt = engine._player_by_seat(target_seat)
                 max_shots = max(1, tgt.max_hp - 1)
@@ -808,7 +818,7 @@ def find_pending_bot_action(
                 }
 
         if strikes:
-            target_seat = _pick_attack_target(cur, engine, rng)
+            target_seat = _pick_attack_target(cur, engine, rng, include_dying_undead=cur.wine_buff)
             if target_seat is not None:
                 return cur.player_id, {
                     "type": "play_strike",

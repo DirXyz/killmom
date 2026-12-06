@@ -90,7 +90,7 @@ ROLES: Dict[str, Dict[str, str]] = {
         "faction": "killer",
         "faction_name": "杀手阵营",
         "skill_name": "亡灵不灭",
-        "description": "被动技能：第1轮濒死与常人无异且不可被【斩】；超过1轮暴露身份进入不灭阶段（可正常抽牌、出【桃】救/奶别人、对别人用【净化】、用【闪】躲【斩】，其他牌不可出且不能自救），不灭复活减1上限并回满血。",
+        "description": "被动技能：第1轮濒死与常人无异；超过1轮暴露身份进入不灭阶段（每回合仅抽1张牌，可对别人出【桃】/【净化】，仅限【斩】或【酒杀】击杀，且可用1张【闪】或【无懈可击】躲避），不灭复活减1上限并回满血。",
     },
     "reaper": {
         "id": "reaper",
@@ -120,7 +120,7 @@ ROLES: Dict[str, Dict[str, str]] = {
         "id": "demon",
         "name": "恶魔之子",
         "faction": "demon",
-        "faction_name": "恶魔阵营",
+        "faction_name": "独立阵营",
         "skill_name": "生死单挑",
         "description": "无CD无次数限制：暴露身份随时选择存活玩家进行剪刀石头布（平局重猜），败者直接出局；若在单挑中亲手杀死妈妈则直接获胜。",
     },
@@ -128,17 +128,17 @@ ROLES: Dict[str, Dict[str, str]] = {
         "id": "bounty",
         "name": "赏金猎人",
         "faction": "third",
-        "faction_name": "赏金中立",
+        "faction_name": "独立阵营",
         "skill_name": "阵营契约",
-        "description": "开局查看任意玩家身份后自动加入其所属真实阵营；若血量降至1点，将立即暴露身份、摸2张牌并永久退出阵营转为独狼（仅剩自己存活时独自获胜）。",
+        "description": "开局查看任意玩家身份后自动加入其所属真实阵营；若血量首次降至1点（整局仅触发1次，被魅惑后不再触发），将立即暴露身份、摸2张牌并永久退出阵营转为独狼（仅剩自己存活时独自获胜）。",
     },
     "trickster": {
         "id": "trickster",
         "name": "欺诈师",
         "faction": "trickster",
-        "faction_name": "欺诈阵营",
+        "faction_name": "独立阵营",
         "skill_name": "身份伪装",
-        "description": "独立第三阵营，仅剩自己存活时独自获胜；开局被查看时伪装成查看者同阵营随机身份；被侦探暴露身份时立即抽取2张牌。",
+        "description": "独立阵营，仅剩自己存活时独自获胜；开局被查看时伪装成查看者同阵营随机身份；被侦探暴露身份时立即抽取2张牌。",
     },
     "alchemist": {
         "id": "alchemist",
@@ -146,7 +146,7 @@ ROLES: Dict[str, Dict[str, str]] = {
         "faction": "mom",
         "faction_name": "妈妈阵营",
         "skill_name": "炼金术",
-        "description": "开局拥有2层充能，每人每回合最多使用1次：选择1至3张手牌，分别随机转化为不同类型的新牌。默认每4个自己回合回复1层（设为0则整局仅限2次且不充能）。",
+        "description": "开局拥有2层充能，每人每回合最多使用1次：选择1至3张手牌，分别随机转化为不同类型的新牌。默认每3个自己回合回复1层（设为0则整局仅限2次且不充能）。",
     },
     "bishop": {
         "id": "bishop",
@@ -178,7 +178,7 @@ ROLES: Dict[str, Dict[str, str]] = {
         "faction": "killer",
         "faction_name": "杀手阵营",
         "skill_name": "遁入虚空",
-        "description": "默认5回合CD（虚空结束后开始转CD，可调，0为一次性）：解除自身全部负面状态与技能锁定（有CD发起者进CD，无CD则2回合恢复），进入虚空2回合——免疫单体牌/指向技能/群体牌，期间不可对他人造成伤害。",
+        "description": "默认5回合CD（虚空结束后开始转CD，可调，0为一次性）：解除自身全部负面状态与技能锁定（有CD发起者进CD，无CD则2回合恢复），进入虚空2回合——免疫单体牌/指向技能/群体牌，期间不可对他人造成伤害、混乱他人或暗中撒毒。",
     },
     "succubus": {
         "id": "succubus",
@@ -186,7 +186,7 @@ ROLES: Dict[str, Dict[str, str]] = {
         "faction": "killer",
         "faction_name": "杀手阵营",
         "skill_name": "魅惑",
-        "description": "默认整局限1次（开局可调CD）：选择1血存活或濒死玩家（已公开的妈妈除外）：若为未公开妈妈则令其暴露身份；其余目标濒死救起并转为杀手阵营，保留原技能且不公开原身份，仅公开其加入杀手阵营。",
+        "description": "默认整局限1次（开局可调CD）：选择1血存活或濒死玩家（已公开的妈妈除外）：若为未公开妈妈则令其暴露身份并由魅魔摸1张牌；其余目标濒死救起并转为杀手阵营（若由回声复制施放则加入回声独立阵营），保留原技能且不公开原身份。",
     },
     "thief": {
         "id": "thief",
@@ -200,9 +200,9 @@ ROLES: Dict[str, Dict[str, str]] = {
         "id": "echo",
         "name": "回声",
         "faction": "echo",
-        "faction_name": "回声阵营",
+        "faction_name": "独立阵营",
         "skill_name": "人格复制",
-        "description": "独立第三阵营，不改变自身阵营；选择除赏金/欺诈外的玩家复制其技能并公开自身身份（全员仅知复制目标，不知具体技能）。使用一次复制技能后立刻变回「人格复制」并进4回合CD（可调）；复制忠臣自爆保留1血，复制亡灵需复活后再变回且不灭可用桃自救。",
+        "description": "独立阵营，不改变自身阵营；选择除赏金/欺诈外的玩家复制其技能并公开自身身份（全员仅知复制目标，不知具体技能）。使用一次复制技能后立刻变回「人格复制」并进4回合CD（可调）；复制魅魔可将目标拉入己方独立阵营共享胜负，复制忠臣自爆保留1血，复制亡灵需复活后再变回且不灭可用桃自救。",
     },
 }
 
@@ -268,11 +268,11 @@ INDEPENDENT_WIN_FACTIONS = {"demon", "trickster", "bounty_solo", "echo", "third"
 FACTION_NAMES = {
     "mom": "妈妈阵营",
     "killer": "杀手阵营",
-    "demon": "恶魔阵营",
-    "trickster": "欺诈阵营",
-    "bounty_solo": "独狼赏金猎人",
-    "echo": "回声阵营",
-    "third": "中立第三阵营",
+    "demon": "独立阵营",
+    "trickster": "独立阵营",
+    "bounty_solo": "独立阵营",
+    "echo": "独立阵营",
+    "third": "独立阵营",
 }
 
 CARDS: Dict[str, Dict[str, str]] = {
@@ -495,7 +495,7 @@ class RoomSettings:
     vampire_cooldown_turns: int = 5
     ghost_cooldown_turns: int = 5
     succubus_cooldown_turns: int = 0
-    alchemist_cooldown_turns: int = 4
+    alchemist_cooldown_turns: int = 3
     bishop_cooldown_turns: int = 3
     emperor_cooldown_turns: int = 4
     thief_cooldown_turns: int = 4
@@ -593,7 +593,7 @@ class RoomSettings:
         vampire_cooldown_turns = _clamp_int(data.get("vampire_cooldown_turns"), 5, 0, 10)
         ghost_cooldown_turns = _clamp_int(data.get("ghost_cooldown_turns"), 5, 0, 10)
         succubus_cooldown_turns = _clamp_int(data.get("succubus_cooldown_turns"), 0, 0, 10)
-        alchemist_cooldown_turns = _clamp_int(data.get("alchemist_cooldown_turns"), 4, 0, 10)
+        alchemist_cooldown_turns = _clamp_int(data.get("alchemist_cooldown_turns"), 3, 0, 10)
         bishop_cooldown_turns = _clamp_int(data.get("bishop_cooldown_turns"), 3, 0, 10)
         emperor_cooldown_turns = _clamp_int(data.get("emperor_cooldown_turns"), 4, 0, 10)
         thief_cooldown_turns = _clamp_int(data.get("thief_cooldown_turns"), 4, 0, 10)

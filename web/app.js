@@ -1472,13 +1472,14 @@ function processNewEvents(events) {
     } else if (evt.type === "skill_succubus") {
       triggerSeatJuice(evt.source_seat, "juice-bounce");
       triggerSeatJuice(evt.target_seat, "juice-bounce");
+      const joinedLabel = evt.joined_faction === "echo" ? "独立阵营" : "杀手阵营";
       showCutIn(
         getRoleSvg("succubus"),
         evt.mom_exposed ? "魅魔 · 暴露妈妈" : "魅魔 · 魅惑",
         evt.mom_exposed
           ? `${seatName(evt.target_seat)} 竟是【妈妈】，身份已暴露！`
-          : `${seatName(evt.target_seat)} 被魅惑归入杀手阵营！`,
-        "#db2777"
+          : `${seatName(evt.target_seat)} 被魅惑归入${joinedLabel}！`,
+        evt.joined_faction === "echo" ? "#7c3aed" : "#db2777"
       );
     } else if (evt.type === "skill_alchemist") {
       triggerSeatJuice(evt.seat, "juice-bounce");
@@ -1685,8 +1686,7 @@ function flySkillEffect(fromSeat, to, key, label, delay = 0) {
 
 function factionBadge(player, role) {
   const label = player.faction_name || role.factionName;
-  const shortLabel = player.faction === "bounty_solo" ? "独狼" : label;
-  return label ? `<span class="role-faction role-faction-${esc(player.faction)}" title="${esc(label)}">${esc(shortLabel)}</span>` : "";
+  return label ? `<span class="role-faction role-faction-${esc(player.faction)}" title="${esc(label)}">${esc(label)}</span>` : "";
 }
 
 function renderChatMessages() {
@@ -2422,8 +2422,14 @@ function isSeatTargetable(p) {
   if (blockedEmperor) {
     return false;
   }
-  if ((kind === "card_strike" || kind === "card_slash" || kind === "card_crossbow") && me?.ghost_void_turns > 0) {
+  if ((kind === "card_strike" || kind === "card_slash" || kind === "card_crossbow" || kind === "card_poison" || kind === "card_chaos") && me?.ghost_void_turns > 0) {
     return false;
+  }
+  if ((kind === "card_strike" || kind === "card_crossbow") && me?.wine_buff) {
+    return (
+      p.seat !== g.my_seat &&
+      (p.status === "alive" || (p.status === "dying" && p.undead_immortal))
+    );
   }
   if (kind === "card_peach_any") {
     const canEchoUndeadSelfSave = Boolean(
@@ -2872,7 +2878,13 @@ function isCardUsable(card, me, g, isMyAction, isMyDiscard) {
   );
 
   if (card.type === "strike") {
-    return me.ghost_void_turns === 0 && g.attacks_used_this_turn < 1 && nonEmperorOthers.some((p) => p.status === "alive");
+    return (
+      me.ghost_void_turns === 0 &&
+      g.attacks_used_this_turn < 1 &&
+      nonEmperorOthers.some(
+        (p) => p.status === "alive" || (Boolean(me.wine_buff) && p.status === "dying" && p.undead_immortal)
+      )
+    );
   }
   if (card.type === "slash") {
     return (
@@ -2885,7 +2897,14 @@ function isCardUsable(card, me, g, isMyAction, isMyDiscard) {
   }
   if (card.type === "crossbow") {
     const hasStrike = (me.hand || []).some((c) => c.type === "strike");
-    return me.ghost_void_turns === 0 && g.attacks_used_this_turn < 1 && hasStrike && nonEmperorOthers.some((p) => p.status === "alive");
+    return (
+      me.ghost_void_turns === 0 &&
+      g.attacks_used_this_turn < 1 &&
+      hasStrike &&
+      nonEmperorOthers.some(
+        (p) => p.status === "alive" || (Boolean(me.wine_buff) && p.status === "dying" && p.undead_immortal)
+      )
+    );
   }
   if (card.type === "peach") {
     return g.players.some((p) => {
@@ -2923,7 +2942,7 @@ function isCardUsable(card, me, g, isMyAction, isMyDiscard) {
     return allowedOthers.some((p) => p.status === "alive");
   }
   if (card.type === "poison" || card.type === "chaos") {
-    return nonEmperorOthers.some((p) => p.status === "alive");
+    return me.ghost_void_turns === 0 && nonEmperorOthers.some((p) => p.status === "alive");
   }
   if (card.type === "ex_nihilo" || card.type === "imperial_edict") {
     return card.type === "ex_nihilo" || !me.dueling_knight_seat;
@@ -3159,7 +3178,7 @@ function renderGame() {
     if (p.blocked_by_emperor_seat) {
       chips.push(`<span class="mini-tag emperor">受御驾约束:#${p.blocked_by_emperor_seat}</span>`);
     }
-    if (p.charmed_to_killer) {
+    if (p.charmed_to_killer || p.charmed_to_echo) {
       chips.push(`<span class="mini-tag charmed">已被魅惑</span>`);
     }
     if (p.echo_copied_role_name && (isSelfSeat || g.god_view)) {
@@ -3208,9 +3227,7 @@ function renderGame() {
          </div>`
       : "";
 
-    const heartsHtml = isSelfSeat && !platformInfo.isAndroid
-      ? `<span style="color:#5a678a;font-size:11px;font-weight:800;">我的座位</span>`
-      : `<div class="hp-hearts" title="生命 ${p.hp}/${p.max_hp}">${renderHearts(p.hp, p.max_hp, true)}</div>`;
+    const heartsHtml = `<div class="hp-hearts" title="生命 ${p.hp}/${p.max_hp}">${renderHearts(p.hp, p.max_hp, true)}</div>`;
 
     const micIconHtml = `<span class="seat-mic-icon" title="语音开麦中"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M11 5L6 9H2v6h4l5 4V5z" fill="currentColor" stroke="#1e2540" stroke-width="1.8" stroke-linejoin="round"/><path d="M15.5 8.5a5 5 0 0 1 0 7M18.5 6a8.5 8.5 0 0 1 0 12" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg></span>`;
 
@@ -3401,24 +3418,26 @@ function renderBottomHud(me) {
   const factionNamesMap = {
     mom: "妈妈阵营",
     killer: "杀手阵营",
-    demon: "恶魔阵营",
-    trickster: "欺诈阵营",
-    echo: "回声阵营",
-    bounty_solo: "独狼赏金猎人",
-    third: "赏金中立（未绑定）",
+    demon: "独立阵营",
+    trickster: "独立阵营",
+    echo: "独立阵营",
+    bounty_solo: "独立阵营",
+    third: "独立阵营",
   };
   let bountyLineHtml = "";
-  if (me.role === "bounty") {
+  if (me.role === "bounty" && !me.charmed_to_killer && !me.charmed_to_echo) {
     const bText = me.bounty_rogue
-      ? "当前阵营：独狼（已退出原阵营 · 仅自己存活获胜）"
+      ? "当前阵营：独立阵营（独狼 · 仅自己存活获胜）"
       : me.bounty_joined_faction
         ? `契约阵营：已加入 ${factionNamesMap[me.bounty_joined_faction] || me.bounty_joined_faction}`
-        : "契约阵营：中立待绑定（偷看玩家后加入其阵营）";
+        : "契约阵营：独立阵营（偷看玩家后加入其阵营）";
     bountyLineHtml = `<div class="my-bounty-faction">${esc(bText)}</div>`;
   } else if (me.role === "echo" && me.echo_copied_role) {
     bountyLineHtml = `<div class="my-bounty-faction">已复制技能：【${esc(me.echo_copied_role_name || effMeta.name)} · ${esc(me.echo_copied_skill_name || effMeta.skillName)}】</div>`;
   } else if (me.charmed_to_killer) {
     bountyLineHtml = `<div class="my-bounty-faction">魅惑归属：已转为【杀手阵营】（保留原技能）</div>`;
+  } else if (me.charmed_to_echo) {
+    bountyLineHtml = `<div class="my-bounty-faction">魅惑归属：已转为【独立阵营】（保留原技能）</div>`;
   }
   const rolePanel = $("my-role-panel");
   rolePanel.dataset.roleArt = me.role || "";
@@ -3437,9 +3456,6 @@ function renderBottomHud(me) {
     </div>
     ${bountyLineHtml}
     ${platformInfo.isAndroid ? "" : `<div class="my-role-desc">${esc(meta.desc || "")}</div>`}
-    <div class="my-hp-bar" title="我的生命值 ${me.hp}/${me.max_hp}">
-      ${renderHearts(me.hp, me.max_hp, true)}
-    </div>
   `;
   if (platformInfo.isAndroid) {
     bindEmojiControls(rolePanel);
@@ -4042,7 +4058,8 @@ function renderCrossbowBar(me, g) {
   }
   const target = g.players.find((p) => p.seat === state.crossbowState.targetSeat);
   const strikes = (me.hand || []).filter((c) => c.type === "strike");
-  if (!target || target.status !== "alive" || target.seat === me.seat || strikes.length === 0) {
+  const canKillUndeadWithCrossbow = Boolean(me.wine_buff && target?.status === "dying" && target?.undead_immortal);
+  if (!target || (target.status !== "alive" && !canKillUndeadWithCrossbow) || target.seat === me.seat || strikes.length === 0) {
     state.crossbowState = null;
     bar.classList.add("hidden");
     return;
@@ -4409,10 +4426,12 @@ function renderPromptModal(me) {
     const reqDodges = Number(p.dodges_required || 1);
     const attackLabel =
       p.kind === "undead_slash"
-        ? "你正处于亡灵濒死状态，对面一【斩】砍过来了！甩一张【闪】躲开？"
-        : reqDodges > 1
-          ? `${p.source_seat}号朝你招呼了一发带【酒】强化【杀】（${p.amount || 2}伤），需同时甩出 ${reqDodges} 张【闪】才躲得掉！`
-          : `${p.source_seat}号朝你招呼过来了，要不要防御这 ${p.amount || 1} 点伤害？`;
+        ? "你正处于亡灵不灭状态，对面一【斩】砍过来了！甩 1 张【闪】或【无懈可击】躲开？"
+        : p.kind === "undead_wine_strike"
+          ? "你正处于亡灵不灭状态，对面打出一发【酒杀】！甩 1 张【闪】或【无懈可击】躲开？"
+          : reqDodges > 1
+            ? `${p.source_seat}号朝你招呼了一发带【酒】强化【杀】（${p.amount || 2}伤），需同时甩出 ${reqDodges} 张【闪】才躲得掉！`
+            : `${p.source_seat}号朝你招呼过来了，要不要防御这 ${p.amount || 1} 点伤害？`;
     const dodgeBtn = p.can_dodge !== false
       ? `<button id="m-dodge-yes" class="btn btn-success">甩 ${reqDodges > 1 ? reqDodges + " 张" : "一张"}【闪】！</button>`
       : "";
