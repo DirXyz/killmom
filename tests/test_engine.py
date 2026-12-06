@@ -1851,9 +1851,12 @@ class TestGameEngineRules(unittest.TestCase):
         ghost.chaos_active = True
 
         # Ghost can cast 遁入虚空 even when sealed -> cleanses debuffs + unlocks Cowboy/Knight/Lord (all 0-CD here -> 2-turn recovery!)
+        # Ghost CD does NOT start until after the 4 Void turns finish!
         eng.perform_action(ghost.player_id, {"type": "skill_ghost"})
         self.assertEqual(ghost.ghost_void_turns, 4)
-        self.assertEqual(ghost.ghost_cooldown, 4)
+        self.assertEqual(ghost.ghost_cooldown, 0)
+        with self.assertRaises(GameError):
+            eng.perform_action(ghost.player_id, {"type": "skill_ghost"})
         self.assertIsNone(ghost.poison_stage)
         self.assertEqual(ghost.anti_heal_turns, 0)
         self.assertFalse(ghost.chaos_active)
@@ -1888,6 +1891,18 @@ class TestGameEngineRules(unittest.TestCase):
         # Non-damage cards work normally
         eng.perform_action(ghost.player_id, {"type": "play_ex_nihilo", "card_id": "g_ex"})
         self.assertGreaterEqual(len(ghost.hand), 2)
+
+        # Void ticks 4 -> 3 -> 2 -> 1 -> 0, ONLY then starts 4-turn CD, then 4 more turns resets CD to 0
+        for rem in (3, 2, 1):
+            eng._begin_turn(ghost.seat)
+            self.assertEqual(ghost.ghost_void_turns, rem)
+            self.assertEqual(ghost.ghost_cooldown, 0)
+        eng._begin_turn(ghost.seat)
+        self.assertEqual(ghost.ghost_void_turns, 0)
+        self.assertEqual(ghost.ghost_cooldown, 4)
+        for rem in (3, 2, 1, 0):
+            eng._begin_turn(ghost.seat)
+            self.assertEqual(ghost.ghost_cooldown, rem)
 
     def test_succubus_charm_mom_expose_hidden_faction_convert_and_dying_revive(self):
         eng = start_playing_engine(
@@ -2031,12 +2046,28 @@ class TestGameEngineRules(unittest.TestCase):
         eng._trigger_bishop_blessing(bishop, effect_choice="heal")  # Full HP + no anti-heal -> miracle_heal!
         self.assertTrue(bishop.miracle_heal_buff)
 
-        # Self-cast on own turn immediately triggers 1st blessing and leaves 2!
+        # Self-cast on own turn immediately triggers 1st blessing and leaves 2; CD does NOT start yet!
         eng.perform_action(bishop.player_id, {"type": "skill_bishop", "target_seat": bishop.seat})
         self.assertEqual(bishop.bishop_blessing_turns, 2)
+        self.assertEqual(bishop.bishop_effect_target_seat, bishop.seat)
+        self.assertEqual(bishop.bishop_cooldown, 0)
+        with self.assertRaises(GameError):
+            eng.perform_action(bishop.player_id, {"type": "skill_bishop", "target_seat": killer.seat})
+
+        # Next 2 turns finish the blessing, and ONLY when blessing ends does 3-turn CD start!
+        eng._begin_turn(bishop.seat)
+        self.assertEqual(bishop.bishop_blessing_turns, 1)
+        self.assertEqual(bishop.bishop_cooldown, 0)
+        eng._begin_turn(bishop.seat)
+        self.assertEqual(bishop.bishop_blessing_turns, 0)
+        self.assertIsNone(bishop.bishop_effect_target_seat)
         self.assertEqual(bishop.bishop_cooldown, 3)
+        for rem in (2, 1, 0):
+            eng._begin_turn(bishop.seat)
+            self.assertEqual(bishop.bishop_cooldown, rem)
 
         # +1 damage boost boosts next attack damage & expires at turn end
+        eng.sub_phase = "action"
         bishop.bishop_damage_boost = 1
         killer.hp = 4
         bishop.hand = [{"id": "b_st", "type": "strike"}]

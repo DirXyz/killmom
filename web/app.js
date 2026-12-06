@@ -149,6 +149,7 @@ const state = {
   currentScreen: "connect",
   chatMessages: [],
   lastChatRenderCount: 0,
+  chatCollapsed: false,
   openEmojiMenu: false,
   openInteractSeat: null,
   lastGameOverShown: false,
@@ -1737,10 +1738,34 @@ $("chat-input")?.addEventListener("keydown", (e) => {
   }
 });
 
+function syncChatPanelCollapseUI() {
+  const panel = $("chat-panel");
+  const btn = $("btn-chat-collapse");
+  if (!panel || !btn) return;
+  panel.classList.toggle("collapsed", Boolean(state.chatCollapsed));
+  btn.textContent = state.chatCollapsed ? "展开" : "收起";
+  btn.setAttribute("aria-expanded", String(!state.chatCollapsed));
+}
+
+$("btn-chat-collapse")?.addEventListener("click", (event) => {
+  event.stopPropagation();
+  if (platformInfo.isAndroid) {
+    screens.game.classList.remove("mobile-chat-open");
+    $("btn-mobile-chat")?.setAttribute("aria-expanded", "false");
+    return;
+  }
+  state.chatCollapsed = !state.chatCollapsed;
+  syncChatPanelCollapseUI();
+});
+
 $("btn-mobile-chat").addEventListener("click", (event) => {
   const open = screens.game.classList.toggle("mobile-chat-open");
   event.currentTarget.setAttribute("aria-expanded", String(open));
-  if (open) $("chat-panel").scrollIntoView({ block: "nearest" });
+  if (open) {
+    state.chatCollapsed = false;
+    syncChatPanelCollapseUI();
+    $("chat-panel").scrollIntoView({ block: "nearest" });
+  }
 });
 
 document.addEventListener("click", () => {
@@ -2587,7 +2612,7 @@ function renderCsgoFeed(feedItems) {
   if (!feedEl) return;
 
   const scrollTop = feedEl.scrollTop;
-  const wasNearBottom = feedEl.scrollHeight - scrollTop - feedEl.clientHeight < 36;
+  const wasNearBottom = feedEl.scrollHeight - scrollTop - feedEl.clientHeight <= 14;
 
   if (!feedItems || feedItems.length === 0) {
     if (!feedEl.querySelector(".feed-empty-tip")) {
@@ -2620,9 +2645,9 @@ function renderCsgoFeed(feedItems) {
     state.lastFeedMaxId = latestId;
   }
 
-  if (wasNearBottom || (!platformInfo.isAndroid && newItems.length > 0)) {
+  if (wasNearBottom) {
     feedEl.scrollTop = feedEl.scrollHeight;
-  } else if (platformInfo.isAndroid) {
+  } else {
     feedEl.scrollTop = scrollTop;
   }
   state.lastFeedCount = feedItems.length;
@@ -3589,6 +3614,12 @@ function renderBottomHud(me) {
   } else if (!isEchoCopy && effRole === "vampire" && me.vampire_mark_target_seat) {
     skillBtn.textContent = `猩红注入中 (${Math.max(0, 8 - (me.vampire_mark_turns || 0))}轮)`;
     skillBtn.disabled = true;
+  } else if (!isEchoCopy && effRole === "ghost" && me.ghost_void_turns > 0) {
+    skillBtn.textContent = `遁入虚空生效中 (${me.ghost_void_turns}轮)`;
+    skillBtn.disabled = true;
+  } else if (!isEchoCopy && effRole === "bishop" && me.bishop_effect_active) {
+    skillBtn.textContent = `赐福生效中 (${me.bishop_effect_turns || 1}轮)`;
+    skillBtn.disabled = true;
   } else if (!isEchoCopy && (
     (me.role === "cowboy" && me.cowboy_recover_turns > 0) ||
     (me.role === "knight" && me.knight_recover_turns > 0) ||
@@ -3659,9 +3690,9 @@ function canClickRoleSkill(me, g) {
     if (me.role === "detective" && me.detective_skill_used) return false;
     if (me.role === "echo" && (me.echo_skill_used || me.echo_cooldown > 0)) return false;
     if (me.role === "vampire" && (me.vampire_skill_used || me.vampire_cooldown > 0 || me.vampire_mark_target_seat)) return false;
-    if (me.role === "ghost" && (me.ghost_skill_used || me.ghost_cooldown > 0)) return false;
+    if (me.role === "ghost" && (me.ghost_skill_used || me.ghost_cooldown > 0 || me.ghost_void_turns > 0)) return false;
     if (me.role === "succubus" && (me.succubus_skill_used || me.succubus_cooldown > 0)) return false;
-    if (me.role === "bishop" && (me.bishop_skill_used || me.bishop_cooldown > 0)) return false;
+    if (me.role === "bishop" && (me.bishop_skill_used || me.bishop_cooldown > 0 || me.bishop_effect_active)) return false;
     if (me.role === "emperor" && (me.emperor_skill_used || me.emperor_cooldown > 0)) return false;
     if (me.role === "thief" && (me.thief_skill_used || me.thief_cooldown > 0)) return false;
     if (me.role === "alchemist" && (me.alchemist_charges <= 0 || me.alchemist_used_this_turn)) return false;

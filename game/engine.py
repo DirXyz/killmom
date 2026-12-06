@@ -103,6 +103,8 @@ class PlayerState:
     bishop_cooldown: int = 0
     bishop_blessing_turns: int = 0
     bishop_damage_boost: int = 0
+    bishop_effect_target_seat: Optional[int] = None
+    bishop_blessing_source_seat: Optional[int] = None
     emperor_skill_used: bool = False
     emperor_cooldown: int = 0
     emperor_ward_target_seat: Optional[int] = None
@@ -644,6 +646,8 @@ class GameEngine:
                 tgt = self._player_by_seat(p.vampire_mark_target_seat)
                 if p.status != "alive" or tgt.status != "alive":
                     self._break_vampire_marks_for(tgt, reason="一方濒死或出局", start_cd=True)
+            if p.bishop_blessing_source_seat is not None and p.status != "alive":
+                self._finish_bishop_effect_for(p, reason="受祝福者濒死或出局")
             if p.emperor_ward_target_seat is not None and p.status != "alive":
                 p.emperor_ward_target_seat = None
                 p.emperor_ward_turns = 0
@@ -944,7 +948,13 @@ class GameEngine:
         target.poison_ticks_remaining = 0
         target.poison_revealed = False
         target.chaos_active = False
-        target.ghost_void_turns = 0
+        if target.ghost_void_turns > 0:
+            target.ghost_void_turns = 0
+            if target.role == "ghost":
+                self._consume_skill_use(
+                    target, "ghost_skill_used", "ghost_cooldown", self.settings.ghost_cooldown_turns
+                )
+        self._finish_bishop_effect_for(target, reason="目标出局")
         target.bishop_blessing_turns = 0
         target.bishop_damage_boost = 0
         target.emperor_ward_target_seat = None
@@ -1048,6 +1058,27 @@ class GameEngine:
             return 0
         vp.hp += amount
         return amount
+
+    def _finish_bishop_effect_for(self, target: PlayerState, reason: str = "") -> None:
+        src_seat = target.bishop_blessing_source_seat
+        target.bishop_blessing_turns = 0
+        target.bishop_blessing_source_seat = None
+        if src_seat is None:
+            return
+        caster = self._seat_to_player.get(src_seat)
+        if caster is None:
+            return
+        if caster.bishop_effect_target_seat == target.seat:
+            caster.bishop_effect_target_seat = None
+        if caster.role == "bishop":
+            self._consume_skill_use(
+                caster, "bishop_skill_used", "bishop_cooldown", self.settings.bishop_cooldown_turns
+            )
+            cd = self.settings.bishop_cooldown_turns
+            cd_note = f"，开始 {cd} 回合冷却" if cd > 0 else "，技能已耗尽"
+            self._add_log(
+                f"【赐福期满】{caster.seat}号【主教】对 {target.seat}号【{target.name}】的赐福结束（{reason or '已全部生效'}）{cd_note}！"
+            )
 
     def _trigger_bishop_blessing(self, target: PlayerState, effect_choice: Optional[str] = None) -> None:
         if target.status != "alive" or self.phase != "playing":
@@ -1580,7 +1611,18 @@ class GameEngine:
         if player.ghost_void_turns > 0:
             player.ghost_void_turns -= 1
             if player.ghost_void_turns == 0:
-                self._add_log(f"【虚空消散】{player.seat}号【{player.name}】的【遁入虚空】状态已结束，恢复可被选中状态。")
+                if player.role == "ghost":
+                    self._consume_skill_use(
+                        player, "ghost_skill_used", "ghost_cooldown", self.settings.ghost_cooldown_turns
+                    )
+                cd_note = (
+                    f"，开始 {self.settings.ghost_cooldown_turns} 回合冷却"
+                    if (player.role == "ghost" and self.settings.ghost_cooldown_turns > 0)
+                    else ("，技能已耗尽" if player.role == "ghost" else "")
+                )
+                self._add_log(
+                    f"【虚空消散】{player.seat}号【{player.name}】的【遁入虚空】状态已结束，恢复可被选中状态{cd_note}。"
+                )
         if player.succubus_cooldown > 0:
             player.succubus_cooldown -= 1
             if player.succubus_cooldown == 0 and player.role == "succubus":
@@ -1624,6 +1666,8 @@ class GameEngine:
         if player.status == "alive" and player.bishop_blessing_turns > 0:
             player.bishop_blessing_turns -= 1
             self._trigger_bishop_blessing(player)
+            if player.bishop_blessing_turns == 0 and player.bishop_blessing_source_seat is not None:
+                self._finish_bishop_effect_for(player, reason="3回合赐福全部生效")
 
         # Vampire mark tick on caster's turn start (triggers periodic drain on turns 1, 3, 5, 7; expires after turn 8 & starts CD)
         vampire_drain_queued = False
@@ -4504,15 +4548,16 @@ class GameEngine:
             raise GameError("只有【幽灵】可以发动遁入虚空。")
         self._can_use_active_skill(actor, allow_while_sealed=True)
         is_echo = self._is_copying_echo(actor, "ghost")
+        if not is_echo and actor.ghost_void_turns > 0:
+            raise GameError("当前正处于【遁入虚空】生效期间，结束后才会开始冷却。")
         if not is_echo and actor.ghost_skill_used:
             raise GameError("幽灵的【遁入虚空】整局限使用一次。")
         if not is_echo and actor.ghost_cooldown > 0:
             raise GameError(f"幽灵的【遁入虚空】冷却中（还需等待 {actor.ghost_cooldown} 个自己回合开始）。")
 
         self._mark_turn_acted(actor)
-        self._consume_echo_or_role_skill(
-            actor, "ghost", "ghost_skill_used", "ghost_cooldown", self.settings.ghost_cooldown_turns
-        )
+        if is_echo:
+            self._complete_echo_copy_use(actor)
         self._reveal_skill_user(actor)
 
         # Cleanse card debuffs, vampire mark, and all skill locks
@@ -4679,6 +4724,8 @@ class GameEngine:
             raise GameError("只有【主教】可以发动赐福。")
         self._can_use_active_skill(actor)
         is_echo = self._is_copying_echo(actor, "bishop")
+        if not is_echo and actor.bishop_effect_target_seat is not None:
+            raise GameError("当前【赐福】效果尚未结束，结束后才会开始冷却。")
         if not is_echo and actor.bishop_skill_used:
             raise GameError("主教的【赐福】整局限使用一次。")
         if not is_echo and actor.bishop_cooldown > 0:
@@ -4692,9 +4739,13 @@ class GameEngine:
             raise GameError("只能对存活玩家发动【赐福】。")
 
         self._mark_turn_acted(actor)
-        self._consume_echo_or_role_skill(
-            actor, "bishop", "bishop_skill_used", "bishop_cooldown", self.settings.bishop_cooldown_turns
-        )
+        if is_echo:
+            self._complete_echo_copy_use(actor)
+        else:
+            if target.bishop_blessing_source_seat is not None:
+                self._finish_bishop_effect_for(target, reason="被新赐福替换")
+            actor.bishop_effect_target_seat = target.seat
+            target.bishop_blessing_source_seat = actor.seat
         self._reveal_skill_user(actor)
 
         immediate_first = (target.seat == self.current_seat)
@@ -4966,6 +5017,12 @@ class GameEngine:
             "bishop_cooldown": p.bishop_cooldown if can_see_self_skill_state else 0,
             "bishop_blessing_turns": p.bishop_blessing_turns,
             "bishop_damage_boost": p.bishop_damage_boost if can_see_self_skill_state else 0,
+            "bishop_effect_active": bool(p.bishop_effect_target_seat is not None) if can_see_self_skill_state else False,
+            "bishop_effect_turns": (
+                self._seat_to_player[p.bishop_effect_target_seat].bishop_blessing_turns
+                if (can_see_self_skill_state and p.bishop_effect_target_seat in self._seat_to_player)
+                else 0
+            ),
             "emperor_skill_used": p.emperor_skill_used if can_see_self_skill_state else False,
             "emperor_cooldown": p.emperor_cooldown if can_see_self_skill_state else 0,
             "emperor_ward_target_seat": p.emperor_ward_target_seat,

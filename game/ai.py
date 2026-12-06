@@ -555,7 +555,7 @@ def find_pending_bot_action(
         if copy_cands and (cur.hp <= 2 or rng.random() < 0.55):
             return cur.player_id, {"type": "skill_echo", "target_seat": rng.choice(copy_cands).seat}
 
-    if eff_role == "ghost" and (is_echo_copy or (not cur.ghost_skill_used and cur.ghost_cooldown == 0)):
+    if eff_role == "ghost" and (is_echo_copy or (not cur.ghost_skill_used and cur.ghost_cooldown == 0 and cur.ghost_void_turns == 0)):
         has_debuff = (
             cur.anti_heal_turns > 0
             or cur.poison_revealed
@@ -611,7 +611,7 @@ def find_pending_bot_action(
             if len(non_mate_th[0].hand) >= 2 or rng.random() < 0.5:
                 return cur.player_id, {"type": "skill_thief", "target_seat": non_mate_th[0].seat}
 
-    if eff_role == "bishop" and (is_echo_copy or (not cur.bishop_skill_used and cur.bishop_cooldown == 0)):
+    if eff_role == "bishop" and (is_echo_copy or (not cur.bishop_skill_used and cur.bishop_cooldown == 0 and cur.bishop_effect_target_seat is None)):
         b_cands = _apply_knight_duel_filter(
             cur,
             [p for p in engine.players if p.status == "alive"],
