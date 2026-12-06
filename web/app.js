@@ -3,7 +3,6 @@ import {
   ROLE_META,
   VFXCanvas,
   getCardSvg,
-  getDeadeyeSvg,
   getFeedIconSvg,
   getRoleSvg,
   getTumbleweedSvg,
@@ -22,6 +21,7 @@ import {
   normalizeTargetAddr,
   platformInfo,
   probeRoom,
+  requestOfflineGame,
   saveMirrorPrefix,
   startUpdateDownload,
 } from "./platform.js";
@@ -57,6 +57,7 @@ const ACTIVE_ROLE_SKILLS = new Set([
 ]);
 let roleTapTimer;
 const seatEffectTimers = new Map();
+const seatCardImpacts = new Map();
 
 function showScreen(name) {
   const prevScreen = state.currentScreen;
@@ -69,6 +70,7 @@ function showScreen(name) {
     roleTapTimer = undefined;
     for (const timer of seatEffectTimers.values()) clearTimeout(timer);
     seatEffectTimers.clear();
+    seatCardImpacts.clear();
     $("gameover-banner-overlay")?.classList.add("hidden");
     if ($("mobile-game-info").open) $("mobile-game-info").close();
   }
@@ -101,6 +103,7 @@ function showToast(msg, isError = false) {
 
 const state = {
   transport: null,
+  offline: null,
   localWs: null,
   you: null,
   lobby: null,
@@ -575,6 +578,7 @@ async function bootstrapApp() {
     $("host-connect-box").classList.add("hidden");
     $("connect-grid").classList.add("android-single");
     $("mobile-game-feed").append($("center-stats"), $("csgo-feed"));
+    $("offline-setup").classList.toggle("hidden", !platformInfo.hasOfflineGame);
     $("join-box-desc").innerHTML =
       "手机端请蹭 <strong>PC 房主</strong> 开的局（推荐 PC 开“只开房当裁判”+ 樱花映射 TCP 隧道，贴上<strong>地址:端口</strong>就能丝滑直连）。";
   }
@@ -745,10 +749,66 @@ function sendWs(obj) {
 }
 
 function sendGameAction(action) {
+  if (state.offline) {
+    const session = state.offline;
+    if (session.actionPending) return;
+    session.actionPending = true;
+    clearTimeout(session.timer);
+    runOfflineCommand(session, { type: "game_action", action }).finally(() => {
+      session.actionPending = false;
+    });
+    return;
+  }
   sendWs({ type: "game_action", action });
 }
 
+async function runOfflineCommand(session, command) {
+  try {
+    const message = await requestOfflineGame(command);
+    if (state.offline !== session) return;
+    if (message && message.type !== "offline_retry") handleServerMessage(message);
+    if (command.type === "start" && message?.type !== "state") {
+      state.offline = null;
+      document.body.classList.remove("single-player");
+    } else if (message && (message.type !== "error" || command.type === "game_action") &&
+        state.game?.phase !== "game_over") {
+      clearTimeout(session.timer);
+      session.timer = setTimeout(() => runOfflineCommand(session, { type: "tick" }), 260);
+    }
+  } catch (error) {
+    if (state.offline !== session) return;
+    showToast(error.message || "单机对局无法继续。", true);
+    if (command.type === "start") {
+      state.offline = null;
+      document.body.classList.remove("single-player");
+    }
+  }
+}
+
+const offlineCount = $("offline-player-count");
+for (let count = 4; count <= 15; count++) {
+  offlineCount.add(new Option(`${count} 人（你 + ${count - 1} AI）`, String(count), count === 6, count === 6));
+}
+
+$("offline-setup").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  if (!platformInfo.hasOfflineGame || state.offline || state.transport) return;
+  const nickname = validateNickname($("input-nickname").value);
+  const start = $("btn-start-offline");
+  start.disabled = true;
+  start.textContent = "正在开局…";
+  state.offline = { timer: null, actionPending: false };
+  state.chatMessages = [];
+  document.body.classList.add("single-player");
+  await runOfflineCommand(state.offline, {
+    type: "start", name: nickname.ok ? nickname.clean : "玩家", count: Number(offlineCount.value),
+  });
+  start.disabled = false;
+  start.textContent = "开始单机";
+});
+
 function connectToRoom(rawAddr, nickname, { asSpectator = false, spectatorHost = false } = {}) {
+  if (state.offline) return;
   if (state.transport) {
     state.transport.close();
     state.transport = null;
@@ -1249,7 +1309,7 @@ function processNewEvents(events) {
       triggerSeatJuice(evt.seat, "hit-flash");
       sound.playEvent("card_slash");
       spawnSeatDeathSlash(evt.seat);
-      if (!isSpectator && evt.seat === g?.my_seat) {
+      if (!isSpectator && evt.seat === g?.my_seat && !seatCardImpacts.has(evt.seat)) {
         triggerSelfDeathOverlay();
       }
     } else if (evt.type === "skill_guard") {
@@ -1291,7 +1351,7 @@ function processNewEvents(events) {
       triggerCameraPunch(true);
       triggerSeatJuice(evt.source_seat, "juice-bounce");
       triggerSeatJuice(evt.target_seat, "hit-flash");
-      spawnSkillAccent(evt.target_seat, "assassin", "命中");
+      spawnCardImpact(evt.target_seat, "assassin", "命中");
       showCutIn(getRoleSvg("assassin"), "刺客 · 精准刺杀命中", `${seatName(evt.source_seat)} 猜中 ${seatName(evt.target_seat)} 身份！`, "#ff2e4c");
     } else if (evt.type === "skill_assassin_miss") {
       triggerSeatJuice(evt.source_seat, "juice-bounce");
@@ -1311,7 +1371,7 @@ function processNewEvents(events) {
       triggerCameraPunch(true);
       triggerSeatJuice(evt.source_seat, "juice-bounce");
       triggerSeatJuice(evt.target_seat, "hit-flash");
-      spawnSkillAccent(evt.target_seat, "reaper", evt.outcome === "dying" ? "亡灵濒死" : "出局");
+      spawnCardImpact(evt.target_seat, "reaper", evt.outcome === "dying" ? "亡灵濒死" : "出局");
       showCutIn(getRoleSvg("reaper"), "死神 · 灵魂收割", `${seatName(evt.source_seat)} → ${seatName(evt.target_seat)}`, "#a855f7");
     } else if (evt.type === "bounty_contract" && !isSpectator && evt.seat === g.my_seat) {
       showCutIn(getRoleSvg("bounty"), "赏金猎人 · 契约生效", `已加入${g.players.find((p) => p.seat === evt.seat)?.faction_name || ""}`, "#ca8a04");
@@ -1466,6 +1526,28 @@ function spawnSkillAccent(seat, key, label = "") {
     seatEffectTimers.delete(seat);
     document.querySelector(`[data-seat-pod="${seat}"]`)?.classList.remove("role-effect-active");
   }, key === "cowboy" ? 380 : 1300));
+}
+
+function cardImpactMarkup(seat) {
+  const effect = seatCardImpacts.get(seat);
+  return effect ? `<span class="role-card-impact role-card-impact-${effect.key}">
+    <img src="/static/assets/roles/${effect.key}-hit.jpg" alt="" />
+    <strong>${esc(effect.label)}</strong>
+  </span>` : "";
+}
+
+function spawnCardImpact(seat, key, label) {
+  const effect = { key, label };
+  seatCardImpacts.set(seat, effect);
+  const selector = `[data-seat-pod="${seat}"]`;
+  const pod = document.querySelector(selector);
+  pod?.querySelector(".role-card-impact")?.remove();
+  pod?.insertAdjacentHTML("afterbegin", cardImpactMarkup(seat));
+  setTimeout(() => {
+    if (seatCardImpacts.get(seat) !== effect) return;
+    seatCardImpacts.delete(seat);
+    document.querySelector(selector)?.querySelector(".role-card-impact")?.remove();
+  }, 1050);
 }
 
 function flySkillEffect(fromSeat, to, key, label, delay = 0) {
@@ -2080,6 +2162,21 @@ $("btn-game-leave").addEventListener("click", () => {
 });
 
 async function leaveRoom() {
+  if (state.offline) {
+    clearTimeout(state.offline.timer);
+    state.offline = null;
+    document.body.classList.remove("single-player");
+    state.targetMode = null;
+    state.guardTargetSeat = null;
+    state.crossbowState = null;
+    state.assassinTargetSeat = null;
+    state.loyalistConfirmOpen = false;
+    state.imperialEdictCardId = null;
+    state.hoveredCardType = null;
+    state.discardSelected.clear();
+    $("vfx-dom-layer").replaceChildren();
+    requestOfflineGame({ type: "close" }).catch(() => {});
+  }
   if (state.transport) {
     const t = state.transport;
     state.transport = null;
@@ -2587,7 +2684,7 @@ function renderGame() {
     ? "PC 旁观房主托管中"
     : "旁观观战中";
   if ($("btn-game-leave")) {
-    $("btn-game-leave").textContent = state.you?.is_host ? "返回大厅" : "离开房间";
+    $("btn-game-leave").textContent = state.offline ? "退出单机" : state.you?.is_host ? "返回大厅" : "离开房间";
   }
 
   $("pile-info").textContent = `牌堆: ${g.draw_pile_count} | 弃牌: ${g.discard_pile_count}`;
@@ -2743,10 +2840,12 @@ function renderGame() {
     const tumbleweedHtml = p.cowboy_target_seat
       ? `<div class="cowboy-tumbleweed" title="午时已到蓄力中">${getTumbleweedSvg()}</div>`
       : "";
-    const deadeyeHtml = p.locked_by_cowboy_seat
+    const cowboyDamage = p.locked_by_cowboy_seat ? Math.max(1, Math.min(p.locked_by_cowboy_charge, p.hp)) : 0;
+    const deadeyeHtml = cowboyDamage
       ? `<div class="deadeye-overlay">
-           <span class="deadeye-dmg-pill">午时锁定 ${p.locked_by_cowboy_charge}/${p.hp}</span>
-           ${getDeadeyeSvg(p.locked_by_cowboy_charge, p.hp)}
+           <img class="deadeye-card-art" src="/static/assets/roles/cowboy-lock.jpg" alt="" />
+           <span class="deadeye-dmg-pill">伤害 ${cowboyDamage} 滴</span>
+           <span class="deadeye-gauge" aria-hidden="true">${"<i></i>".repeat(cowboyDamage)}</span>
          </div>`
       : "";
 
@@ -2757,9 +2856,9 @@ function renderGame() {
     const micIconHtml = `<span class="seat-mic-icon" title="语音开麦中"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M11 5L6 9H2v6h4l5 4V5z" fill="currentColor" stroke="#1e2540" stroke-width="1.8" stroke-linejoin="round"/><path d="M15.5 8.5a5 5 0 0 1 0 7M18.5 6a8.5 8.5 0 0 1 0 12" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg></span>`;
 
     let sideControlHtml = "";
-    if (!isSpectator && isSelfSeat) {
+    if (!state.offline && !isSpectator && isSelfSeat) {
       if (!platformInfo.isAndroid) sideControlHtml = emojiControlHtml();
-    } else if (!isSpectator && !isSelfSeat) {
+    } else if (!state.offline && !isSpectator && !isSelfSeat) {
       const interactItems = INTERACT_OPTIONS.map(
         (it) =>
           `<button type="button" class="interact-choice-btn" data-send-interact="${it.id}" data-interact-seat="${p.seat}" title="${it.label}">${it.glyph}<span>${it.label}</span></button>`
@@ -2778,7 +2877,8 @@ function renderGame() {
 
     pod.innerHTML = `
       ${roleCardArt(p)}
-      ${p.sealed_active || p.sealed_pending ? `<span class="seat-chain-art ${p.sealed_pending ? "pending" : ""}" aria-hidden="true">${skillArt("lord")}</span>` : ""}
+      ${p.sealed_active ? '<span class="seat-chain-art" aria-hidden="true"><img src="/static/assets/roles/lord-seal.jpg" alt="" /></span>' : ""}
+      ${cardImpactMarkup(p.seat)}
       ${p.undead_immortal ? `<span class="seat-undead-fire" aria-hidden="true">${skillArt("undead")}</span>` : ""}
       ${sideControlHtml}
       ${deadeyeHtml}
@@ -2961,7 +3061,7 @@ function renderBottomHud(me) {
         <div class="my-role-title" style="color:${meta.color || "#1e2540"};">${meta.name || "未知"}${factionBadge(me, meta)}</div>
         <div style="font-size:12px;font-weight:800;color:#5a678a;">${me.seat}号位</div>
       </div>
-      ${platformInfo.isAndroid ? emojiControlHtml() : ""}
+      ${platformInfo.isAndroid && !state.offline ? emojiControlHtml() : ""}
     </div>
     ${bountyLineHtml}
     ${platformInfo.isAndroid ? "" : `<div class="my-role-desc">${esc(meta.desc || "")}</div>`}
@@ -3358,7 +3458,9 @@ function renderGameOverCenterBar(g) {
     return;
   }
   bar.classList.remove("hidden");
-  const actionHtml = state.you?.is_host
+  const actionHtml = state.offline
+    ? `<button id="btn-offline-restart" class="btn btn-sm btn-gold">返回单机设置</button>`
+    : state.you?.is_host
     ? `<button id="btn-center-restart" class="btn btn-sm btn-gold">返回大厅再来一局</button>`
     : `<span style="color:#422006;font-weight:800;font-size:11px;">等待房主返回大厅…</span>`;
   bar.innerHTML = `
@@ -3371,6 +3473,7 @@ function renderGameOverCenterBar(g) {
   if (state.you?.is_host) {
     $("btn-center-restart").onclick = () => sendWs({ type: "restart_lobby" });
   }
+  if (state.offline) $("btn-offline-restart").onclick = leaveRoom;
 
   if (!state.lastGameOverShown) {
     state.lastGameOverShown = true;
@@ -3386,6 +3489,9 @@ function renderGameOverCenterBar(g) {
     if (overlay) {
       overlay.classList.remove("hidden", "victory", "defeat");
       overlay.classList.add(isVictory ? "victory" : "defeat");
+      overlay.classList.toggle("after-card-impact", g.events?.some((evt) =>
+        evt.id > state.lastEventId && ["skill_reaper", "skill_assassin_hit"].includes(evt.type)
+      ));
       overlay.innerHTML = `
         <div class="gameover-banner-card">
           <div class="gameover-banner-title">${isVictory ? "Victory!" : "Game Over"}</div>

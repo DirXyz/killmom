@@ -12,13 +12,19 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.webkit.WebViewAssetLoader
+import com.chaquo.python.PyObject
+import com.chaquo.python.Python
+import com.chaquo.python.android.AndroidPlatform
 import org.json.JSONObject
+import java.util.concurrent.Executors
 
 class MainActivity : AppCompatActivity() {
 
     private lateinit var webView: WebView
     private lateinit var tcpBridge: KmTcpBridge
     private lateinit var apkUpdater: ApkUpdater
+    private val offlineExecutor = Executors.newSingleThreadExecutor()
+    private var offlineGame: PyObject? = null
     private var pendingPermissionReq: PermissionRequest? = null
 
     private val audioPermLauncher = registerForActivityResult(
@@ -106,6 +112,32 @@ class MainActivity : AppCompatActivity() {
         @JavascriptInterface
         fun tcpProbe(reqId: String, host: String, port: Int) {
             tcpBridge.probe(reqId, host, port)
+        }
+
+        @JavascriptInterface
+        fun offlineRequest(requestId: Int, payload: String) {
+            offlineExecutor.execute {
+                val response = try {
+                    val game = offlineGame ?: run {
+                        synchronized(Python::class.java) {
+                            if (!Python.isStarted()) Python.start(AndroidPlatform(applicationContext))
+                        }
+                        Python.getInstance().getModule("game.offline").callAttr("OfflineGame").also { offlineGame = it }
+                    }
+                    game.callAttr("request", payload).toString()
+                } catch (error: Exception) {
+                    android.util.Log.e("KillMom", "Offline request failed", error)
+                    """{"type":"error","message":"单机对局无法处理，请退出后重试。"}"""
+                }
+                runOnUiThread {
+                    if (!isDestroyed) {
+                        webView.evaluateJavascript(
+                            "window.__kmOnOfflineResult?.($requestId, ${JSONObject.quote(response)})",
+                            null,
+                        )
+                    }
+                }
+            }
         }
 
         @JavascriptInterface
@@ -213,6 +245,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        offlineExecutor.shutdownNow()
         tcpBridge.destroy()
         apkUpdater.destroy()
         webView.destroy()

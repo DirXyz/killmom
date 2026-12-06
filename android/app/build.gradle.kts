@@ -3,6 +3,7 @@ import java.io.File
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
+    id("com.chaquo.python")
 }
 
 android {
@@ -15,6 +16,9 @@ android {
         targetSdk = 34
         versionCode = 7
         versionName = "1.3.1"
+        ndk {
+            abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86", "x86_64")
+        }
 
         buildConfigField("int", "PROTOCOL_VERSION", "2")
         buildConfigField("String", "GITHUB_REPO", "\"DirXyz/killmom\"")
@@ -63,6 +67,27 @@ android {
     buildFeatures {
         buildConfig = true
     }
+}
+
+val syncOfflineRules by tasks.registering(Sync::class) {
+    from(rootProject.file("../game")) {
+        include("*.py")
+        into("game")
+    }
+    into(layout.buildDirectory.dir("generated/offline-python"))
+}
+
+chaquopy {
+    defaultConfig {
+        version = "3.11"
+    }
+    sourceSets.getByName("main") {
+        srcDir(layout.buildDirectory.dir("generated/offline-python"))
+    }
+}
+
+tasks.matching { it.name.startsWith("merge") && it.name.endsWith("PythonSources") }.configureEach {
+    dependsOn(syncOfflineRules)
 }
 
 dependencies {

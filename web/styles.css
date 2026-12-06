@@ -2870,6 +2870,12 @@ body:not(.platform-android) .android-only {
     max(16px, env(safe-area-inset-bottom)) max(10px, env(safe-area-inset-left));
 }
 
+.platform-android #offline-setup { margin-bottom: 12px; }
+.platform-android .offline-hint { color: var(--ink-muted); font-size: 12px; }
+.single-player #btn-mobile-chat,
+.single-player #btn-touch-ptt,
+.single-player #chat-panel { display: none !important; }
+
 .platform-android #screen-connect,
 .platform-android #screen-lobby {
   justify-content: flex-start;

@@ -7,6 +7,7 @@ const native = typeof window !== "undefined" ? window.KillMomNative || null : nu
 
 export const platformInfo = {
   isAndroid: Boolean(native),
+  hasOfflineGame: typeof native?.offlineRequest === "function",
   platform: native ? "android" : "pc",
   appVersion: CLIENT_APP_VERSION,
   protocolVersion: CLIENT_PROTOCOL_VERSION,
@@ -15,6 +16,41 @@ export const platformInfo = {
   frozen: false,
   repo: "DirXyz/killmom",
 };
+
+let offlineRequestId = 0;
+const offlineRequests = new Map();
+
+if (platformInfo.hasOfflineGame) {
+  window.__kmOnOfflineResult = (id, response) => {
+    offlineRequests.get(id)?.(response);
+  };
+}
+
+export function requestOfflineGame(command) {
+  return new Promise((resolve, reject) => {
+    const id = ++offlineRequestId;
+    const timeout = setTimeout(() => {
+      offlineRequests.delete(id);
+      reject(new Error("单机引擎响应超时。"));
+    }, 30000);
+    offlineRequests.set(id, (response) => {
+      clearTimeout(timeout);
+      offlineRequests.delete(id);
+      try {
+        resolve(JSON.parse(response));
+      } catch (error) {
+        reject(error);
+      }
+    });
+    try {
+      native.offlineRequest(id, JSON.stringify(command));
+    } catch (error) {
+      clearTimeout(timeout);
+      offlineRequests.delete(id);
+      reject(error);
+    }
+  });
+}
 
 function uint8ToBase64(bytes) {
   let binary = "";

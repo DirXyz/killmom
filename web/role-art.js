@@ -19,6 +19,7 @@ const frames = {
   demon: "1286 1432 446 270",
   trickster: "1853 1364 413 326",
 };
+const cardPhotos = { undead: "full", assassin: "full", trickster: "side", killer: "side" };
 
 const scope = '<circle cx="39" cy="39" r="24" fill="none"/><path d="M39 7v22m0 20v22M7 39h22m20 0h22M39 35v8m-4-4h8" fill="none"/>';
 const pistols = '<path d="M8 26h47l7 7v9H40l-8 23H19l6-23H8z"/><path d="M24 42h16l-2 9H26m14-18h15" fill="none"/><path d="M55 52h18l-3 6h-9l-4 11h-6z"/>';
@@ -46,6 +47,11 @@ export function skillArt(key) {
 
 export function roleCardArt(player) {
   if (!player.role) return "";
+  if (Object.hasOwn(cardPhotos, player.role)) {
+    return `<span class="role-card-art role-card-photo role-card-photo-${cardPhotos[player.role]}" aria-hidden="true">
+      <img src="/static/assets/roles/${player.role}-card.jpg" alt="" />
+    </span>`;
+  }
   if (player.role === "bounty" && player.bounty_rogue) {
     return '<span class="role-card-art role-card-wanted" aria-hidden="true">赏金令</span>';
   }
@@ -76,12 +82,6 @@ export function roleCardArt(player) {
         <rect x="27" y="45" width="26" height="22" rx="4" fill="#9f2450" stroke="#531a37" stroke-width="3"/>
         <path d="M40 51V60" stroke="#fff3c4" stroke-width="4" stroke-linecap="round"/>
       </svg>`;
-      break;
-    case "assassin":
-      art = skillArt("assassin");
-      break;
-    case "trickster":
-      art = skillArt("trickster");
       break;
     default:
       art = getRoleSvg(player.role);

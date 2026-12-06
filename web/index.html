@@ -40,6 +40,16 @@
         <input id="input-nickname" type="text" maxlength="16" placeholder="起个响亮的外号（2~16字，必填）" value="" autocomplete="off" />
       </div>
 
+      <form id="offline-setup" class="connect-box android-only hidden">
+        <h2>单机对局</h2>
+        <div class="field-group">
+          <label for="offline-player-count">对局人数</label>
+          <select id="offline-player-count"></select>
+        </div>
+        <p class="offline-hint">空位由 AI 自动补齐，无需联网。</p>
+        <button id="btn-start-offline" type="submit" class="btn btn-gold">开始单机</button>
+      </form>
+
       <div class="connect-grid" id="connect-grid">
         <div class="connect-box" id="host-connect-box">
           <h2>
