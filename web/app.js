@@ -1468,7 +1468,7 @@ function processNewEvents(events) {
       if (evt.healed > 0) spawnFloatText(evt.source_seat, `+${evt.healed}♥`, "#2ed573");
     } else if (evt.type === "skill_ghost") {
       triggerSeatJuice(evt.seat, "juice-bounce");
-      showCutIn(getRoleSvg("ghost"), "幽灵 · 遁入虚空", `${seatName(evt.seat)} 全解控进入虚空 4 回合`, "#0284c7");
+      showCutIn(getRoleSvg("ghost"), "幽灵 · 遁入虚空", `${seatName(evt.seat)} 全解控进入虚空 ${evt.turns || 2} 回合`, "#0284c7");
     } else if (evt.type === "skill_succubus") {
       triggerSeatJuice(evt.source_seat, "juice-bounce");
       triggerSeatJuice(evt.target_seat, "juice-bounce");
@@ -1492,7 +1492,7 @@ function processNewEvents(events) {
       spawnFloatText(evt.target_seat, bMap[evt.effect] || "圣光赐福 ✨", "#d97706");
     } else if (evt.type === "skill_emperor") {
       triggerSeatJuice(evt.source_seat, "juice-bounce");
-      showCutIn(getRoleSvg("emperor"), "皇帝 · 御驾亲征", `${seatName(evt.source_seat)} 4回合免疫 ${seatName(evt.target_seat)} 的攻势`, "#b45309");
+      showCutIn(getRoleSvg("emperor"), "皇帝 · 御驾亲征", `${seatName(evt.source_seat)} ${evt.turns || 3}回合免疫 ${seatName(evt.target_seat)} 的攻势`, "#b45309");
     } else if (evt.type === "skill_thief") {
       triggerSeatJuice(evt.source_seat, "juice-bounce");
       triggerSeatJuice(evt.target_seat, "hit-flash");
@@ -2427,12 +2427,12 @@ function isSeatTargetable(p) {
   }
   if (kind === "card_peach_any") {
     const canEchoUndeadSelfSave = Boolean(
-      isImmortalUndeadDying && me?.role === "echo" && p.seat === g.my_seat && p.status === "dying" && p.anti_heal_turns === 0
+      isImmortalUndeadDying && me?.role === "echo" && p.seat === g.my_seat && p.status === "dying"
     );
     if (canEchoUndeadSelfSave) return true;
     if (isImmortalUndeadDying && p.seat === g.my_seat) return false;
     return (
-      (p.status === "dying" && p.anti_heal_turns === 0) ||
+      p.status === "dying" ||
       (p.status === "alive" && p.hp < p.max_hp && (p.anti_heal_turns === 0 || p.poison_visible))
     );
   }
@@ -2446,7 +2446,7 @@ function isSeatTargetable(p) {
     if (isImmortalUndeadDying && p.seat === g.my_seat) return false;
     return (
       p.status === "alive" ||
-      (p.seat !== g.my_seat && p.status === "dying" && Boolean(p.miracle_heal_buff) && p.anti_heal_turns === 0)
+      (p.seat !== g.my_seat && p.status === "dying" && Boolean(p.miracle_heal_buff))
     );
   }
   if (kind === "card_steal" || kind === "card_dismantle") {
@@ -2459,7 +2459,7 @@ function isSeatTargetable(p) {
     return p.status === "alive" || p.status === "dying";
   }
   if (kind === "skill_doctor") {
-    return p.seat !== g.my_seat && (p.status === "dead" || p.status === "dying") && p.anti_heal_turns === 0;
+    return p.seat !== g.my_seat && (p.status === "dead" || p.status === "dying");
   }
   if (kind === "skill_guard_target") {
     return p.seat !== g.my_seat && p.status === "alive" && p.anti_heal_turns === 0;
@@ -2825,12 +2825,12 @@ function isCardUsable(card, me, g, isMyAction, isMyDiscard) {
     if (card.type === "peach") {
       return g.players.some((p) => {
         if (p.seat === me.seat) {
-          return me.role === "echo" && me.anti_heal_turns === 0;
+          return me.role === "echo";
         }
         if (p.ghost_void_turns > 0) return false;
         if (me.dueling_knight_seat && p.seat !== me.dueling_knight_seat) return false;
         return (
-          (p.status === "dying" && p.anti_heal_turns === 0) ||
+          p.status === "dying" ||
           (p.status === "alive" && p.hp < p.max_hp && (p.anti_heal_turns === 0 || p.poison_visible))
         );
       });
@@ -2839,7 +2839,7 @@ function isCardUsable(card, me, g, isMyAction, isMyDiscard) {
       return g.players.some((p) => {
         if (p.seat === me.seat || p.ghost_void_turns > 0) return false;
         if (me.dueling_knight_seat && p.seat !== me.dueling_knight_seat) return false;
-        return p.status === "alive" || (p.status === "dying" && Boolean(p.miracle_heal_buff) && p.anti_heal_turns === 0);
+        return p.status === "alive" || (p.status === "dying" && Boolean(p.miracle_heal_buff));
       });
     }
     return false;
@@ -2855,7 +2855,7 @@ function isCardUsable(card, me, g, isMyAction, isMyDiscard) {
       }
       return (
         p.status === "alive" ||
-        (p.seat !== me.seat && p.status === "dying" && Boolean(p.miracle_heal_buff) && p.anti_heal_turns === 0)
+        (p.seat !== me.seat && p.status === "dying" && Boolean(p.miracle_heal_buff))
       );
     });
   }
@@ -2894,7 +2894,7 @@ function isCardUsable(card, me, g, isMyAction, isMyDiscard) {
         return false;
       }
       return (
-        (p.status === "dying" && p.anti_heal_turns === 0) ||
+        p.status === "dying" ||
         (p.status === "alive" && p.hp < p.max_hp && (p.anti_heal_turns === 0 || p.poison_visible))
       );
     });
@@ -3620,6 +3620,9 @@ function renderBottomHud(me) {
   } else if (!isEchoCopy && effRole === "bishop" && me.bishop_effect_active) {
     skillBtn.textContent = `赐福生效中 (${me.bishop_effect_turns || 1}轮)`;
     skillBtn.disabled = true;
+  } else if (!isEchoCopy && effRole === "emperor" && me.emperor_effect_active) {
+    skillBtn.textContent = `御驾亲征生效中 (${me.emperor_ward_turns || 1}轮)`;
+    skillBtn.disabled = true;
   } else if (!isEchoCopy && (
     (me.role === "cowboy" && me.cowboy_recover_turns > 0) ||
     (me.role === "knight" && me.knight_recover_turns > 0) ||
@@ -3693,7 +3696,7 @@ function canClickRoleSkill(me, g) {
     if (me.role === "ghost" && (me.ghost_skill_used || me.ghost_cooldown > 0 || me.ghost_void_turns > 0)) return false;
     if (me.role === "succubus" && (me.succubus_skill_used || me.succubus_cooldown > 0)) return false;
     if (me.role === "bishop" && (me.bishop_skill_used || me.bishop_cooldown > 0 || me.bishop_effect_active)) return false;
-    if (me.role === "emperor" && (me.emperor_skill_used || me.emperor_cooldown > 0)) return false;
+    if (me.role === "emperor" && (me.emperor_skill_used || me.emperor_cooldown > 0 || me.emperor_effect_active)) return false;
     if (me.role === "thief" && (me.thief_skill_used || me.thief_cooldown > 0)) return false;
     if (me.role === "alchemist" && (me.alchemist_charges <= 0 || me.alchemist_used_this_turn)) return false;
   }
@@ -3790,7 +3793,7 @@ function onCardClick(card, isMyDiscard) {
         return false;
       }
       return (
-        (p.status === "dying" && p.anti_heal_turns === 0) ||
+        p.status === "dying" ||
         (p.status === "alive" && p.hp < p.max_hp && (p.anti_heal_turns === 0 || p.poison_visible))
       );
     });

@@ -649,8 +649,7 @@ class GameEngine:
             if p.bishop_blessing_source_seat is not None and p.status != "alive":
                 self._finish_bishop_effect_for(p, reason="受祝福者濒死或出局")
             if p.emperor_ward_target_seat is not None and p.status != "alive":
-                p.emperor_ward_target_seat = None
-                p.emperor_ward_turns = 0
+                self._finish_emperor_ward(p, reason="皇帝濒死或出局")
 
     def _same_faction_excl_bounty(self, a: PlayerState, b: PlayerState) -> bool:
         if a.seat == b.seat:
@@ -957,8 +956,11 @@ class GameEngine:
         self._finish_bishop_effect_for(target, reason="目标出局")
         target.bishop_blessing_turns = 0
         target.bishop_damage_boost = 0
-        target.emperor_ward_target_seat = None
-        target.emperor_ward_turns = 0
+        if target.emperor_ward_turns > 0:
+            self._finish_emperor_ward(target, reason="皇帝出局")
+        for ep in self.players:
+            if ep.emperor_ward_target_seat == target.seat and ep.emperor_ward_turns > 0:
+                self._finish_emperor_ward(ep, reason="目标出局")
         self._break_vampire_marks_for(target, reason="玩家出局", start_cd=True)
         self._clear_broken_duels_and_locks()
 
@@ -1058,6 +1060,22 @@ class GameEngine:
             return 0
         vp.hp += amount
         return amount
+
+    def _finish_emperor_ward(self, emperor: PlayerState, reason: str = "") -> None:
+        old_target = emperor.emperor_ward_target_seat
+        emperor.emperor_ward_target_seat = None
+        emperor.emperor_ward_turns = 0
+        if emperor.role == "emperor":
+            self._consume_skill_use(
+                emperor, "emperor_skill_used", "emperor_cooldown", self.settings.emperor_cooldown_turns
+            )
+            cd = self.settings.emperor_cooldown_turns
+            cd_note = f"，开始 {cd} 回合冷却" if cd > 0 else "，技能已耗尽"
+        else:
+            cd_note = ""
+        self._add_log(
+            f"【御驾期满】{emperor.seat}号【{emperor.name}】对 {old_target}号 的【御驾亲征】效果结束（{reason or '已到期'}）{cd_note}！"
+        )
 
     def _finish_bishop_effect_for(self, target: PlayerState, reason: str = "") -> None:
         src_seat = target.bishop_blessing_source_seat
@@ -1170,7 +1188,7 @@ class GameEngine:
 
         if target.hp <= 0:
             can_save_cards = any(c["type"] in ("peach", "wine") for c in target.hand)
-            if allow_self_save and can_save_cards and not target.sealed_active and target.anti_heal_turns == 0:
+            if allow_self_save and can_save_cards and not target.sealed_active:
                 self.active_prompt = {
                     "type": "self_save",
                     "target_seat": target.seat,
@@ -1181,8 +1199,6 @@ class GameEngine:
             else:
                 if allow_self_save and target.sealed_active and can_save_cards:
                     self._add_log(f"{target.seat}号【{target.name}】处于【领主】领域压制中，无法打出牌自救！")
-                elif allow_self_save and target.anti_heal_turns > 0 and can_save_cards:
-                    self._add_log(f"{target.seat}号【{target.name}】处于【禁疗】状态，无法自救！")
                 self._handle_zero_hp(target, force_instant_dead=force_instant_dead)
         else:
             self._check_bounty_rogue(target)
@@ -1652,11 +1668,7 @@ class GameEngine:
         if player.emperor_ward_turns > 0:
             player.emperor_ward_turns -= 1
             if player.emperor_ward_turns == 0:
-                old_target = player.emperor_ward_target_seat
-                player.emperor_ward_target_seat = None
-                self._add_log(
-                    f"【御驾期满】{player.seat}号【{player.name}】对 {old_target}号 的【御驾亲征】4回合效果已结束。"
-                )
+                self._finish_emperor_ward(player, reason="3回合效果结束")
         if player.thief_cooldown > 0:
             player.thief_cooldown -= 1
             if player.thief_cooldown == 0 and player.role == "thief":
@@ -2353,9 +2365,6 @@ class GameEngine:
             ):
                 self._add_log(f"{chaos_prefix}{actor.seat}号【{actor.name}】处于亡灵不灭濒死阶段，不能对自己使用【桃】自救！")
                 return
-            if target.anti_heal_turns > 0:
-                self._add_log(f"{target.seat}号【{target.name}】处于【禁疗】状态，本次【桃】未能生效！")
-                return
             self._revive_target(target, is_peach_card=True)
             self._add_log(
                 f"{chaos_prefix}{actor.seat}号【{actor.name}】使用【桃】复活了 {target.seat}号【{target.name}】（恢复至 {target.hp}/{target.max_hp} 血）！"
@@ -2467,8 +2476,6 @@ class GameEngine:
         self._assert_can_target_by_card(actor, intended)
         if intended.status != "dying":
             raise GameError("只能对处于濒死状态的玩家使用【桃】复活。")
-        if intended.anti_heal_turns > 0:
-            raise GameError("目标处于【禁疗】状态，当前无法对其使用【桃】复活。")
 
         card = self._pop_card(actor, str(action.get("card_id", "")), "peach")
         self._discard_card(card)
@@ -2922,7 +2929,6 @@ class GameEngine:
             intended.status == "dying"
             and intended.seat != actor.seat
             and intended.miracle_heal_buff
-            and intended.anti_heal_turns == 0
         )
         if intended.status != "alive" and not can_revive_dying:
             raise GameError("【净化】只能对存活玩家，或身上带有【妙手回春】的其他濒死玩家使用。")
@@ -2934,7 +2940,7 @@ class GameEngine:
         target, shifted = self._resolve_chaos_target(actor, target_seat, allow_dying=True)
         chaos_prefix = "[混乱] " if shifted else ""
         if target.status == "dying":
-            if target.seat != actor.seat and target.miracle_heal_buff and target.anti_heal_turns == 0:
+            if target.seat != actor.seat and target.miracle_heal_buff:
                 target.miracle_heal_buff = False
                 self._revive_target(target, is_peach_card=False, fixed_hp=1)
                 target.anti_heal_turns = 0
@@ -3527,8 +3533,6 @@ class GameEngine:
         if use_peach:
             if actor.sealed_active:
                 raise GameError("处于【领主】领域压制状态，无法自救！")
-            if actor.anti_heal_turns > 0:
-                raise GameError("处于【禁疗】状态，无法自救！")
             req_id = action.get("card_id")
             req_type = action.get("card_type")
             if req_id:
@@ -4077,8 +4081,6 @@ class GameEngine:
         self._assert_can_target_by_skill(actor, target)
         if target.status not in ("dead", "dying"):
             raise GameError("只能复活已出局或濒死的玩家。")
-        if target.anti_heal_turns > 0:
-            raise GameError("目标处于【禁疗】状态，当前无法对其发动【起死回生】。")
 
         self._mark_turn_acted(actor)
         if not is_echo:
@@ -4569,19 +4571,19 @@ class GameEngine:
         self._break_vampire_marks_for(actor, reason="遁入虚空净化", start_cd=True)
         self._unlock_locks_on_target(actor, reason_label="虚空", use_initiator_cd=True)
 
-        actor.ghost_void_turns = 4
+        actor.ghost_void_turns = 2
         self._add_log(
-            f"【遁入虚空】{actor.seat}号【{actor.name}】（{ROLES[actor.role]['name']}）解除全部负面状态与锁定，进入虚空 4 回合（全免疫且不可造成伤害）！"
+            f"【遁入虚空】{actor.seat}号【{actor.name}】（{ROLES[actor.role]['name']}）解除全部负面状态与锁定，进入虚空 2 回合（全免疫且不可造成伤害）！"
         )
         self._add_feed(
             kind="skill_ghost",
             icon="ghost",
-            badge="遁入虚空 4回合",
+            badge="遁入虚空 2回合",
             actor=actor,
             target_text="全解控·不可选中",
             accent="blue",
         )
-        self._emit_event("skill_ghost", {"seat": actor.seat, "turns": 4})
+        self._emit_event("skill_ghost", {"seat": actor.seat, "turns": 2})
 
     def _action_skill_succubus(self, actor: PlayerState, action: Dict[str, Any]) -> None:
         if not self._has_skill(actor, "succubus"):
@@ -4772,6 +4774,8 @@ class GameEngine:
             raise GameError("只有【皇帝】可以发动御驾亲征。")
         self._can_use_active_skill(actor)
         is_echo = self._is_copying_echo(actor, "emperor")
+        if not is_echo and actor.emperor_ward_turns > 0:
+            raise GameError("当前【御驾亲征】效果尚未结束，结束后才会开始冷却。")
         if not is_echo and actor.emperor_skill_used:
             raise GameError("皇帝的【御驾亲征】整局限使用一次。")
         if not is_echo and actor.emperor_cooldown > 0:
@@ -4795,26 +4799,25 @@ class GameEngine:
             self._discard_card(self._pop_card(actor, str(cid)))
 
         self._mark_turn_acted(actor)
-        self._consume_echo_or_role_skill(
-            actor, "emperor", "emperor_skill_used", "emperor_cooldown", self.settings.emperor_cooldown_turns
-        )
+        if is_echo:
+            self._complete_echo_copy_use(actor)
         self._reveal_skill_user(actor)
         actor.emperor_ward_target_seat = target.seat
-        actor.emperor_ward_turns = 4
+        actor.emperor_ward_turns = 3
 
         self._add_log(
-            f"【御驾亲征】{actor.seat}号【{actor.name}】（{ROLES[actor.role]['name']}）弃置 3 张牌钦点 {target.seat}号【{target.name}】！4回合内 {target.seat}号 无法对其造成伤害、撒毒、混乱或用技能选中他！"
+            f"【御驾亲征】{actor.seat}号【{actor.name}】（{ROLES[actor.role]['name']}）弃置 3 张牌钦点 {target.seat}号【{target.name}】！3回合内 {target.seat}号 无法对其造成伤害、撒毒、混乱或用技能选中他！"
         )
         self._add_feed(
             kind="skill_emperor",
             icon="emperor",
-            badge="御驾亲征 4回合",
+            badge="御驾亲征 3回合",
             actor=actor,
             target=target,
             detail="免疫伤害/毒/乱/技",
             accent="gold",
         )
-        self._emit_event("skill_emperor", {"source_seat": actor.seat, "target_seat": target.seat, "turns": 4})
+        self._emit_event("skill_emperor", {"source_seat": actor.seat, "target_seat": target.seat, "turns": 3})
 
     def _action_skill_thief(self, actor: PlayerState, action: Dict[str, Any]) -> None:
         if not self._has_skill(actor, "thief"):
@@ -5027,6 +5030,7 @@ class GameEngine:
             "emperor_cooldown": p.emperor_cooldown if can_see_self_skill_state else 0,
             "emperor_ward_target_seat": p.emperor_ward_target_seat,
             "emperor_ward_turns": p.emperor_ward_turns,
+            "emperor_effect_active": bool(p.emperor_ward_turns > 0) if can_see_self_skill_state else False,
             "blocked_by_emperor_seat": blocking_emperor.seat if blocking_emperor else None,
             "thief_skill_used": p.thief_skill_used if can_see_self_skill_state else False,
             "thief_cooldown": p.thief_cooldown if can_see_self_skill_state else 0,

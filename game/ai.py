@@ -245,7 +245,7 @@ def find_pending_bot_action(
             if target.is_bot:
                 return target.player_id, {
                     "type": "respond_self_save",
-                    "use_peach": target.anti_heal_turns == 0,
+                    "use_peach": True,
                 }
             return None
 
@@ -292,7 +292,6 @@ def find_pending_bot_action(
                         if p.seat != cur.seat
                         and p.status == "dying"
                         and p.miracle_heal_buff
-                        and p.anti_heal_turns == 0
                         and _is_teammate(cur, _known_role_for(cur, p.seat, engine))
                     ],
                     engine,
@@ -301,11 +300,11 @@ def find_pending_bot_action(
                     return cur.player_id, {"type": "play_purify", "card_id": purify["id"], "target_seat": dying_miracle[0].seat}
             peach = next((c for c in cur.hand if c["type"] == "peach"), None)
             if peach:
-                if engine._is_copying_echo(cur, "undead") and cur.anti_heal_turns == 0:
+                if engine._is_copying_echo(cur, "undead"):
                     return cur.player_id, {"type": "play_peach_revive", "card_id": peach["id"], "target_seat": cur.seat}
                 dying_mates = _apply_knight_duel_filter(
                     cur,
-                    [p for p in engine.players if p.seat != cur.seat and p.status == "dying" and p.anti_heal_turns == 0 and _is_teammate(cur, _known_role_for(cur, p.seat, engine), engine, p.seat)],
+                    [p for p in engine.players if p.seat != cur.seat and p.status == "dying" and _is_teammate(cur, _known_role_for(cur, p.seat, engine), engine, p.seat)],
                     engine,
                 )
                 if dying_mates:
@@ -400,7 +399,6 @@ def find_pending_bot_action(
                 for p in engine.players
                 if p.status == "dying"
                 and p.miracle_heal_buff
-                and p.anti_heal_turns == 0
                 and _is_teammate(cur, _known_role_for(cur, p.seat, engine))
             ],
             engine,
@@ -439,7 +437,7 @@ def find_pending_bot_action(
     if peach:
         dying_players = _apply_knight_duel_filter(
             cur,
-            [p for p in engine.players if p.status == "dying" and p.anti_heal_turns == 0],
+            [p for p in engine.players if p.status == "dying"],
             engine,
         )
         for dp in dying_players:
@@ -623,7 +621,7 @@ def find_pending_bot_action(
             return cur.player_id, {"type": "skill_bishop", "target_seat": b_team[0].seat}
 
     if eff_role == "emperor" and len(cur.hand) >= 3 and (
-        is_echo_copy or (not cur.emperor_skill_used and cur.emperor_cooldown == 0)
+        is_echo_copy or (not cur.emperor_skill_used and cur.emperor_cooldown == 0 and cur.emperor_ward_turns == 0)
     ):
         t_seat = _pick_attack_target(cur, engine, rng)
         if t_seat is not None and (len(cur.hand) >= 4 or cur.hp <= 2):
@@ -651,7 +649,7 @@ def find_pending_bot_action(
             cur,
             _apply_knight_duel_filter(
                 cur,
-                [p for p in engine.players if p.seat != cur.seat and p.status in ("dead", "dying") and p.anti_heal_turns == 0],
+                [p for p in engine.players if p.seat != cur.seat and p.status in ("dead", "dying")],
                 engine,
             ),
             engine,

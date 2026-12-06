@@ -1828,7 +1828,7 @@ class TestGameEngineRules(unittest.TestCase):
                 enabled_roles=["mom", "cowboy", "knight", "ghost", "lord", "demon"],
                 initial_hp=4,
                 skills_anytime=True,
-                ghost_cooldown_turns=4,
+                ghost_cooldown_turns=5,
                 lord_cooldown_turns=0,
             )
         )
@@ -1851,9 +1851,9 @@ class TestGameEngineRules(unittest.TestCase):
         ghost.chaos_active = True
 
         # Ghost can cast 遁入虚空 even when sealed -> cleanses debuffs + unlocks Cowboy/Knight/Lord (all 0-CD here -> 2-turn recovery!)
-        # Ghost CD does NOT start until after the 4 Void turns finish!
+        # Ghost CD does NOT start until after the 2 Void turns finish!
         eng.perform_action(ghost.player_id, {"type": "skill_ghost"})
-        self.assertEqual(ghost.ghost_void_turns, 4)
+        self.assertEqual(ghost.ghost_void_turns, 2)
         self.assertEqual(ghost.ghost_cooldown, 0)
         with self.assertRaises(GameError):
             eng.perform_action(ghost.player_id, {"type": "skill_ghost"})
@@ -1892,15 +1892,14 @@ class TestGameEngineRules(unittest.TestCase):
         eng.perform_action(ghost.player_id, {"type": "play_ex_nihilo", "card_id": "g_ex"})
         self.assertGreaterEqual(len(ghost.hand), 2)
 
-        # Void ticks 4 -> 3 -> 2 -> 1 -> 0, ONLY then starts 4-turn CD, then 4 more turns resets CD to 0
-        for rem in (3, 2, 1):
-            eng._begin_turn(ghost.seat)
-            self.assertEqual(ghost.ghost_void_turns, rem)
-            self.assertEqual(ghost.ghost_cooldown, 0)
+        # Void ticks 2 -> 1 -> 0, ONLY then starts 5-turn CD, then 5 more turns resets CD to 0
+        eng._begin_turn(ghost.seat)
+        self.assertEqual(ghost.ghost_void_turns, 1)
+        self.assertEqual(ghost.ghost_cooldown, 0)
         eng._begin_turn(ghost.seat)
         self.assertEqual(ghost.ghost_void_turns, 0)
-        self.assertEqual(ghost.ghost_cooldown, 4)
-        for rem in (3, 2, 1, 0):
+        self.assertEqual(ghost.ghost_cooldown, 5)
+        for rem in (4, 3, 2, 1, 0):
             eng._begin_turn(ghost.seat)
             self.assertEqual(ghost.ghost_cooldown, rem)
 
@@ -2098,12 +2097,13 @@ class TestGameEngineRules(unittest.TestCase):
         with self.assertRaises(GameError):
             eng.perform_action(emp.player_id, {"type": "skill_emperor", "target_seat": killer.seat, "card_ids": ["e1", "e2"]})
 
-        # Exactly 3 cards allowed & discarded
+        # Exactly 3 cards allowed & discarded; 3 turns effect, CD does NOT start until 3 turns finish!
         emp.hand.append({"id": "e3", "type": "peach"})
         eng.perform_action(emp.player_id, {"type": "skill_emperor", "target_seat": killer.seat, "card_ids": ["e1", "e2", "e3"]})
         self.assertEqual(len(emp.hand), 0)
         self.assertEqual(emp.emperor_ward_target_seat, killer.seat)
-        self.assertEqual(emp.emperor_ward_turns, 4)
+        self.assertEqual(emp.emperor_ward_turns, 3)
+        self.assertEqual(emp.emperor_cooldown, 0)
 
         # Killer cannot strike, poison, chaos, or skill-target Emperor; AOE skips Emperor!
         eng.current_seat = killer.seat
@@ -2125,6 +2125,19 @@ class TestGameEngineRules(unittest.TestCase):
         eng.perform_action(killer.player_id, {"type": "play_savage_assault", "card_id": "k_sa"})
         self.assertEqual(emp.hp, 4)  # Exempt from Killer's AOE!
 
+        # 3 Emperor turns tick 3 -> 2 -> 1 -> 0, THEN start 4-turn CD!
+        for rem in (2, 1):
+            eng._begin_turn(emp.seat)
+            self.assertEqual(emp.emperor_ward_turns, rem)
+            self.assertEqual(emp.emperor_cooldown, 0)
+        eng._begin_turn(emp.seat)
+        self.assertEqual(emp.emperor_ward_turns, 0)
+        self.assertIsNone(emp.emperor_ward_target_seat)
+        self.assertEqual(emp.emperor_cooldown, 4)
+        for rem in (3, 2, 1, 0):
+            eng._begin_turn(emp.seat)
+            self.assertEqual(emp.emperor_cooldown, rem)
+
     def test_thief_steal_all_cards_alive_dying_dead_and_empty_hand_reject(self):
         eng = start_playing_engine(
             RoomSettings(
@@ -2133,9 +2146,10 @@ class TestGameEngineRules(unittest.TestCase):
                 enabled_roles=["mom", "guard", "doctor", "thief", "killer", "demon"],
                 initial_hp=4,
                 skills_anytime=True,
-                thief_cooldown_turns=5,
             )
         )
+        self.assertEqual(eng.settings.ghost_cooldown_turns, 5)
+        self.assertEqual(eng.settings.thief_cooldown_turns, 4)
         thief = seat_of(eng, "thief")
         guard = seat_of(eng, "guard")
         eng.current_seat = thief.seat
@@ -2147,7 +2161,7 @@ class TestGameEngineRules(unittest.TestCase):
         with self.assertRaises(GameError):
             eng.perform_action(thief.player_id, {"type": "skill_thief", "target_seat": guard.seat})
 
-        # Mark guard DEAD with cards remaining -> Thief still takes ALL cards, reveals identity, enters 5-turn CD!
+        # Mark guard DEAD with cards remaining -> Thief still takes ALL cards, reveals identity, enters default 4-turn CD!
         guard.status = "dead"
         guard.hand = [
             {"id": "g1", "type": "peach"},
@@ -2158,9 +2172,84 @@ class TestGameEngineRules(unittest.TestCase):
         self.assertTrue(thief.revealed)
         self.assertEqual(len(guard.hand), 0)
         self.assertEqual(len(thief.hand), 3)
-        self.assertEqual(thief.thief_cooldown, 5)
+        self.assertEqual(thief.thief_cooldown, 4)
         self.assertIn("盗窃", eng.feed[-1]["badge"])
         self.assertEqual(eng.feed[-1]["target_seat"], guard.seat)
+
+    def test_anti_heal_does_not_block_mom_passive_or_revive_and_self_save(self):
+        eng = start_playing_engine(
+            RoomSettings(
+                player_count=6,
+                role_pool_mode="custom",
+                enabled_roles=["mom", "guard", "doctor", "killer", "assassin", "demon"],
+                initial_hp=4,
+                dying_rounds=1,
+                skills_anytime=True,
+            )
+        )
+        mom = seat_of(eng, "mom")
+        guard = seat_of(eng, "guard")
+        doc = seat_of(eng, "doctor")
+        for p in eng.players:
+            p.hand = []
+
+        # 1. Alive healing STILL blocked by anti_heal_turns
+        guard.hp = 2
+        guard.anti_heal_turns = 2
+        eng.current_seat = mom.seat
+        eng.sub_phase = "action"
+        mom.hand = [{"id": "ah_p", "type": "peach"}]
+        with self.assertRaises(GameError):
+            eng.perform_action(mom.player_id, {"type": "play_peach_heal", "card_id": "ah_p", "target_seat": guard.seat})
+
+        # 2. Dying self-save works even under anti_heal_turns!
+        guard.hand = [{"id": "g_self_p", "type": "peach"}]
+        eng._apply_damage(guard.seat, 2, source_seat=None, allow_self_save=True)
+        self.assertIsNotNone(eng.active_prompt)
+        self.assertEqual(eng.active_prompt["type"], "self_save")
+        eng.perform_action(guard.player_id, {"type": "respond_self_save", "use_peach": True, "card_id": "g_self_p"})
+        self.assertEqual(guard.status, "alive")
+        self.assertEqual(guard.hp, 1)
+
+        # 3. Teammate Peach revive works under anti_heal_turns!
+        guard.status = "dying"
+        guard.hp = 0
+        guard.anti_heal_turns = 2
+        eng.perform_action(mom.player_id, {"type": "play_peach_revive", "card_id": "ah_p", "target_seat": guard.seat})
+        self.assertEqual(guard.status, "alive")
+
+        # 4. Purify + miracle_heal_buff revive works under anti_heal_turns!
+        guard.status = "dying"
+        guard.hp = 0
+        guard.anti_heal_turns = 2
+        guard.miracle_heal_buff = True
+        mom.hand = [{"id": "m_pur", "type": "purify"}]
+        eng.perform_action(mom.player_id, {"type": "play_purify", "card_id": "m_pur", "target_seat": guard.seat})
+        self.assertEqual(guard.status, "alive")
+
+        # 5. Doctor revive works under anti_heal_turns!
+        guard.status = "dead"
+        guard.hp = 0
+        guard.anti_heal_turns = 2
+        eng.perform_action(doc.player_id, {"type": "skill_doctor", "target_seat": guard.seat})
+        self.assertEqual(guard.status, "alive")
+
+        # 6. Mom passive revive still triggers cleanly under anti_heal_turns!
+        mom.anti_heal_turns = 2
+        mom.dying_trigger_seat = mom.seat
+        eng._apply_damage(mom.seat, mom.hp, source_seat=None, allow_self_save=False)
+        self.assertEqual(mom.status, "dying")
+        next_s = (mom.seat % eng.num_players) + 1
+        while next_s != mom.seat:
+            eng.current_seat = next_s
+            eng.sub_phase = "action"
+            eng._finish_advance_turn(next_s)
+            next_s = eng.current_seat
+            if next_s == mom.seat:
+                break
+        self.assertEqual(mom.status, "alive")
+        self.assertEqual(mom.hp, 1)
+        self.assertTrue(mom.mom_passive_used)
 
 
 if __name__ == "__main__":
