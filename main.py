@@ -102,7 +102,7 @@ class DesktopControlApp:
         self._runner: Optional[web.AppRunner] = None
 
     async def start(self) -> int:
-        app = web.Application()
+        app = web.Application(middlewares=[self._local_origin_guard])
         app.router.add_get("/", self._handle_index)
         app.router.add_static("/static", self.web_dir, show_index=False)
         app.router.add_get("/api/app/info", self._handle_app_info)
@@ -126,6 +126,18 @@ class DesktopControlApp:
         await site.start()
         assert site._server and site._server.sockets
         return int(site._server.sockets[0].getsockname()[1])
+
+    @web.middleware
+    async def _local_origin_guard(
+        self, request: web.Request, handler: Any
+    ) -> web.StreamResponse:
+        if request.path.startswith("/api/"):
+            origin = str(request.headers.get("Origin") or "").strip()
+            if origin:
+                parsed = urlparse(origin)
+                if parsed.hostname not in ("127.0.0.1", "localhost"):
+                    return web.json_response({"ok": False, "error": "禁止跨站调用本地接口。"}, status=403)
+        return await handler(request)
 
     async def run_until_closed(self) -> None:
         await self._shutdown_event.wait()

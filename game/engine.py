@@ -75,6 +75,7 @@ class PlayerState:
     loyalist_cooldown: int = 0
     loyalist_uses: int = 0
     killed_by_demon_duel: bool = False
+    killed_by_demon_duel_faction: Optional[str] = None
     wine_buff: bool = False
     wine_used_this_turn: bool = False
     dying_trigger_seat: Optional[int] = None
@@ -586,6 +587,8 @@ class GameEngine:
                 if self._is_copying_echo(lord, "lord"):
                     self._complete_echo_copy_use(lord)
                     note = "回声进CD"
+                elif lord.role == "echo":
+                    note = "封印已解除"
                 elif use_initiator_cd:
                     # Ghost cleanse: initiator with CD enters CD, without CD (0) recovers in 2 turns
                     if self.settings.lord_cooldown_turns > 0:
@@ -729,6 +732,8 @@ class GameEngine:
                 if self._is_copying_echo(lord, "lord"):
                     self._complete_echo_copy_use(lord)
                     detail_txt = "回声进CD"
+                elif lord.role == "echo":
+                    detail_txt = "封印解除"
                 else:
                     if lord.lord_skill_used or lord.lord_cooldown > 2:
                         lord.lord_cooldown = 0
@@ -755,6 +760,15 @@ class GameEngine:
                     "skill_lock_cancelled",
                     {"source_seat": lord.seat, "target_seat": target.seat, "role": "lord"},
                 )
+
+    def _check_locks_by_charmed_actor(self, actor: PlayerState) -> None:
+        if actor.cowboy_target_seat is not None:
+            self._check_same_faction_unlocks(self._player_by_seat(actor.cowboy_target_seat))
+        if actor.knight_duel_target_seat is not None:
+            self._check_same_faction_unlocks(self._player_by_seat(actor.knight_duel_target_seat))
+        for p in self.players:
+            if (p.sealed_active or p.sealed_pending) and p.lord_seal_source_seat == actor.seat:
+                self._check_same_faction_unlocks(p)
 
     def _reveal_player(self, target: PlayerState, **event_fields: Any) -> None:
         was_revealed = target.revealed
@@ -863,16 +877,7 @@ class GameEngine:
         # Priority 2: Once Mom is thoroughly dead, Mom faction can NEVER win.
         if mom is not None and mom.status == "dead":
             if mom.killed_by_demon_duel:
-                duel_winner = next(
-                    (
-                        p
-                        for p in self.players
-                        if p.faction in INDEPENDENT_WIN_FACTIONS
-                        and (p.role == "demon" or p.role == "echo")
-                    ),
-                    None,
-                )
-                win_f = duel_winner.faction if duel_winner else "demon"
+                win_f = mom.killed_by_demon_duel_faction or "demon"
                 self._finish_game(win_f, f"生死单挑中亲手击杀妈妈，{FACTION_NAMES.get(win_f, win_f)}直接获胜！")
                 return True
             if killer_alive:
@@ -897,7 +902,7 @@ class GameEngine:
                 return True
             # Note: Undead dying never auto-decays, so only non-undead dying count as unable to act when dying_rounds==0
             if self.settings.dying_rounds == 0 and all(
-                p.status == "dead" or (p.status == "dying" and p.role != "undead")
+                p.status == "dead" or (p.status == "dying" and not self._has_skill(p, "undead"))
                 for p in non_mom
             ):
                 self._finish_game("mom", "所有敌对阵营已全部失去行动能力，妈妈阵营获胜！")
@@ -908,8 +913,18 @@ class GameEngine:
             factions = {p.faction for p in alive_players}
             if len(factions) == 1:
                 sole_faction = next(iter(factions))
+                has_recoverable_dying_enemy = any(
+                    p.status == "dying"
+                    and p.faction != sole_faction
+                    and (
+                        self._has_skill(p, "undead")
+                        or (p.role == "mom" and not p.mom_passive_used and self.settings.dying_rounds > 0)
+                    )
+                    for p in self.players
+                )
                 if (
                     sole_faction != "third"
+                    and not has_recoverable_dying_enemy
                     and not (sole_faction == "mom" and mom is not None and mom.status == "dead")
                     and all(
                         self._truly_knows_role(u, v) for u in alive_players for v in alive_players
@@ -947,7 +962,7 @@ class GameEngine:
     def _mark_thoroughly_dead(self, target: PlayerState, badge: str, target_text: str) -> None:
         target.status = "dead"
         target.hp = 0
-        if target.role == "undead":
+        if self._has_skill(target, "undead"):
             target.dying_rounds_left = 0
             if target.dying_trigger_seat is None:
                 target.dying_trigger_seat = self.current_seat
@@ -1009,7 +1024,7 @@ class GameEngine:
             target.status = "dying"
             target.dying_trigger_seat = self.current_seat
             target.dying_rounds_left = self.settings.dying_rounds
-            if target.role == "undead":
+            if self._has_skill(target, "undead"):
                 target.undead_dying_rounds_elapsed = 0
                 target.undead_immortal_revealed = False
             target.poison_stage = None
@@ -1826,21 +1841,8 @@ class GameEngine:
         if vampire_drain_queued:
             self._process_queue()
 
-    def _finish_advance_turn(self, prev_seat: int) -> None:
-        if self.phase != "playing":
-            return
-        next_seat: Optional[int] = None
-        for step in range(1, self.num_players + 1):
-            candidate = ((prev_seat - 1 + step) % self.num_players) + 1
-            if self._can_take_turn(self._player_by_seat(candidate)):
-                next_seat = candidate
-                break
-
-        if next_seat is None:
-            self._check_win_conditions()
-            return
-
-        crossed_seats = set(self._seats_in_cw_arc(prev_seat, next_seat))
+    def _tick_dying_for_crossed_seats(self, crossed_seats: set[int]) -> bool:
+        """Advance dying-round timers across `crossed_seats`. Returns True if the game ended."""
         for p in self.players:
             if (
                 self.settings.dying_rounds > 0
@@ -1877,12 +1879,12 @@ class GameEngine:
                         if is_echo_mom:
                             self._complete_echo_copy_use(p)
                         if self._check_win_conditions():
-                            return
+                            return True
                     else:
                         self._add_log(f"{p.seat}号【{p.name}】濒死救援轮数耗尽，彻底死亡出局！")
                         self._mark_thoroughly_dead(p, badge="濒死出局", target_text="救援超时阵亡")
                         if self._check_win_conditions():
-                            return
+                            return True
                 else:
                     self._add_log(f"{p.seat}号【{p.name}】濒死剩余 {p.dying_rounds_left} 轮。")
 
@@ -1900,7 +1902,7 @@ class GameEngine:
                     p.undead_immortal_revealed = True
                     p.dying_rounds_left = 0
                     self._add_log(
-                        f"【亡灵不灭】{p.seat}号【{p.name}】濒死超过 1 轮仍未消散，暴露身份并显现【不灭】效果（仅限【斩】击杀）！"
+                        f"【亡灵不灭】{p.seat}号【{p.name}】濒死超过 1 轮仍未消散，暴露身份并显现【不灭】效果（仅限【斩】或【酒杀】击杀）！"
                     )
                     self._add_feed(
                         kind="undead_immortal",
@@ -1912,6 +1914,40 @@ class GameEngine:
                     )
                     self._emit_event("undead_immortal", {"seat": p.seat})
                     self._reveal_player(p)
+        return False
+
+    def _finish_advance_turn(self, prev_seat: int) -> None:
+        if self.phase != "playing":
+            return
+        next_seat: Optional[int] = None
+        for step in range(1, self.num_players + 1):
+            candidate = ((prev_seat - 1 + step) % self.num_players) + 1
+            if self._can_take_turn(self._player_by_seat(candidate)):
+                next_seat = candidate
+                break
+
+        if next_seat is None:
+            if self._check_win_conditions():
+                return
+            all_seats = set(range(1, self.num_players + 1))
+            max_rounds = max(2, self.settings.dying_rounds + 2)
+            for _ in range(max_rounds):
+                if self._tick_dying_for_crossed_seats(all_seats):
+                    return
+                for step in range(1, self.num_players + 1):
+                    candidate = ((prev_seat - 1 + step) % self.num_players) + 1
+                    if self._can_take_turn(self._player_by_seat(candidate)):
+                        next_seat = candidate
+                        break
+                if next_seat is not None:
+                    break
+            if next_seat is None:
+                self._check_win_conditions()
+                return
+
+        crossed_seats = set(self._seats_in_cw_arc(prev_seat, next_seat))
+        if self._tick_dying_for_crossed_seats(crossed_seats):
+            return
 
         # Re-check next_seat in case a Mom revived or an Undead transitioned into immortal dying along crossed_seats
         for step in range(1, self.num_players + 1):
@@ -1967,6 +2003,8 @@ class GameEngine:
     def perform_action(self, player_id: str, action: Dict[str, Any]) -> None:
         if self.phase == "game_over":
             raise GameError("游戏已结束。")
+        if not isinstance(action, dict):
+            raise GameError("操作请求格式无效。")
 
         actor = self._player_by_id(player_id)
         atype = action.get("type")
@@ -3146,6 +3184,11 @@ class GameEngine:
 
         target, shifted = self._resolve_chaos_target(actor, target_seat, allow_dying=False)
         chaos_prefix = "[混乱] " if shifted else ""
+        if target.seat != actor.seat and self._is_emperor_protected_from(target, actor):
+            self._add_log(
+                f"{chaos_prefix}【御驾护体】{target.seat}号【御驾亲征】隔绝了来自 {actor.seat}号 的【毒药】！"
+            )
+            return
         target.poison_stage = "pending"
         target.poison_ticks_remaining = 2
         target.poison_revealed = False
@@ -3208,6 +3251,11 @@ class GameEngine:
 
         target, shifted = self._resolve_chaos_target(actor, target_seat, allow_dying=False)
         chaos_prefix = "[混乱] " if shifted else ""
+        if target.seat != actor.seat and self._is_emperor_protected_from(target, actor):
+            self._add_log(
+                f"{chaos_prefix}【御驾护体】{target.seat}号【御驾亲征】隔绝了来自 {actor.seat}号 的【混沌】！"
+            )
+            return
         target.chaos_active = True
 
         self._add_log(f"{chaos_prefix}{actor.seat}号【{actor.name}】悄悄放出了一缕【混沌】迷雾（目标未知）…")
@@ -3230,6 +3278,14 @@ class GameEngine:
         else:
             self._advance_turn(actor.seat)
 
+    def _maybe_finish_discard_phase(self) -> None:
+        if self.phase != "playing" or self.active_prompt is not None or self.sub_phase != "discard":
+            return
+        cur = self._player_by_seat(self.current_seat)
+        if len(cur.hand) <= self.settings.max_hand_size:
+            self._add_log(f"{cur.seat}号【{cur.name}】手牌已符合上限要求，回合结束。")
+            self._advance_turn(cur.seat)
+
     def _action_discard(self, actor: PlayerState, action: Dict[str, Any]) -> None:
         if self.phase != "playing" or self.active_prompt is not None:
             raise GameError("当前无法弃牌。")
@@ -3237,8 +3293,16 @@ class GameEngine:
             raise GameError("当前不在你的弃牌阶段。")
 
         needed = len(actor.hand) - self.settings.max_hand_size
+        if needed <= 0:
+            self._maybe_finish_discard_phase()
+            return
         card_ids = action.get("card_ids") or []
-        if not isinstance(card_ids, list) or len(card_ids) != needed or len(set(card_ids)) != needed:
+        if (
+            not isinstance(card_ids, list)
+            or not all(isinstance(c, str) for c in card_ids)
+            or len(card_ids) != needed
+            or len(set(card_ids)) != needed
+        ):
             raise GameError(f"必须准确选择 {needed} 张不同的手牌弃置。")
 
         for cid in card_ids:
@@ -3840,8 +3904,13 @@ class GameEngine:
         )
 
         force_dead = not self.settings.demon_duel_revivable
-        if self._has_skill(winner, "demon") and loser.role == "mom":
+        challenger = self._player_by_seat(c_seat)
+        winner_is_demon = self._has_skill(winner, "demon")
+        if self._is_copying_echo(challenger, "demon"):
+            self._complete_echo_copy_use(challenger)
+        if winner_is_demon and loser.role == "mom":
             loser.killed_by_demon_duel = True
+            loser.killed_by_demon_duel_faction = winner.faction
         self._handle_zero_hp(loser, force_instant_dead=force_dead)
         self._process_queue()
 
@@ -3905,7 +3974,8 @@ class GameEngine:
 
         neighbors = [
             s for s in self._nearest_alive_neighbors(actor.seat)
-            if not self._is_emperor_protected_from(self._player_by_seat(s), actor)
+            if not self._is_ghost_void(self._player_by_seat(s))
+            and not self._is_emperor_protected_from(self._player_by_seat(s), actor)
         ]
         knight = self._active_dueling_knight_for(actor)
         if knight and any(n != knight.seat for n in neighbors):
@@ -4011,14 +4081,15 @@ class GameEngine:
             raise GameError("牛仔当前未在蓄力锁定状态。")
 
         target = self._player_by_seat(actor.cowboy_target_seat)
+        if target.status != "alive":
+            raise GameError("目标已不在存活状态，蓄力失效。")
+        self._assert_knight_duel_target(actor, target.seat)
+
         charge = max(1, min(target.hp, actor.cowboy_charge))
         actor.cowboy_target_seat = None
         actor.cowboy_charge = 0
         if self._is_copying_echo(actor, "cowboy"):
             self._complete_echo_copy_use(actor)
-
-        if target.status != "alive":
-            raise GameError("目标已不在存活状态，蓄力失效。")
 
         self._mark_turn_acted(actor)
         self._add_log(
@@ -4072,8 +4143,6 @@ class GameEngine:
             actor.knight_skill_used = True
         actor.knight_duel_target_seat = target.seat
         self._reveal_skill_user(actor)
-        if is_echo:
-            self._complete_echo_copy_use(actor)
 
         self._add_log(
             f"【骑士决斗】{actor.seat}号【{actor.name}】（{ROLES[actor.role]['name']}）挑战 {target.seat}号【{target.name}】！决斗结束前，目标只能对决斗发起者或自己出牌/放技能。"
@@ -4281,6 +4350,7 @@ class GameEngine:
         guess_name = ROLES[guessed_role]["name"]
 
         if target.role == guessed_role:
+            target_is_undead = self._has_skill(target, "undead")
             self._reveal_player(target, by_assassin=actor.seat)
             if target.hp > 1:
                 dmg = target.hp - 1
@@ -4303,7 +4373,7 @@ class GameEngine:
                 self._apply_damage(target.seat, dmg, source_seat=actor.seat, allow_self_save=False)
             else:
                 self._add_log(
-                    f"【刺杀毙命！】{actor.seat}号【{actor.name}】精准猜中 1 血的 {target.seat}号【{target.name}】是【{guess_name}】，公开其身份并{'令其进入亡灵濒死！' if target.role == 'undead' else '直接将其秒杀出局！'}"
+                    f"【刺杀毙命！】{actor.seat}号【{actor.name}】精准猜中 1 血的 {target.seat}号【{target.name}】是【{guess_name}】，公开其身份并{'令其进入亡灵濒死！' if target_is_undead else '直接将其秒杀出局！'}"
                 )
                 self._add_feed(
                     kind="skill_assassin",
@@ -4311,7 +4381,7 @@ class GameEngine:
                     badge=f"秒杀·{guess_name}",
                     actor=actor,
                     target=target,
-                    detail="直接出局" if target.role != "undead" else "打入濒死",
+                    detail="直接出局" if not target_is_undead else "打入濒死",
                     accent="red",
                 )
                 self._emit_event(
@@ -4323,8 +4393,9 @@ class GameEngine:
                     1,
                     source_seat=actor.seat,
                     allow_self_save=False,
-                    force_instant_dead=(target.role != "undead"),
+                    force_instant_dead=(not target_is_undead),
                 )
+            self._process_queue()
         else:
             self._add_log(
                 f"【刺杀落空】{actor.seat}号【{actor.name}】（{ROLES[actor.role]['name']}）猜测 {target.seat}号【{target.name}】为【{guess_name}】失败，身份暴露！"
@@ -4342,7 +4413,7 @@ class GameEngine:
                 "skill_assassin_miss",
                 {"source_seat": actor.seat, "target_seat": target.seat, "guessed_role": guessed_role},
             )
-            self._check_win_conditions()
+            self._process_queue()
 
     def _action_skill_lord(self, actor: PlayerState, action: Dict[str, Any]) -> None:
         if not self._has_skill(actor, "lord"):
@@ -4430,7 +4501,7 @@ class GameEngine:
         )
         self._reveal_skill_user(actor)
 
-        if target.role == "undead":
+        if self._has_skill(target, "undead"):
             self._add_log(
                 f"【死亡收割】{actor.seat}号【{ROLES[actor.role]['name']}】斩下镰刀！{target.seat}号【亡灵】陷入不灭濒死态！"
             )
@@ -4512,8 +4583,6 @@ class GameEngine:
 
         self._mark_turn_acted(actor)
         self._reveal_skill_user(actor)
-        if self._is_copying_echo(actor, "demon"):
-            self._complete_echo_copy_use(actor)
         self._add_log(
             f"【技能暴露】{actor.seat}号【{actor.name}】（{ROLES[actor.role]['name']}）向 {target.seat}号【{target.name}】发起生死单挑（剪刀石头布）！"
         )
@@ -4760,6 +4829,7 @@ class GameEngine:
             },
         )
         self._check_same_faction_unlocks(target)
+        self._check_locks_by_charmed_actor(target)
         self._check_win_conditions()
 
     def _action_skill_alchemist(self, actor: PlayerState, action: Dict[str, Any]) -> None:
@@ -4844,11 +4914,11 @@ class GameEngine:
             raise GameError("只能对存活玩家发动【赐福】。")
 
         self._mark_turn_acted(actor)
+        if target.bishop_blessing_source_seat is not None:
+            self._finish_bishop_effect_for(target, reason="被新赐福替换")
         if is_echo:
             self._complete_echo_copy_use(actor)
         else:
-            if target.bishop_blessing_source_seat is not None:
-                self._finish_bishop_effect_for(target, reason="被新赐福替换")
             actor.bishop_effect_target_seat = target.seat
             target.bishop_blessing_source_seat = actor.seat
         self._reveal_skill_user(actor)
@@ -4887,7 +4957,12 @@ class GameEngine:
         if len(actor.hand) < 3:
             raise GameError("发动【御驾亲征】需要手中至少持有 3 张手牌。")
         card_ids = action.get("card_ids") or []
-        if not isinstance(card_ids, list) or len(card_ids) != 3 or len(set(card_ids)) != 3:
+        if (
+            not isinstance(card_ids, list)
+            or not all(isinstance(c, str) for c in card_ids)
+            or len(card_ids) != 3
+            or len(set(card_ids)) != 3
+        ):
             raise GameError("必须自选丢弃 3 张不同的手牌来发动【御驾亲征】。")
 
         target_seat = int(action.get("target_seat", 0))
@@ -4921,6 +4996,7 @@ class GameEngine:
             accent="gold",
         )
         self._emit_event("skill_emperor", {"source_seat": actor.seat, "target_seat": target.seat, "turns": 3})
+        self._maybe_finish_discard_phase()
 
     def _action_skill_thief(self, actor: PlayerState, action: Dict[str, Any]) -> None:
         if not self._has_skill(actor, "thief"):
@@ -4966,6 +5042,7 @@ class GameEngine:
             "skill_thief",
             {"source_seat": actor.seat, "target_seat": target.seat, "count": len(stolen)},
         )
+        self._maybe_finish_discard_phase()
 
     # ------------------------------------------------------------------
     # Projected state for client rendering
@@ -5185,6 +5262,15 @@ class GameEngine:
                 redacted["card_type"] = None
                 redacted["card_id"] = None
                 projected_events.append(redacted)
+            elif evt.get("type") == "player_dead" and not god_view and evt.get("seat") != viewer.seat:
+                d_seat = evt.get("seat")
+                d_player = self._seat_to_player.get(d_seat) if isinstance(d_seat, int) else None
+                if d_player and not d_player.revealed and d_seat not in viewer.known_roles:
+                    redacted = dict(evt)
+                    redacted["role"] = None
+                    projected_events.append(redacted)
+                else:
+                    projected_events.append(dict(evt))
             else:
                 projected_events.append(dict(evt))
 
@@ -5253,6 +5339,15 @@ class GameEngine:
                 redacted["card_type"] = None
                 redacted["card_id"] = None
                 projected_events.append(redacted)
+            elif evt.get("type") == "player_dead" and not effective_god_view:
+                d_seat = evt.get("seat")
+                d_player = self._seat_to_player.get(d_seat) if isinstance(d_seat, int) else None
+                if d_player and not d_player.revealed:
+                    redacted = dict(evt)
+                    redacted["role"] = None
+                    projected_events.append(redacted)
+                else:
+                    projected_events.append(dict(evt))
             else:
                 projected_events.append(dict(evt))
 

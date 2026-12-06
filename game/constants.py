@@ -364,7 +364,7 @@ CARDS: Dict[str, Dict[str, str]] = {
     "anti_heal": {
         "id": "anti_heal",
         "name": "禁疗",
-        "description": "选择一名存活玩家，使其在接下来1个有效回合内无法以任何卡牌或技能增加生命值（含濒死自救与被桃）。",
+        "description": "选择一名存活玩家，使其在接下来1个有效回合内无法通过常规回血手段增加生命值（不影响妈妈被动复生与濒死救援/自救）。",
     },
     "poison": {
         "id": "poison",

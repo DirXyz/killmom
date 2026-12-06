@@ -189,6 +189,16 @@ class RoomServer:
         self._tcp_servers: List[asyncio.AbstractServer] = []
         self._bg_task: Optional[asyncio.Task[None]] = None
         self._running = False
+        self._cached_local_ips: List[str] = []
+        self._last_ip_cache_ts: float = 0.0
+        self._former_host_id: Optional[str] = None
+
+    def _get_cached_local_ips(self) -> List[str]:
+        now = time.monotonic()
+        if not self._cached_local_ips or (now - self._last_ip_cache_ts) > 10.0:
+            self._cached_local_ips = get_local_ips()
+            self._last_ip_cache_ts = now
+        return self._cached_local_ips
 
     @property
     def bound_port(self) -> int:
@@ -359,9 +369,15 @@ class RoomServer:
                     except (UnicodeDecodeError, json.JSONDecodeError):
                         await self._send_error(conn, "无效的JSON消息格式。")
                         continue
+                    if not isinstance(data, dict):
+                        await self._send_error(conn, "无效的消息对象格式。")
+                        continue
                     mtype = data.get("type")
                     if mtype == "join":
-                        player_id = await self._handle_join(conn, data)
+                        if player_id is not None or conn in self._conn_to_player:
+                            await self._send_error(conn, "你已经加入房间，请勿重复加入。")
+                        else:
+                            player_id = await self._handle_join(conn, data)
                     elif player_id is None:
                         await self._send_error(conn, "请先输入昵称加入房间。")
                     else:
@@ -440,10 +456,16 @@ class RoomServer:
                     except json.JSONDecodeError:
                         await self._send_error(conn, "无效的JSON消息格式。")
                         continue
+                    if not isinstance(data, dict):
+                        await self._send_error(conn, "无效的消息对象格式。")
+                        continue
 
                     mtype = data.get("type")
                     if mtype == "join":
-                        player_id = await self._handle_join(conn, data)
+                        if player_id is not None or conn in self._conn_to_player:
+                            await self._send_error(conn, "你已经加入房间，请勿重复加入。")
+                        else:
+                            player_id = await self._handle_join(conn, data)
                     elif player_id is None:
                         await self._send_error(conn, "请先输入昵称加入房间。")
                     else:
@@ -535,13 +557,14 @@ class RoomServer:
                         ),
                         None,
                     )
-                if reclaim_slot is None:
+                if reclaim_slot is None and not client_id:
                     reclaim_slot = next(
                         (
                             s
                             for s in self.slots
                             if s.disconnected_human
                             and s.conn is None
+                            and not s.client_id
                             and (s.original_name == name or s.name == name)
                         ),
                         None,
@@ -559,6 +582,15 @@ class RoomServer:
                 if client_id:
                     reclaim_slot.client_id = client_id
                 reclaim_slot.name = reclaim_slot.original_name or name
+                if self._former_host_id == player_id:
+                    for s in self.slots:
+                        s.is_host = False
+                    for sp in self.spectators:
+                        sp.is_host = False
+                    reclaim_slot.is_host = True
+                    self._former_host_id = None
+                elif not self._has_any_host():
+                    reclaim_slot.is_host = True
                 is_host = reclaim_slot.is_host
                 self._conn_to_player[conn] = player_id
 
@@ -598,7 +630,7 @@ class RoomServer:
                 "reclaimed": reclaimed,
                 "role": "spectator" if as_spectator else "player",
                 "port": self.bound_port,
-                "local_ips": get_local_ips(),
+                "local_ips": self._get_cached_local_ips(),
                 "app_version": APP_VERSION,
                 "protocol_version": PROTOCOL_VERSION,
             },
@@ -633,8 +665,15 @@ class RoomServer:
             # Convert disconnected human mid-game to AI bot so the match doesn't stall
             if not member.original_name:
                 member.original_name = member.name
+            was_host = member.is_host
+            member.is_host = False
             member.is_bot = True
             member.disconnected_human = True
+            if was_host:
+                self._former_host_id = player_id
+                self._promote_next_host()
+                if not self._has_any_host():
+                    member.is_host = True
             ep = self.engine._id_to_player.get(player_id)
             if ep:
                 ep.is_bot = True
@@ -891,13 +930,16 @@ class RoomServer:
             t_kind, target = self._find_member(target_id)
             if not target:
                 return
-            if target.conn:
-                await self._send_error(target.conn, "房主把你请下桌了，换个房间再玩吧。")
-                await target.conn.close()
+            target_conn = target.conn
+            if target_conn:
+                self._conn_to_player.pop(target_conn, None)
             if t_kind == "player":
                 self.slots = [s for s in self.slots if s.player_id != target_id]
             else:
                 self.spectators = [sp for sp in self.spectators if sp.player_id != target_id]
+            if target_conn:
+                await self._send_error(target_conn, "房主把你请下桌了，换个房间再玩吧。")
+                await target_conn.close()
             await self._broadcast_state()
             return
 
@@ -948,10 +990,13 @@ class RoomServer:
             if self.engine is None:
                 await self._send_error(conn, "当前没有进行中的对局。")
                 return
-            action = data.get("action") or {}
+            action = data.get("action")
+            if not isinstance(action, dict):
+                await self._send_error(conn, "操作请求格式无效。")
+                return
             try:
                 self.engine.perform_action(player_id, action)
-            except GameError as exc:
+            except (GameError, TypeError, ValueError) as exc:
                 await self._send_error(conn, str(exc))
                 return
             self._sync_prompt_timer()
@@ -965,7 +1010,7 @@ class RoomServer:
     async def _handle_voice_frame(
         self, sender_conn: ClientConn, player_id: str, payload: bytes
     ) -> None:
-        if len(payload) < 2 or payload[0] != self.VOICE_FRAME_MAGIC:
+        if len(payload) < 2 or len(payload) > 65536 or payload[0] != self.VOICE_FRAME_MAGIC:
             return
         kind, member = self._find_member(player_id)
         if not member or kind is None:
@@ -974,7 +1019,7 @@ class RoomServer:
         if kind == "spectator":
             if (
                 self.engine is not None
-                and self.engine.phase == "playing"
+                and self.engine.phase in ("peeking", "playing")
                 and not self.engine.settings.allow_spectator_voice
             ):
                 return
@@ -1024,9 +1069,9 @@ class RoomServer:
                             self.engine.perform_action(bot_id, act)
                             self._sync_prompt_timer()
                             await self._broadcast_state()
+                            continue
                         except GameError:
                             pass
-                    continue
 
                 if self.engine.active_prompt and self._prompt_started_at > 0:
                     if time.monotonic() - self._prompt_started_at > self.PROMPT_TIMEOUT_SEC:
@@ -1046,6 +1091,7 @@ class RoomServer:
             return
         pid = json.dumps(
             {
+                "obj": id(self.engine.active_prompt),
                 "type": self.engine.active_prompt.get("type"),
                 "target": self.engine.active_prompt.get("target_seat"),
                 "actor": self.engine.active_prompt.get("actor_seat"),
@@ -1087,10 +1133,14 @@ class RoomServer:
                     a.player_id, {"type": "respond_lord_reveal", "target_seat": p["candidates"][0]}
                 )
             elif ptype == "duel":
+                existing = list(p["choices"].values())
                 for seat in (p["challenger_seat"], p["target_seat"]):
                     if seat not in p["choices"]:
+                        opts = [c for c in ("rock", "paper", "scissors") if c not in existing]
+                        pick = opts[0] if opts else "rock"
+                        existing.append(pick)
                         pl = self.engine._player_by_seat(seat)
-                        self.engine.perform_action(pl.player_id, {"type": "respond_duel", "choice": "rock"})
+                        self.engine.perform_action(pl.player_id, {"type": "respond_duel", "choice": pick})
         except GameError:
             pass
 
@@ -1102,7 +1152,7 @@ class RoomServer:
         return any(s.is_host for s in self.slots) or any(sp.is_host for sp in self.spectators)
 
     def _promote_next_host(self) -> None:
-        next_human = next((s for s in self.slots if not s.is_bot), None)
+        next_human = next((s for s in self.slots if not s.is_bot and not s.disconnected_human), None)
         if next_human:
             next_human.is_host = True
             return

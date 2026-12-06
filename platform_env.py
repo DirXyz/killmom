@@ -102,6 +102,8 @@ def _sanitize_config(cfg: Dict[str, Any]) -> Dict[str, Any]:
         if key in DEFAULT_CONFIG:
             out[key] = val
     out["github_mirror_prefix"] = str(out.get("github_mirror_prefix") or "").strip()
+    if out["github_mirror_prefix"] and not out["github_mirror_prefix"].startswith(("https://", "http://")):
+        out["github_mirror_prefix"] = ""
     out["nickname"] = str(out.get("nickname") or "").strip()[:16]
     if out.get("graphics_quality") not in ("low", "medium", "high"):
         out["graphics_quality"] = "high"

@@ -139,6 +139,7 @@ const state = {
   selfDeathTimer: null,
   joyCardIndex: 0,
   joyTargetIndex: 0,
+  keyboardNavActive: false,
   latestReleaseInfo: null,
   updatePollTimer: null,
   pendingJoinMeta: null,
@@ -211,7 +212,7 @@ function canLocalSpeak() {
   if (!state.transport || !state.transport.isOpen()) return false;
   if (!state.game) return true;
   const g = state.game;
-  if (g.phase !== "playing") return true;
+  if (g.phase !== "playing" && g.phase !== "peeking") return true;
   if (state.you?.is_spectator || g.is_spectator) {
     return Boolean(g.settings.allow_spectator_voice);
   }
@@ -232,9 +233,10 @@ const inputMgr = new InputManager({
     if (canLocalSpeak()) voice.startTalking(false);
   },
   onVoiceUp: () => {
-    if (voice.transmitting && !voice.loopback) voice.stopTalking();
+    if (!voice.loopback) voice.stopTalking();
   },
   onCancelTarget: () => {
+    state.keyboardNavActive = false;
     if (state.targetMode || state.guardTargetSeat) {
       state.targetMode = null;
       state.guardTargetSeat = null;
@@ -265,6 +267,7 @@ inputMgr.init();
 function handleJoystickNavigate(dir) {
   const g = state.game;
   if (!g || g.is_spectator || state.you?.is_spectator) return;
+  state.keyboardNavActive = true;
 
   const targetables = g.players.filter((p) => isSeatTargetable(p));
   if (targetables.length > 0 && (state.targetMode || g.phase === "peeking" || g.active_prompt?.type === "lord_reveal")) {
@@ -299,6 +302,8 @@ function handleJoystickConfirm() {
   const me = g.players.find((p) => p.seat === g.my_seat);
   const hand = me?.hand || [];
   if (!me || hand.length === 0) return;
+  const effRole = effectiveSkillRole(me);
+  const canAct = me.status === "alive" || (effRole === "undead" && me.status === "dying" && me.undead_immortal);
   const idx = Math.max(0, Math.min(state.joyCardIndex, hand.length - 1));
   const card = hand[idx];
   const isMyDiscard =
@@ -306,13 +311,13 @@ function handleJoystickConfirm() {
     !g.active_prompt &&
     g.current_seat === me.seat &&
     g.sub_phase === "discard" &&
-    me.status === "alive";
+    canAct;
   const isMyAction =
     g.phase === "playing" &&
     !g.active_prompt &&
     g.current_seat === me.seat &&
     g.sub_phase === "action" &&
-    me.status === "alive";
+    canAct;
 
   if (!isMyDiscard && !isMyAction) return;
   if (isCardUsable(card, me, g, isMyAction, isMyDiscard)) {
@@ -557,6 +562,8 @@ function initMirrorPresetSelect() {
 }
 
 function openSettingsModal(defaultTab = "general") {
+  state.capturingKeyField = null;
+  document.body.dataset.capturingKey = "0";
   state.resetConfirmArmed = false;
   if ($("btn-set-reset")) $("btn-set-reset").textContent = "恢复默认";
   switchSettingsTab(defaultTab);
@@ -565,6 +572,8 @@ function openSettingsModal(defaultTab = "general") {
 }
 
 function switchSettingsTab(tabName) {
+  state.capturingKeyField = null;
+  document.body.dataset.capturingKey = "0";
   document.querySelectorAll("[data-settings-tab]").forEach((b) => {
     b.classList.toggle("active", b.getAttribute("data-settings-tab") === tabName);
   });
@@ -700,39 +709,60 @@ function renderUpdateCheckResult(res) {
   }
 }
 
-function pollUpdateDownload() {
+function stopUpdatePoll() {
   if (state.updatePollTimer) {
-    clearInterval(state.updatePollTimer);
+    clearTimeout(state.updatePollTimer);
     state.updatePollTimer = null;
   }
-  state.updatePollTimer = setInterval(async () => {
-    const st = await getUpdateDownloadStatus();
-    const wrap = $("upd-progress-wrap");
-    const fill = $("upd-progress-fill");
-    const text = $("upd-progress-text");
-    wrap.classList.remove("hidden");
-    const pct = Math.max(0, Math.min(100, Number(st.percent || 0)));
-    fill.style.width = `${pct}%`;
-    text.textContent = `${pct}%`;
+}
 
-    if (st.status === "ready") {
-      clearInterval(state.updatePollTimer);
-      state.updatePollTimer = null;
-      $("upd-message").textContent = "下好啦！点“装上并重启！”马上体验最新版。";
-      $("btn-upd-download").classList.add("hidden");
-      $("btn-upd-apply").classList.remove("hidden");
-    } else if (st.status === "error") {
-      clearInterval(state.updatePollTimer);
-      state.updatePollTimer = null;
-      $("upd-message").textContent = st.error || "下载半路断了，换个加速镜像再试一下？";
-      $("btn-upd-download").disabled = false;
+function pollUpdateDownload() {
+  stopUpdatePoll();
+  let errStreak = 0;
+  const step = async () => {
+    state.updatePollTimer = null;
+    if ($("update-modal")?.classList.contains("hidden")) return;
+    try {
+      const st = await getUpdateDownloadStatus();
+      errStreak = 0;
+      const wrap = $("upd-progress-wrap");
+      const fill = $("upd-progress-fill");
+      const text = $("upd-progress-text");
+      wrap.classList.remove("hidden");
+      const pct = Math.max(0, Math.min(100, Number(st.percent || 0)));
+      fill.style.width = `${pct}%`;
+      text.textContent = `${pct}%`;
+
+      if (st.status === "ready") {
+        $("upd-message").textContent = "下好啦！点“装上并重启！”马上体验最新版。";
+        $("btn-upd-download").classList.add("hidden");
+        $("btn-upd-apply").classList.remove("hidden");
+        return;
+      }
+      if (st.status === "error") {
+        $("upd-message").textContent = st.error || "下载半路断了，换个加速镜像再试一下？";
+        $("btn-upd-download").disabled = false;
+        return;
+      }
+    } catch (_) {
+      errStreak += 1;
+      if (errStreak >= 6) {
+        $("upd-message").textContent = "获取下载进度失败，请稍后重试。";
+        $("btn-upd-download").disabled = false;
+        return;
+      }
     }
-  }, 350);
+    state.updatePollTimer = setTimeout(step, 350);
+  };
+  state.updatePollTimer = setTimeout(step, 350);
 }
 
 $("btn-open-update").addEventListener("click", () => openUpdateModal(true));
 $("btn-lobby-update").addEventListener("click", () => openUpdateModal(true));
-$("btn-upd-close").addEventListener("click", () => $("update-modal").classList.add("hidden"));
+$("btn-upd-close").addEventListener("click", () => {
+  stopUpdatePoll();
+  $("update-modal").classList.add("hidden");
+});
 $("btn-upd-check").addEventListener("click", () => runManualUpdateCheck());
 
 $("btn-save-mirror").addEventListener("click", async () => {
@@ -890,10 +920,7 @@ function connectToRoom(rawAddr, nickname, { asSpectator = false, spectatorHost =
           state.you = null;
           state.lobby = null;
           state.game = null;
-          state.targetMode = null;
-          state.crossbowState = null;
-          state.assassinTargetSeat = null;
-          state.hoveredCardType = null;
+          resetInteractiveGameState();
           $("prompt-modal").classList.add("hidden");
           showScreen("connect");
           showToast("哎呀，和房主走散了，检查下网络再连吧。", true);
@@ -1765,6 +1792,8 @@ $("btn-mobile-chat").addEventListener("click", (event) => {
     state.chatCollapsed = false;
     syncChatPanelCollapseUI();
     $("chat-panel").scrollIntoView({ block: "nearest" });
+    const chatList = $("chat-messages");
+    if (chatList) chatList.scrollTop = chatList.scrollHeight;
   }
 });
 
@@ -1841,6 +1870,7 @@ $("nick-modal-input")?.addEventListener("keydown", (e) => {
 });
 $("btn-set-close")?.addEventListener("click", () => {
   state.capturingKeyField = null;
+  document.body.dataset.capturingKey = "0";
   $("settings-modal").classList.add("hidden");
 });
 document.querySelectorAll("[data-settings-tab]").forEach((btn) => {
@@ -2296,19 +2326,30 @@ $("btn-game-leave").addEventListener("click", () => {
   }
 });
 
+function resetInteractiveGameState() {
+  state.targetMode = null;
+  state.guardTargetSeat = null;
+  state.crossbowState = null;
+  state.assassinTargetSeat = null;
+  state.loyalistConfirmOpen = false;
+  state.imperialEdictCardId = null;
+  state.alchemistModalOpen = false;
+  state.alchemistSelected.clear();
+  state.emperorTargetSeat = null;
+  state.emperorSelected.clear();
+  state.hoveredCardType = null;
+  state.keyboardNavActive = false;
+  state.discardSelected.clear();
+  screens.game?.classList.remove("mobile-chat-open");
+  $("btn-mobile-chat")?.setAttribute("aria-expanded", "false");
+}
+
 async function leaveRoom() {
+  resetInteractiveGameState();
   if (state.offline) {
     clearTimeout(state.offline.timer);
     state.offline = null;
     document.body.classList.remove("single-player");
-    state.targetMode = null;
-    state.guardTargetSeat = null;
-    state.crossbowState = null;
-    state.assassinTargetSeat = null;
-    state.loyalistConfirmOpen = false;
-    state.imperialEdictCardId = null;
-    state.hoveredCardType = null;
-    state.discardSelected.clear();
     $("vfx-dom-layer").replaceChildren();
     requestOfflineGame({ type: "close" }).catch(() => {});
   }
@@ -2449,6 +2490,7 @@ function isSeatTargetable(p) {
     );
   }
   if (kind === "card_purify") {
+    if ((me.sealed_active || me.cowboy_target_seat) && p.seat !== g.my_seat) return false;
     if (isImmortalUndeadDying && p.seat === g.my_seat) return false;
     return (
       p.status === "alive" ||
@@ -2842,6 +2884,7 @@ function isCardUsable(card, me, g, isMyAction, isMyDiscard) {
       });
     }
     if (card.type === "purify") {
+      if (me.sealed_active || me.cowboy_target_seat) return false;
       return g.players.some((p) => {
         if (p.seat === me.seat || p.ghost_void_turns > 0) return false;
         if (me.dueling_knight_seat && p.seat !== me.dueling_knight_seat) return false;
@@ -2951,7 +2994,20 @@ function isCardUsable(card, me, g, isMyAction, isMyDiscard) {
     return me.ghost_void_turns === 0 && !me.dueling_knight_seat;
   }
   if (card.type === "peach_garden") {
-    return !me.dueling_knight_seat;
+    if (!me.dueling_knight_seat) return true;
+    const total = g.players.length;
+    const aliveSeats = new Set(g.players.filter((p) => p.status === "alive").map((p) => p.seat));
+    const neighbors = [];
+    for (const stepDir of [-1, 1]) {
+      for (let d = 1; d < total; d++) {
+        const s = ((me.seat - 1 + stepDir * d + total * 10) % total) + 1;
+        if (aliveSeats.has(s)) {
+          if (!neighbors.includes(s)) neighbors.push(s);
+          break;
+        }
+      }
+    }
+    return neighbors.every((n) => n === me.dueling_knight_seat);
   }
   return false;
 }
@@ -3003,10 +3059,14 @@ function renderGame() {
   const chatInput = $("chat-input");
   const chatSendBtn = $("btn-chat-send");
   if (chatInput && chatSendBtn) {
-    const chatBlocked = isSpectator && !g.settings.allow_spectator_chat;
+    const chatBlocked = Boolean(state.offline) || (isSpectator && !g.settings.allow_spectator_chat);
     chatInput.disabled = chatBlocked;
     chatSendBtn.disabled = chatBlocked;
-    chatInput.placeholder = chatBlocked ? "房主已禁止旁观者打字" : "按回车发条消息…";
+    chatInput.placeholder = state.offline
+      ? "单机模式暂不支持聊天"
+      : chatBlocked
+        ? "房主已禁止旁观者打字"
+        : "按回车发条消息…";
   }
 
   if (!isSpectator) {
@@ -3075,7 +3135,7 @@ function renderGame() {
       p.status === "dead" ? "dead" : "",
       targetable ? "targetable" : "",
       isFollowedSeat ? "following" : "",
-      inputMgr.joystickEnabled && focusedTargetSeat === p.seat ? "joy-focused" : "",
+      (inputMgr.joystickEnabled || state.keyboardNavActive) && focusedTargetSeat === p.seat ? "joy-focused" : "",
     ]
       .filter(Boolean)
       .join(" ");
@@ -3557,7 +3617,7 @@ function renderBottomHud(me) {
     const isSel =
       state.discardSelected.has(card.id) ||
       (state.targetMode && state.targetMode.cardId === card.id);
-    const isJoyFocus = inputMgr.joystickEnabled && idx === state.joyCardIndex;
+    const isJoyFocus = (inputMgr.joystickEnabled || state.keyboardNavActive) && idx === state.joyCardIndex;
     cardEl.className = `game-card card-${card.type} ${usable ? "" : "disabled"} ${isSel ? "selected" : ""} ${isJoyFocus ? "joy-focused" : ""}`;
     cardEl.innerHTML = `
       <div class="card-title-row">
@@ -4114,7 +4174,9 @@ function renderPromptModal(me) {
     return;
   }
 
-  if (state.alchemistModalOpen) {
+  const p = g.active_prompt;
+  if (!p) {
+    if (state.alchemistModalOpen) {
     const hand = me.hand || [];
     if (hand.length === 0) {
       state.alchemistModalOpen = false;
@@ -4251,7 +4313,7 @@ function renderPromptModal(me) {
     modal.classList.remove("hidden");
     const revealedRoles = new Set(g.players.filter((x) => x.revealed).map((x) => x.role));
     const pool = (g.available_roles && g.available_roles.length ? g.available_roles : Object.keys(ROLE_META)).filter(
-      (r) => r !== "assassin" && !revealedRoles.has(r)
+      (r) => (me.role !== "assassin" || r !== "assassin") && !revealedRoles.has(r)
     );
     const btnsHtml = pool
       .map((r) => {
@@ -4318,11 +4380,16 @@ function renderPromptModal(me) {
     return;
   }
 
-  const p = g.active_prompt;
-  if (!p) {
-    modal.classList.add("hidden");
-    return;
+  modal.classList.add("hidden");
+  return;
   }
+
+  // Server active_prompt has priority over any pending client-local modal!
+  state.alchemistModalOpen = false;
+  state.emperorTargetSeat = null;
+  state.loyalistConfirmOpen = false;
+  state.assassinTargetSeat = null;
+  state.imperialEdictCardId = null;
 
   if (p.type === "nullify_trick" && p.target_seat === me.seat) {
     modal.classList.remove("hidden");
@@ -4526,5 +4593,9 @@ function renderPromptModal(me) {
 
   modal.classList.add("hidden");
 }
+
+document.addEventListener("pointerdown", () => {
+  state.keyboardNavActive = false;
+}, { passive: true });
 
 bootstrapApp();

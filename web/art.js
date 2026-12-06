@@ -933,6 +933,7 @@ export class VFXCanvas {
     this.lastSpringTime = 0;
     this.hitStopUntil = 0;
     this.tableActive = false;
+    this._timers = new Set();
 
     this._resize = this._resize.bind(this);
     this._loop = this._loop.bind(this);
@@ -973,10 +974,30 @@ export class VFXCanvas {
     }
   }
 
+  _later(fn, delayMs) {
+    const id = setTimeout(() => {
+      this._timers.delete(id);
+      if (this.tableActive) fn();
+    }, delayMs);
+    this._timers.add(id);
+    return id;
+  }
+
   setTableActive(active, currentSeat = null) {
     this.tableActive = Boolean(active);
     this.currentTurnSeat = currentSeat;
-    if (this.tableActive && this.quality !== "low") {
+    if (!this.tableActive) {
+      for (const id of this._timers) clearTimeout(id);
+      this._timers.clear();
+      this.effects = [];
+      this.particles = [];
+      if (this.raf) {
+        cancelAnimationFrame(this.raf);
+        this.raf = null;
+      }
+      return;
+    }
+    if (this.quality !== "low") {
       this.ensureRunning();
     }
   }
@@ -1066,9 +1087,10 @@ export class VFXCanvas {
       const to = pos(evt.target_seat);
       const color = "#ff4757";
       this.effects.push({ kind: "projectile", from, to, color, start: now, duration: 540 });
-      setTimeout(() => {
+      this._later(() => {
         this._spawnToonBurst(to, color, "diamond", 10, 175, 13, 560);
         this._spawnToonBurst(to, "#ffffff", "puff", 6, 105, 16, 480);
+        this.ensureRunning();
       }, 420);
     } else if (evt.type === "card_crossbow") {
       const from = pos(evt.source_seat);
@@ -1077,16 +1099,20 @@ export class VFXCanvas {
       for (let i = 0; i < count; i++) {
         this.effects.push({ kind: "projectile", from, to, color: "#ef4444", start: now + i * 110, duration: 420 });
       }
-      setTimeout(() => this._spawnToonBurst(to, "#ef4444", "diamond", 14, 190, 14, 620), 360);
+      this._later(() => {
+        this._spawnToonBurst(to, "#ef4444", "diamond", 14, 190, 14, 620);
+        this.ensureRunning();
+      }, 360);
     } else if (evt.type === "card_slash") {
       const from = pos(evt.source_seat);
       const to = pos(evt.target_seat);
       const color = "#ffb800";
       this.triggerHitStop(75);
       this.effects.push({ kind: "comic_slash", from, to, color, start: now, duration: 680 });
-      setTimeout(() => {
+      this._later(() => {
         this._spawnToonBurst(to, color, "star", 12, 200, 16, 660);
         this._spawnToonBurst(to, "#fff3c4", "puff", 7, 130, 17, 560);
+        this.ensureRunning();
       }, 310);
     } else if (evt.type === "skill_cowboy_fire") {
       const from = pos(evt.source_seat);
@@ -1252,8 +1278,8 @@ export class VFXCanvas {
     const palette = ["#ffc312", "#ff4757", "#2ed573", "#38bdf8", "#a855f7", "#ff5ca8"];
     const waves = this.quality === "low" ? 4 : 8;
     for (let i = 0; i < waves; i++) {
-      setTimeout(() => {
-        if (!this.width || !this.height) return;
+      this._later(() => {
+        if (!this.tableActive || !this.width || !this.height) return;
         const pt = {
           x: this.width * (0.18 + Math.random() * 0.64),
           y: this.height * (0.16 + Math.random() * 0.44),

@@ -209,10 +209,10 @@ export class SoundEngine {
     }
 
     const token = ++this._bgmTransitionId;
-    const targetGain = this._effectiveBgmGain();
 
     const startFromZero = () => {
       if (token !== this._bgmTransitionId) return;
+      const targetGain = this._effectiveBgmGain();
       try {
         if (nextUrl && nextUrl !== this._currentBgmUrl) {
           this._currentBgmUrl = nextUrl;
@@ -228,10 +228,18 @@ export class SoundEngine {
       }
       this._bgmFadeMult = 0.0;
       this._applyBgmVolumeNow();
+      this._pendingBgmRestart = false;
       const playProm = audio.play();
       if (playProm && typeof playProm.catch === "function") {
         playProm.catch(() => {
           this._pendingBgmRestart = true;
+          const retryUnlock = () => {
+            window.removeEventListener("pointerdown", retryUnlock);
+            window.removeEventListener("keydown", retryUnlock);
+            this.unlockFromGesture();
+          };
+          window.addEventListener("pointerdown", retryUnlock, { passive: true });
+          window.addEventListener("keydown", retryUnlock, { passive: true });
         });
       }
       this._fadeBgmMult(0.0, 1.0, 160);
@@ -262,12 +270,19 @@ export class SoundEngine {
     const shouldPlay = this._unlocked && !this._suspended && this._windowFocused && targetGain > 0.002;
     this._applyBgmVolumeNow();
     if (shouldPlay) {
+      if (this._pendingBgmRestart) {
+        this._pendingBgmRestart = false;
+        this.restartBgm();
+        return;
+      }
       if (audio.paused) {
         this._bgmFadeMult = 0.0;
         this._applyBgmVolumeNow();
         const playProm = audio.play();
         if (playProm && typeof playProm.catch === "function") {
-          playProm.catch(() => {});
+          playProm.catch(() => {
+            this._pendingBgmRestart = true;
+          });
         }
         this._fadeBgmMult(0.0, 1.0, 140);
       }
@@ -460,6 +475,8 @@ export class VoiceChat {
     this.source = null;
     this.processor = null;
     this.transmitting = false;
+    this._wantTransmit = false;
+    this._pipelinePromise = null;
     this.loopback = false;
     this.speakerNextTime = new Map();
     this.keyBound = false;
@@ -486,46 +503,56 @@ export class VoiceChat {
   }
 
   async _ensureAudioPipeline() {
-    if (!this.ctx) {
-      const AC = window.AudioContext || window.webkitAudioContext;
-      this.ctx = new AC();
+    if (this._pipelinePromise) {
+      return this._pipelinePromise;
     }
-    if (this.ctx.state === "suspended") {
-      await this.ctx.resume();
-    }
-    if (!this.stream) {
-      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-        throw new Error("没拿到麦克风权限，检查下系统或应用设置再试麦吧。");
+    this._pipelinePromise = (async () => {
+      if (!this.ctx) {
+        const AC = window.AudioContext || window.webkitAudioContext;
+        this.ctx = new AC();
       }
-      this.stream = await navigator.mediaDevices.getUserMedia({
-        audio: {
-          echoCancellation: true,
-          noiseSuppression: true,
-          autoGainControl: true,
-        },
-      });
-      this.source = this.ctx.createMediaStreamSource(this.stream);
-      this.processor = this.ctx.createScriptProcessor(4096, 1, 1);
-      const silentGain = this.ctx.createGain();
-      silentGain.gain.value = 0;
-
-      this.processor.onaudioprocess = (ev) => {
-        if (!this.transmitting) return;
-        const input = ev.inputBuffer.getChannelData(0);
-        const pcm = this._downsampleToInt16(input, this.ctx.sampleRate, TARGET_SAMPLE_RATE);
-        if (this.loopback) {
-          this._playPcm(0, pcm.buffer);
-        } else {
-          const frame = new Uint8Array(1 + pcm.byteLength);
-          frame[0] = VOICE_MAGIC;
-          frame.set(new Uint8Array(pcm.buffer), 1);
-          this.sendBinary(frame);
+      if (this.ctx.state === "suspended") {
+        await this.ctx.resume();
+      }
+      if (!this.stream) {
+        if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+          throw new Error("没拿到麦克风权限，检查下系统或应用设置再试麦吧。");
         }
-      };
+        this.stream = await navigator.mediaDevices.getUserMedia({
+          audio: {
+            echoCancellation: true,
+            noiseSuppression: true,
+            autoGainControl: true,
+          },
+        });
+        this.source = this.ctx.createMediaStreamSource(this.stream);
+        this.processor = this.ctx.createScriptProcessor(4096, 1, 1);
+        const silentGain = this.ctx.createGain();
+        silentGain.gain.value = 0;
 
-      this.source.connect(this.processor);
-      this.processor.connect(silentGain);
-      silentGain.connect(this.ctx.destination);
+        this.processor.onaudioprocess = (ev) => {
+          if (!this.transmitting) return;
+          const input = ev.inputBuffer.getChannelData(0);
+          const pcm = this._downsampleToInt16(input, this.ctx.sampleRate, TARGET_SAMPLE_RATE);
+          if (this.loopback) {
+            this._playPcm(0, pcm.buffer);
+          } else {
+            const frame = new Uint8Array(1 + pcm.byteLength);
+            frame[0] = VOICE_MAGIC;
+            frame.set(new Uint8Array(pcm.buffer), 1);
+            this.sendBinary(frame);
+          }
+        };
+
+        this.source.connect(this.processor);
+        this.processor.connect(silentGain);
+        silentGain.connect(this.ctx.destination);
+      }
+    })();
+    try {
+      await this._pipelinePromise;
+    } finally {
+      this._pipelinePromise = null;
     }
   }
 
@@ -542,26 +569,32 @@ export class VoiceChat {
   }
 
   async startTalking(loopback = false) {
+    this._wantTransmit = true;
     if (this.transmitting) return;
     this.loopback = loopback;
     try {
       await this._ensureAudioPipeline();
+      if (!this._wantTransmit) return;
       this.transmitting = true;
       this.onStatusChange(true, null);
     } catch (err) {
+      this._wantTransmit = false;
       this.transmitting = false;
       this.onStatusChange(false, err.message || "无法开启麦克风");
     }
   }
 
   stopTalking() {
-    if (!this.transmitting) return;
-    this.transmitting = false;
+    this._wantTransmit = false;
+    const wasTransmitting = this.transmitting;
     const wasLoopback = this.loopback;
+    this.transmitting = false;
     this.loopback = false;
-    this.onStatusChange(false, null);
-    if (!wasLoopback && this.sendJson) {
-      this.sendJson({ type: "voice_stop" });
+    if (wasTransmitting) {
+      this.onStatusChange(false, null);
+      if (!wasLoopback && this.sendJson) {
+        this.sendJson({ type: "voice_stop" });
+      }
     }
   }
 

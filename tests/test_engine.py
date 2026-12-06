@@ -2427,6 +2427,174 @@ class TestGameEngineRules(unittest.TestCase):
         self.assertEqual(eng_e.winner, "echo")
         self.assertEqual(eng_e.get_state_for(echo.player_id)["winner_name"], "独立阵营")
 
+    def test_v144_audit_bugfixes_and_privacy(self):
+        # 1. Priority 4 must NOT bypass Mom's unspent passive revive!
+        eng_p4 = start_playing_engine(classic_settings(initial_hp=2, dying_rounds=1))
+        mom = seat_of(eng_p4, "mom")
+        guard = seat_of(eng_p4, "guard")
+        killer = seat_of(eng_p4, "killer")
+        assassin = seat_of(eng_p4, "assassin")
+        loyalist = seat_of(eng_p4, "loyalist")
+        demon = seat_of(eng_p4, "demon")
+        guard.status = "dead"
+        loyalist.status = "dead"
+        demon.status = "dead"
+        killer.known_roles[assassin.seat] = "assassin"
+        assassin.known_roles[killer.seat] = "killer"
+        eng_p4._apply_damage(mom.seat, mom.hp, source_seat=killer.seat, allow_self_save=False)
+        self.assertEqual(mom.status, "dying")
+        self.assertEqual(eng_p4.phase, "playing")  # NOT prematurely won by Priority 4!
+
+        # 2. All-dying softlock prevention -> steps dying countdown until Mom revives cleanly
+        eng_ad = start_playing_engine(classic_settings(initial_hp=2, dying_rounds=2))
+        m2 = seat_of(eng_ad, "mom")
+        k2 = seat_of(eng_ad, "killer")
+        for p in eng_ad.players:
+            if p not in (m2, k2):
+                p.status = "dead"
+                p.hp = 0
+        eng_ad.current_seat = k2.seat
+        eng_ad._handle_zero_hp(m2, force_instant_dead=False)
+        eng_ad._handle_zero_hp(k2, force_instant_dead=False)
+        m2.dying_rounds_left = 1
+        k2.dying_rounds_left = 2
+        eng_ad._advance_turn(k2.seat)
+        self.assertEqual(m2.status, "alive")
+        self.assertEqual(m2.hp, 1)
+
+        # 3. Assassin killing off-turn current_seat advances turn & player_dead redacts hidden role
+        eng_as = start_playing_engine(
+            RoomSettings(
+                player_count=6,
+                role_pool_mode="custom",
+                enabled_roles=["mom", "guard", "doctor", "killer", "assassin", "demon"],
+                initial_hp=4,
+                skills_anytime=True,
+                reveal_on_death=False,
+            )
+        )
+        as_p = seat_of(eng_as, "assassin")
+        doc = seat_of(eng_as, "doctor")
+        grd = seat_of(eng_as, "guard")
+        doc.hp = 1
+        doc.revealed = False
+        grd.revealed = False
+        eng_as.current_seat = doc.seat
+        eng_as.sub_phase = "action"
+        eng_as.perform_action(as_p.player_id, {"type": "skill_assassin", "target_seat": doc.seat, "guessed_role": "doctor"})
+        self.assertEqual(doc.status, "dead")
+        self.assertNotEqual(eng_as.current_seat, doc.seat)
+
+        eng_pv = start_playing_engine(
+            RoomSettings(
+                player_count=6,
+                role_pool_mode="custom",
+                enabled_roles=["mom", "guard", "doctor", "killer", "assassin", "demon"],
+                initial_hp=1,
+                reveal_on_death=False,
+            )
+        )
+        d_pv = seat_of(eng_pv, "doctor")
+        g_pv = seat_of(eng_pv, "guard")
+        d_pv.revealed = False
+        eng_pv._mark_thoroughly_dead(d_pv, badge="阵亡", target_text="test")
+        g_events = eng_pv.get_state_for(g_pv.player_id)["events"]
+        dead_evts = [e for e in g_events if e["type"] == "player_dead" and e["seat"] == d_pv.seat]
+        self.assertTrue(dead_evts)
+        self.assertIsNone(dead_evts[-1]["role"])
+        spec_events = eng_pv.get_state_for_spectator(god_view=False)["events"]
+        self.assertIsNone([e for e in spec_events if e["type"] == "player_dead" and e["seat"] == d_pv.seat][-1]["role"])
+
+        # 4. Discard phase auto-finishes if Emperor/Thief reduces hand <= max_hand_size
+        eng_dc = start_playing_engine(
+            RoomSettings(
+                player_count=6,
+                role_pool_mode="custom",
+                enabled_roles=["mom", "emperor", "thief", "killer", "assassin", "demon"],
+                max_hand_size=5,
+                skills_anytime=True,
+            )
+        )
+        emp = seat_of(eng_dc, "emperor")
+        klr = seat_of(eng_dc, "killer")
+        eng_dc.current_seat = emp.seat
+        eng_dc.sub_phase = "discard"
+        emp.hand = [{"id": f"c{i}", "type": "strike"} for i in range(6)]
+        eng_dc.perform_action(
+            emp.player_id,
+            {"type": "skill_emperor", "target_seat": klr.seat, "card_ids": ["c0", "c1", "c2"]},
+        )
+        self.assertNotEqual(eng_dc.sub_phase, "discard")
+        self.assertNotEqual(eng_dc.current_seat, emp.seat)
+
+        # 5. Echo copying Knight keeps duel active; Echo copying Undead survives Reaper/Assassin 1-shot; Echo Demon kills Mom wins
+        eng_ek = start_playing_engine(
+            RoomSettings(
+                player_count=6,
+                role_pool_mode="custom",
+                enabled_roles=["mom", "knight", "undead", "reaper", "killer", "echo"],
+                initial_hp=4,
+                skills_anytime=True,
+            )
+        )
+        echo_k = seat_of(eng_ek, "echo")
+        knight_k = seat_of(eng_ek, "knight")
+        killer_k = seat_of(eng_ek, "killer")
+        mom_k = seat_of(eng_ek, "mom")
+        reaper_k = seat_of(eng_ek, "reaper")
+        undead_k = seat_of(eng_ek, "undead")
+        eng_ek.current_seat = echo_k.seat
+        eng_ek.sub_phase = "action"
+        eng_ek.perform_action(echo_k.player_id, {"type": "skill_echo", "target_seat": knight_k.seat})
+        eng_ek.perform_action(echo_k.player_id, {"type": "skill_knight", "target_seat": killer_k.seat})
+        self.assertEqual(echo_k.echo_copied_role, "knight")
+        self.assertEqual(echo_k.knight_duel_target_seat, killer_k.seat)
+        eng_ek.current_seat = killer_k.seat
+        eng_ek.sub_phase = "action"
+        killer_k.hand = [{"id": "kst", "type": "strike"}]
+        with self.assertRaises(GameError):
+            eng_ek.perform_action(killer_k.player_id, {"type": "play_strike", "card_id": "kst", "target_seat": mom_k.seat})
+
+        # Echo copies Undead & survives Reaper execute (goes dying instead of instant death)
+        echo_k.knight_duel_target_seat = None
+        echo_k.echo_copied_role = None
+        echo_k.echo_cooldown = 0
+        eng_ek.current_seat = echo_k.seat
+        eng_ek.perform_action(echo_k.player_id, {"type": "skill_echo", "target_seat": undead_k.seat})
+        echo_k.hp = 1
+        eng_ek.perform_action(reaper_k.player_id, {"type": "skill_reaper", "target_seat": echo_k.seat})
+        self.assertEqual(echo_k.status, "dying")
+
+        # 6. Chaos redirect on Poison respects Emperor ward
+        eng_cp = start_playing_engine(
+            RoomSettings(
+                player_count=6,
+                role_pool_mode="custom",
+                enabled_roles=["mom", "emperor", "guard", "killer", "assassin", "demon"],
+                initial_hp=4,
+                skills_anytime=True,
+            )
+        )
+        emp_c = seat_of(eng_cp, "emperor")
+        klr_c = seat_of(eng_cp, "killer")
+        grd_c = seat_of(eng_cp, "guard")
+        eng_cp.current_seat = emp_c.seat
+        eng_cp.sub_phase = "action"
+        emp_c.hand = [{"id": f"ec{i}", "type": "strike"} for i in range(3)]
+        eng_cp.perform_action(emp_c.player_id, {"type": "skill_emperor", "target_seat": klr_c.seat, "card_ids": ["ec0", "ec1", "ec2"]})
+        klr_c.chaos_active = True
+        klr_c.hand = [{"id": "kp_c", "type": "poison"}]
+        eng_cp.current_seat = klr_c.seat
+        eng_cp.sub_phase = "action"
+        # Force rng.choice to pick emp_c during chaos redirect
+        orig_choice = eng_cp.rng.choice
+        try:
+            eng_cp.rng.choice = lambda seq: emp_c if emp_c in seq else orig_choice(seq)
+            eng_cp.perform_action(klr_c.player_id, {"type": "play_poison", "card_id": "kp_c", "target_seat": grd_c.seat})
+        finally:
+            eng_cp.rng.choice = orig_choice
+        self.assertIsNone(emp_c.poison_stage)
+
 
 if __name__ == "__main__":
     unittest.main()

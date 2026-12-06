@@ -128,10 +128,13 @@ def _pick_attack_target(
     if not alive_others:
         return None
 
-    # Independent solo avoids killing Mom while Killer faction still alive (Wait: killer wins if mom dies)
+    # Independent solo avoids killing Mom while Killer faction still alive (using only visible knowledge)
     if _is_solo_faction(bot.faction):
         killer_alive = any(
-            p.faction == "killer" and p.status == "alive" for p in engine.players
+            p.seat != bot.seat
+            and p.status == "alive"
+            and (_known_faction_for(bot, p.seat, engine) in ("killer", None))
+            for p in engine.players
         )
         non_mom = [
             p for p in alive_others if _known_role_for(bot, p.seat, engine) != "mom"
@@ -302,7 +305,7 @@ def find_pending_bot_action(
                         if p.seat != cur.seat
                         and p.status == "dying"
                         and p.miracle_heal_buff
-                        and _is_teammate(cur, _known_role_for(cur, p.seat, engine))
+                        and _is_teammate(cur, _known_role_for(cur, p.seat, engine), engine, p.seat)
                     ],
                     engine,
                 )
@@ -409,7 +412,7 @@ def find_pending_bot_action(
                 for p in engine.players
                 if p.status == "dying"
                 and p.miracle_heal_buff
-                and _is_teammate(cur, _known_role_for(cur, p.seat, engine))
+                and _is_teammate(cur, _known_role_for(cur, p.seat, engine), engine, p.seat)
             ],
             engine,
         )
@@ -430,7 +433,7 @@ def find_pending_bot_action(
             [p for p in engine.players if p.status in ("alive", "dying") and not p.miracle_heal_buff],
             engine,
         )
-        m_team = [p for p in m_cands if p.seat == cur.seat or _is_teammate(cur, _known_role_for(cur, p.seat, engine))]
+        m_team = [p for p in m_cands if p.seat == cur.seat or _is_teammate(cur, _known_role_for(cur, p.seat, engine), engine, p.seat)]
         if m_team and any(p.hp < p.max_hp or p.status == "dying" for p in m_team):
             m_team.sort(key=lambda p: p.hp)
             return cur.player_id, {"type": "play_miracle_heal", "card_id": miracle["id"], "target_seat": m_team[0].seat}
@@ -452,7 +455,7 @@ def find_pending_bot_action(
         )
         for dp in dying_players:
             r = _known_role_for(cur, dp.seat, engine)
-            if _is_teammate(cur, r):
+            if _is_teammate(cur, r, engine, dp.seat):
                 return cur.player_id, {
                     "type": "play_peach_revive",
                     "card_id": peach["id"],
@@ -467,7 +470,7 @@ def find_pending_bot_action(
                 and p.status == "alive"
                 and p.hp < p.max_hp
                 and (p.anti_heal_turns == 0 or p.poison_revealed)
-                and _is_teammate(cur, _known_role_for(cur, p.seat, engine))
+                and _is_teammate(cur, _known_role_for(cur, p.seat, engine), engine, p.seat)
             ],
             engine,
         )
@@ -494,7 +497,7 @@ def find_pending_bot_action(
                 if p.seat != cur.seat
                 and p.status in ("alive", "dying")
                 and len(p.hand) > len(cur.hand)
-                and not _is_teammate(cur, _known_role_for(cur, p.seat, engine))
+                and not _is_teammate(cur, _known_role_for(cur, p.seat, engine), engine, p.seat)
             ],
             engine,
         )
@@ -555,7 +558,13 @@ def find_pending_bot_action(
             cur,
             _apply_knight_duel_filter(
                 cur,
-                [p for p in engine.players if p.seat != cur.seat and p.status == "alive" and p.role not in ("bounty", "trickster", "echo")],
+                [
+                    p
+                    for p in engine.players
+                    if p.seat != cur.seat
+                    and p.status == "alive"
+                    and _known_role_for(cur, p.seat, engine) not in ("bounty", "trickster", "echo")
+                ],
                 engine,
             ),
             engine,
@@ -600,8 +609,10 @@ def find_pending_bot_action(
         )
         if s_cands:
             non_teammate_cands = [p for p in s_cands if not _is_teammate(cur, None, engine, p.seat)]
-            chosen_s = (non_teammate_cands[0] if non_teammate_cands else s_cands[0])
-            return cur.player_id, {"type": "skill_succubus", "target_seat": chosen_s.seat}
+            dying_mate_cands = [p for p in s_cands if p.status == "dying"]
+            chosen_s = non_teammate_cands[0] if non_teammate_cands else (dying_mate_cands[0] if dying_mate_cands else None)
+            if chosen_s is not None:
+                return cur.player_id, {"type": "skill_succubus", "target_seat": chosen_s.seat}
 
     if eff_role == "thief" and (is_echo_copy or (not cur.thief_skill_used and cur.thief_cooldown == 0)):
         th_cands = _apply_emperor_filter(
@@ -620,9 +631,13 @@ def find_pending_bot_action(
                 return cur.player_id, {"type": "skill_thief", "target_seat": non_mate_th[0].seat}
 
     if eff_role == "bishop" and (is_echo_copy or (not cur.bishop_skill_used and cur.bishop_cooldown == 0 and cur.bishop_effect_target_seat is None)):
-        b_cands = _apply_knight_duel_filter(
+        b_cands = _apply_emperor_filter(
             cur,
-            [p for p in engine.players if p.status == "alive"],
+            _apply_knight_duel_filter(
+                cur,
+                [p for p in engine.players if p.status == "alive"],
+                engine,
+            ),
             engine,
         )
         b_team = [p for p in b_cands if p.seat == cur.seat or _is_teammate(cur, None, engine, p.seat)]
@@ -697,7 +712,7 @@ def find_pending_bot_action(
         known_enemies = [
             (p, _known_role_for(cur, p.seat, engine))
             for p in ass_candidates
-            if _known_role_for(cur, p.seat, engine) and _is_enemy(cur, _known_role_for(cur, p.seat, engine))
+            if _known_role_for(cur, p.seat, engine) and _is_enemy(cur, _known_role_for(cur, p.seat, engine), engine, p.seat)
         ]
         if known_enemies:
             known_enemies.sort(key=lambda pair: (0 if pair[1] == "mom" else 1, -pair[0].hp))
@@ -784,7 +799,7 @@ def find_pending_bot_action(
         and not cur.wine_buff
         and not cur.wine_used_this_turn
         and any(c["type"] in ("strike", "crossbow") for c in cur.hand)
-        and _pick_attack_target(cur, engine, rng) is not None
+        and _pick_attack_target(cur, engine, rng, include_dying_undead=True) is not None
     ):
         wine = next((c for c in cur.hand if c["type"] == "wine"), None)
         if wine:

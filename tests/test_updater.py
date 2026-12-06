@@ -58,6 +58,18 @@ class TestVersionAndUpdater(unittest.IsolatedAsyncioTestCase):
             self.assertNotIn("timeout /t", content)
             bat.unlink(missing_ok=True)
 
+            # Zip injection-safe env var usage & URL safety check
+            zdl = Path(tmp) / "a';calc;'.zip"
+            zdl.write_bytes(b"pk")
+            zbat = generate_pc_updater_script(zdl, Path(tmp), 999998, target)
+            zcontent = zbat.read_text(encoding="utf-8")
+            self.assertIn("$env:KM_UPD_SRC", zcontent)
+            zbat.unlink(missing_ok=True)
+
+            self.assertFalse(UpdateManager._is_safe_download_url("http://127.0.0.1:8080/evil.exe"))
+            self.assertFalse(UpdateManager._is_safe_download_url("file:///C:/Windows/System32/calc.exe"))
+            self.assertTrue(UpdateManager._is_safe_download_url("https://github.com/DirXyz/killmom/releases/download/v1.4.4/KillMom.exe"))
+
     async def test_update_check_normal_and_rate_limit(self):
         mode = {"status": "update"}
 

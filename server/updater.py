@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import asyncio
+import ipaddress
 import os
+import re
 import subprocess
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
+from urllib.parse import urlparse
 
 import aiohttp
 
@@ -101,12 +104,18 @@ def generate_pc_updater_script(
 
     if is_zip:
         extract_dir = str(target_path.resolve())
+        safe_src = src.replace('"', "")
+        safe_dir = extract_dir.replace('"', "")
         replace_cmd = (
-            f'powershell -NoProfile -ExecutionPolicy Bypass -Command '
-            f'"Expand-Archive -Path \'{src}\' -DestinationPath \'{extract_dir}\' -Force"'
+            f'set "KM_UPD_SRC={safe_src}"\r\n'
+            f'set "KM_UPD_DST={safe_dir}"\r\n'
+            'powershell -NoProfile -ExecutionPolicy Bypass -Command '
+            '"Expand-Archive -LiteralPath $env:KM_UPD_SRC -DestinationPath $env:KM_UPD_DST -Force"'
         )
     else:
-        replace_cmd = f'copy /Y "{src}" "{dst}" >nul'
+        safe_src = src.replace('"', "")
+        safe_dst = dst.replace('"', "")
+        replace_cmd = f'copy /Y "{safe_src}" "{safe_dst}" >nul'
 
     script_content = (
         "@echo off\r\n"
@@ -247,13 +256,39 @@ class UpdateManager:
             "mirror_prefix": mirror_prefix,
         }
 
+    @staticmethod
+    def _is_safe_download_url(raw_url: str) -> bool:
+        try:
+            parsed = urlparse(str(raw_url or "").strip())
+        except Exception:
+            return False
+        if parsed.scheme not in ("https", "http"):
+            return False
+        host = (parsed.hostname or "").strip().lower()
+        if not host or host in ("localhost",):
+            return False
+        try:
+            ip = ipaddress.ip_address(host)
+            if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved:
+                return False
+        except ValueError:
+            pass
+        return True
+
     def start_download(
         self, download_url: str, filename: str, mirror_prefix: str = ""
     ) -> Dict[str, Any]:
         if self._download_task and not self._download_task.done():
             return {"ok": True, **self.download_state.to_dict()}
 
-        safe_name = Path(filename or "KillMom-update.exe").name
+        final_url = apply_mirror_prefix(download_url, mirror_prefix)
+        if not self._is_safe_download_url(final_url):
+            return {"ok": False, "error": "不允许的更新包下载地址。"}
+
+        raw_name = Path(str(filename or "KillMom-update.exe")).name
+        safe_name = re.sub(r"[^A-Za-z0-9._-]", "_", raw_name).strip(".")
+        if not safe_name or safe_name in (".", ".."):
+            safe_name = "KillMom-update.exe"
         out_path = get_updates_dir() / safe_name
         self.download_state = DownloadState(
             status="downloading",
@@ -263,7 +298,6 @@ class UpdateManager:
             file_path=str(out_path),
             error=None,
         )
-        final_url = apply_mirror_prefix(download_url, mirror_prefix)
         self._download_task = asyncio.create_task(self._download_worker(final_url, out_path))
         return {"ok": True, **self.download_state.to_dict()}
 
