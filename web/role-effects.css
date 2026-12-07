@@ -400,6 +400,65 @@
   14%, 85% { opacity: 1; transform: translate(-50%, 0); }
 }
 
+.role-card-illustrated {
+  width: 100%;
+  height: 100%;
+  display: block;
+  opacity: 0.96;
+  filter: saturate(1.12) contrast(1.04);
+}
+
+.seat-pod[data-role="echo"],
+.seat-pod[data-role="vampire"],
+.seat-pod[data-role="bishop"],
+.seat-pod[data-role="alchemist"],
+.seat-pod[data-role="ghost"],
+.seat-pod[data-role="emperor"],
+.seat-pod[data-role="succubus"],
+.seat-pod[data-role="thief"] {
+  color: #f8fafc;
+}
+
+.seat-pod[data-role="echo"] .role-card-art::after,
+.seat-pod[data-role="vampire"] .role-card-art::after,
+.seat-pod[data-role="bishop"] .role-card-art::after,
+.seat-pod[data-role="alchemist"] .role-card-art::after,
+.seat-pod[data-role="ghost"] .role-card-art::after,
+.seat-pod[data-role="emperor"] .role-card-art::after,
+.seat-pod[data-role="succubus"] .role-card-art::after,
+.seat-pod[data-role="thief"] .role-card-art::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(90deg, rgba(6, 9, 18, 0.72) 0%, rgba(6, 9, 18, 0.36) 52%, rgba(6, 9, 18, 0.04) 100%);
+}
+
+.skill-art-svg {
+  width: 100%;
+  height: 100%;
+  filter: drop-shadow(0 0 10px rgba(255, 255, 255, 0.35));
+}
+
+.role-card-impact .skill-art-svg {
+  width: 72%;
+  height: 72%;
+  opacity: 0.9;
+}
+
+@keyframes roleSvgPulse {
+  0% { opacity: 0; transform: translate(-50%, -50%) scale(0.55) rotate(-14deg); }
+  22% { opacity: 1; transform: translate(-50%, -50%) scale(1.08) rotate(2deg); }
+  75% { opacity: 0.95; transform: translate(-50%, -50%) scale(1) rotate(0deg); }
+  100% { opacity: 0; transform: translate(-50%, -58%) scale(1.18); }
+}
+
+.role-effect-svg {
+  width: min(104px, 76%);
+  aspect-ratio: 1;
+  animation: roleSvgPulse 1100ms ease-out both;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .role-card-impact { animation: none; opacity: .65; }
   .role-effect { animation: none; transform: translate(-50%, -50%); }

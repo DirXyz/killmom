@@ -90,7 +90,7 @@ ROLES: Dict[str, Dict[str, str]] = {
         "faction": "killer",
         "faction_name": "杀手阵营",
         "skill_name": "亡灵不灭",
-        "description": "被动技能：第1轮濒死与常人无异；超过1轮暴露身份进入不灭阶段（每回合仅抽1张牌，可对别人出【桃】/【净化】，仅限【斩】或【酒杀】击杀，且可用1张【闪】或【无懈可击】躲避），不灭复活减1上限并回满血。",
+        "description": "被动技能：第1轮濒死与常人无异；超过1轮暴露身份进入不灭阶段（每回合仅抽1张牌，可对别人出【桃】/【净化】或对自己出【桃】/【酒】自救复活，仅限【斩】或【酒杀】击杀，且可用1张【闪】或【无懈可击】躲避），不灭复活减1上限并回满血。",
     },
     "reaper": {
         "id": "reaper",
@@ -162,7 +162,7 @@ ROLES: Dict[str, Dict[str, str]] = {
         "faction": "mom",
         "faction_name": "妈妈阵营",
         "skill_name": "御驾亲征",
-        "description": "默认4回合CD（2回合效果结束后开始转CD，可调，0为一次性）：无需弃牌直接发动，清除自身中毒、禁疗与混沌，2回合内无法被决斗牌/骑士决斗/恶魔单挑/魅惑/盗窃/人格复制选中，且免疫混乱、中毒、禁疗、过河拆桥、顺手牵羊与偷梁换柱；可正常受到伤害。",
+        "description": "默认5回合CD（2回合效果结束后开始转CD，可调，0为一次性）：无需弃牌直接发动，清除自身中毒、禁疗与混沌，2回合内无法被骑士决斗/魅惑/盗窃/人格复制选中，且免疫混乱、中毒、禁疗、过河拆桥、顺手牵羊与偷梁换柱；可正常受到伤害、被【决斗】牌选中或被恶魔之子单挑。",
     },
     "vampire": {
         "id": "vampire",
@@ -511,8 +511,9 @@ class RoomSettings:
     succubus_cooldown_turns: int = 0
     alchemist_cooldown_turns: int = 3
     bishop_cooldown_turns: int = 3
-    emperor_cooldown_turns: int = 4
+    emperor_cooldown_turns: int = 5
     thief_cooldown_turns: int = 3
+    require_player_ready: bool = False
 
     def __post_init__(self) -> None:
         self.player_count = max(4, min(15, int(self.player_count)))
@@ -609,7 +610,7 @@ class RoomSettings:
         succubus_cooldown_turns = _clamp_int(data.get("succubus_cooldown_turns"), 0, 0, 10)
         alchemist_cooldown_turns = _clamp_int(data.get("alchemist_cooldown_turns"), 3, 0, 10)
         bishop_cooldown_turns = _clamp_int(data.get("bishop_cooldown_turns"), 3, 0, 10)
-        emperor_cooldown_turns = _clamp_int(data.get("emperor_cooldown_turns"), 4, 0, 10)
+        emperor_cooldown_turns = _clamp_int(data.get("emperor_cooldown_turns"), 5, 0, 10)
         thief_cooldown_turns = _clamp_int(data.get("thief_cooldown_turns"), 3, 0, 10)
 
         has_faction_keys = any(
@@ -683,6 +684,7 @@ class RoomSettings:
             bishop_cooldown_turns=bishop_cooldown_turns,
             emperor_cooldown_turns=emperor_cooldown_turns,
             thief_cooldown_turns=thief_cooldown_turns,
+            require_player_ready=_to_bool(data.get("require_player_ready"), False),
         )
 
     def to_dict(self) -> Dict[str, Any]:
@@ -728,4 +730,5 @@ class RoomSettings:
             "bishop_cooldown_turns": self.bishop_cooldown_turns,
             "emperor_cooldown_turns": self.emperor_cooldown_turns,
             "thief_cooldown_turns": self.thief_cooldown_turns,
+            "require_player_ready": self.require_player_ready,
         }

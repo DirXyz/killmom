@@ -374,13 +374,13 @@ def find_pending_bot_action(
                 if dying_miracle:
                     return cur.player_id, {"type": "play_purify", "card_id": purify["id"], "target_seat": dying_miracle[0].seat}
             peach = next((c for c in cur.hand if c["type"] == "peach"), None)
-            if peach:
-                if engine._is_copying_echo(cur, "undead"):
-                    return cur.player_id, {"type": "play_peach_revive", "card_id": peach["id"], "target_seat": cur.seat}
-            if engine._is_copying_echo(cur, "undead"):
+            if peach and engine._has_skill(cur, "undead"):
+                return cur.player_id, {"type": "play_peach_revive", "card_id": peach["id"], "target_seat": cur.seat}
+            if engine._has_skill(cur, "undead"):
                 wine = next((c for c in cur.hand if c["type"] == "wine"), None)
                 if wine:
                     return cur.player_id, {"type": "play_wine", "card_id": wine["id"]}
+            if peach:
                 dying_mates = _apply_knight_duel_filter(
                     cur,
                     [p for p in engine.players if p.seat != cur.seat and p.status == "dying" and _is_teammate(cur, _known_role_for(cur, p.seat, engine), engine, p.seat)],
@@ -597,7 +597,7 @@ def find_pending_bot_action(
     if duel_card and not engine._is_ghost_void(cur):
         own_strikes = sum(1 for c in cur.hand if c["type"] == "strike")
         if own_strikes >= 1:
-            t_seat = _pick_attack_target(cur, engine, rng, exclude_emperor_ward=True)
+            t_seat = _pick_attack_target(cur, engine, rng)
             if t_seat is not None:
                 return cur.player_id, {"type": "play_duel", "card_id": duel_card["id"], "target_seat": t_seat}
 
@@ -848,7 +848,7 @@ def find_pending_bot_action(
                 return cur.player_id, {"type": "skill_killer", "target_seat": target_seat}
 
     if eff_role == "demon" and rng.random() < 0.35:
-        target_seat = _pick_attack_target(cur, engine, rng, exclude_emperor_ward=True)
+        target_seat = _pick_attack_target(cur, engine, rng)
         if target_seat is not None:
             return cur.player_id, {"type": "skill_demon", "target_seat": target_seat}
 

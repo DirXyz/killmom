@@ -2512,13 +2512,6 @@ class GameEngine:
     ) -> None:
         chaos_prefix = "[混乱] " if chaos_shifted else ""
         if target.status == "dying":
-            if (
-                actor.seat == target.seat
-                and self._is_immortal_undead_dying(target)
-                and not self._is_copying_echo(target, "undead")
-            ):
-                self._add_log(f"{chaos_prefix}{actor.seat}号【{actor.name}】处于亡灵不灭濒死阶段，不能对自己使用【桃】自救！")
-                return
             self._revive_target(target, is_peach_card=True)
             self._add_log(
                 f"{chaos_prefix}{actor.seat}号【{actor.name}】使用【桃】复活了 {target.seat}号【{target.name}】（恢复至 {target.hp}/{target.max_hp} 血）！"
@@ -2620,12 +2613,6 @@ class GameEngine:
     def _action_play_peach_revive(self, actor: PlayerState, action: Dict[str, Any]) -> None:
         self._require_can_play_cards(actor, allowed_in_immortal_undead=True)
         target_seat = int(action.get("target_seat", 0))
-        if (
-            self._is_immortal_undead_dying(actor)
-            and target_seat == actor.seat
-            and not self._is_copying_echo(actor, "undead")
-        ):
-            raise GameError("【亡灵】处于不灭濒死阶段，不能对自己使用【桃】自救！")
         intended = self._player_by_seat(target_seat)
         self._assert_can_target_by_card(actor, intended)
         if intended.status != "dying":
@@ -2639,15 +2626,16 @@ class GameEngine:
         self._apply_peach_on_alive(actor, target, chaos_shifted=shifted)
 
     def _action_play_wine(self, actor: PlayerState, action: Dict[str, Any]) -> None:
-        is_echo_undead_immortal = self._is_copying_echo(actor, "undead") and self._is_immortal_undead_dying(actor)
-        self._require_can_play_cards(actor, allowed_in_immortal_undead=is_echo_undead_immortal)
-        if is_echo_undead_immortal:
+        is_undead_immortal = self._is_immortal_undead_dying(actor)
+        self._require_can_play_cards(actor, allowed_in_immortal_undead=is_undead_immortal)
+        if is_undead_immortal:
+            is_echo = self._is_copying_echo(actor, "undead")
             card = self._pop_card(actor, str(action.get("card_id", "")), "wine")
             self._discard_card(card)
             self._mark_turn_acted(actor)
             self._revive_target(actor, is_peach_card=False)
             self._add_log(
-                f"【回声·酒自救】{actor.seat}号【{actor.name}】处于亡灵不灭阶段，饮【酒】复活自身（恢复至 {actor.hp}/{actor.max_hp} 血）并解除复制！"
+                f"【{'回声·酒自救' if is_echo else '亡灵·酒自救'}】{actor.seat}号【{actor.name}】处于亡灵不灭阶段，饮【酒】复活自身（恢复至 {actor.hp}/{actor.max_hp} 血）{'并解除复制' if is_echo else ''}！"
             )
             self._add_feed(
                 kind="play_wine",
@@ -2789,7 +2777,7 @@ class GameEngine:
             self._apply_damage(target.seat, 1, source_seat=actor.seat, allow_self_save=True, damage_kind="vampire_drain")
             return
         if (
-            trick_kind in ("steal", "dismantle", "swap_hand", "duel", "anti_heal", "edict_anti_heal")
+            trick_kind in ("steal", "dismantle", "swap_hand", "anti_heal", "edict_anti_heal")
             and target.seat != actor.seat
             and self._is_emperor_warded(target)
         ):
@@ -2939,7 +2927,7 @@ class GameEngine:
         if target_seat == actor.seat:
             raise GameError("不能对自己使用【决斗】。")
         intended = self._player_by_seat(target_seat)
-        self._assert_can_target_by_card(actor, intended, offensive=True, is_card_duel=True)
+        self._assert_can_target_by_card(actor, intended, offensive=True)
         if intended.status != "alive":
             raise GameError("只能对存活玩家发起【决斗】。")
 
@@ -4929,7 +4917,7 @@ class GameEngine:
         if target_seat == actor.seat:
             raise GameError("不能对自己发起单挑。")
         target = self._player_by_seat(target_seat)
-        self._assert_can_target_by_skill(actor, target, respect_emperor_ward=True)
+        self._assert_can_target_by_skill(actor, target)
         if target.status != "alive":
             raise GameError("只能对存活玩家发起生死单挑。")
 

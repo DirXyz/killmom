@@ -1539,7 +1539,7 @@ class TestGameEngineRules(unittest.TestCase):
         eng.perform_action(undead.player_id, {"type": "draw_card"})
         self.assertEqual(eng.sub_phase, "action")
 
-        # Cannot play Strike, cannot Peach-revive self, CAN Peach-heal others and Purify others!
+        # Cannot play Strike or Purify self, CAN Peach-heal/Purify others AND self-revive with Peach!
         killer.hp = 2
         killer.anti_heal_turns = 1
         undead.hand = [
@@ -1551,14 +1551,16 @@ class TestGameEngineRules(unittest.TestCase):
         with self.assertRaises(GameError):
             eng.perform_action(undead.player_id, {"type": "play_strike", "card_id": "u_st", "target_seat": guard.seat})
         with self.assertRaises(GameError):
-            eng.perform_action(undead.player_id, {"type": "play_peach_revive", "card_id": "u_pc1", "target_seat": undead.seat})
-        with self.assertRaises(GameError):
             eng.perform_action(undead.player_id, {"type": "play_purify", "card_id": "u_pur", "target_seat": undead.seat})
 
         eng.perform_action(undead.player_id, {"type": "play_purify", "card_id": "u_pur", "target_seat": killer.seat})
         self.assertEqual(killer.anti_heal_turns, 0)
         eng.perform_action(undead.player_id, {"type": "play_peach_heal", "card_id": "u_pc1", "target_seat": killer.seat})
         self.assertEqual(killer.hp, 3)
+        eng.perform_action(undead.player_id, {"type": "play_peach_revive", "card_id": "u_pc2", "target_seat": undead.seat})
+        self.assertEqual(undead.status, "alive")
+        self.assertEqual(undead.max_hp, 3)
+        self.assertEqual(undead.hp, 3)
 
     def test_demon_kills_mom_instant_win_and_mom_dead_blocks_mom_win(self):
         eng = start_playing_engine(classic_settings(initial_hp=2, demon_duel_revivable=False))
@@ -2116,14 +2118,14 @@ class TestGameEngineRules(unittest.TestCase):
         self.assertEqual(emp.emperor_ward_turns, 2)
         self.assertEqual(emp.emperor_cooldown, 0)
 
-        # Killer cannot poison/chaos/anti-heal/steal/dismantle/duel Emperor, BUT CAN still deal damage (Strike & AOE)!
+        # Killer cannot poison/chaos/anti-heal/steal/dismantle Emperor, BUT CAN Duel and deal damage (Strike & AOE)!
         eng.current_seat = killer.seat
         eng.sub_phase = "action"
         killer.hand = [
             {"id": "k_st", "type": "strike"},
             {"id": "k_po", "type": "poison"},
             {"id": "k_ch", "type": "chaos"},
-            {"id": "k_du", "type": "duel"},
+            {"id": "k_sw", "type": "swap_hand"},
             {"id": "k_sa", "type": "savage_assault"},
         ]
         with self.assertRaises(GameError):
@@ -2131,7 +2133,7 @@ class TestGameEngineRules(unittest.TestCase):
         with self.assertRaises(GameError):
             eng.perform_action(killer.player_id, {"type": "play_chaos", "card_id": "k_ch", "target_seat": emp.seat})
         with self.assertRaises(GameError):
-            eng.perform_action(killer.player_id, {"type": "play_duel", "card_id": "k_du", "target_seat": emp.seat})
+            eng.perform_action(killer.player_id, {"type": "play_swap_hand", "card_id": "k_sw", "target_seat": emp.seat})
         # Damage works normally!
         eng.perform_action(killer.player_id, {"type": "play_strike", "card_id": "k_st", "target_seat": emp.seat})
         self.assertEqual(emp.hp, 3)
@@ -2981,8 +2983,10 @@ class TestGameEngineRules(unittest.TestCase):
         und_w.hand = [{"id": "uw1", "type": "wine"}]
         eng_ew.current_seat = und_w.seat
         eng_ew.sub_phase = "action"
-        with self.assertRaises(GameError):
-            eng_ew.perform_action(und_w.player_id, {"type": "play_wine", "card_id": "uw1"})
+        eng_ew.perform_action(und_w.player_id, {"type": "play_wine", "card_id": "uw1"})
+        self.assertEqual(und_w.status, "alive")
+        self.assertEqual(und_w.max_hp, 3)
+        self.assertEqual(und_w.hp, 3)
 
         # 5. Ghost in Void CAN play anti_heal, poison, chaos (still cannot damage)
         eng_gv = start_playing_engine(
@@ -3050,7 +3054,6 @@ class TestGameEngineRules(unittest.TestCase):
             ("kc_dm", "play_dismantle"),
             ("kc_sw", "play_swap_hand"),
             ("kc_ah", "play_anti_heal"),
-            ("kc_du", "play_duel"),
         ]:
             with self.assertRaises(GameError):
                 eng_em.perform_action(kni_m.player_id, {"type": atype, "card_id": cid, "target_seat": emp_m.seat})
@@ -3064,11 +3067,17 @@ class TestGameEngineRules(unittest.TestCase):
             eng_em.perform_action(thf_m.player_id, {"type": "skill_thief", "target_seat": emp_m.seat})
         with self.assertRaises(GameError):
             eng_em.perform_action(ech_m.player_id, {"type": "skill_echo", "target_seat": emp_m.seat})
+        # Emperor CANNOT dodge Duel card while warded!
+        emp_m.hp = 2
+        eng_em.perform_action(kni_m.player_id, {"type": "play_duel", "card_id": "kc_du", "target_seat": emp_m.seat})
+        self.assertEqual(eng_em.active_prompt["type"], "card_duel_turn")
+        eng_em.perform_action(emp_m.player_id, {"type": "respond_card_duel", "card_id": None})
+        self.assertEqual(emp_m.hp, 1)
         # Emperor CAN still take normal damage from Slash!
         eng_em.perform_action(kni_m.player_id, {"type": "play_slash", "card_id": "kc_sl", "target_seat": emp_m.seat})
         self.assertEqual(emp_m.status, "dying")
 
-        # Also verify Demon duel cannot select warded Emperor
+        # Verify Demon duel CAN target warded Emperor while Emperor still retains default 5-turn CD
         eng_em2 = start_playing_engine(
             RoomSettings(
                 player_count=5,
@@ -3078,13 +3087,18 @@ class TestGameEngineRules(unittest.TestCase):
                 skills_anytime=True,
             )
         )
+        self.assertEqual(eng_em2.settings.emperor_cooldown_turns, 5)
+        self.assertFalse(eng_em2.settings.require_player_ready)
         emp2 = seat_of(eng_em2, "emperor")
         dem2 = seat_of(eng_em2, "demon")
         eng_em2._begin_turn(emp2.seat)
         eng_em2.sub_phase = "action"
         eng_em2.perform_action(emp2.player_id, {"type": "skill_emperor"})
-        with self.assertRaises(GameError):
-            eng_em2.perform_action(dem2.player_id, {"type": "skill_demon", "target_seat": emp2.seat})
+        eng_em2.perform_action(dem2.player_id, {"type": "skill_demon", "target_seat": emp2.seat})
+        self.assertEqual(eng_em2.active_prompt["type"], "duel")
+        eng_em2.perform_action(dem2.player_id, {"type": "respond_duel", "choice": "rock"})
+        eng_em2.perform_action(emp2.player_id, {"type": "respond_duel", "choice": "scissors"})
+        self.assertEqual(emp2.status, "dead")
 
 
 if __name__ == "__main__":

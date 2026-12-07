@@ -546,6 +546,89 @@ class TestRoomServerE2E(unittest.IsolatedAsyncioTestCase):
 
         await asyncio.wait_for(_run(), timeout=15.0)
 
+    async def test_spectator_host_require_player_ready_auto_start(self):
+        async def _run():
+            web_dir = Path(__file__).resolve().parent.parent / "web"
+            srv = RoomServer(web_dir=web_dir, port=0, host="127.0.0.1")
+            port = await srv.start()
+            ws_url = f"ws://127.0.0.1:{port}/ws"
+            try:
+                timeout = aiohttp.ClientTimeout(total=5)
+                async with aiohttp.ClientSession(timeout=timeout) as session:
+                    async with session.ws_connect(ws_url) as host_ws, session.ws_connect(ws_url) as p_ws:
+                        await host_ws.send_str(json.dumps({
+                            "type": "join",
+                            "name": "旁观房主",
+                            "app_version": APP_VERSION,
+                            "protocol_version": PROTOCOL_VERSION,
+                            "platform": "pc",
+                        }))
+                        w_host = json.loads(await asyncio.wait_for(host_ws.receive_str(), timeout=4.0))
+                        self.assertEqual(w_host["type"], "welcome")
+
+                        # Player-host cannot turn on require_player_ready
+                        await host_ws.send_str(json.dumps({
+                            "type": "update_settings",
+                            "settings": {"require_player_ready": True},
+                        }))
+                        await asyncio.sleep(0.08)
+                        self.assertFalse(srv.settings.require_player_ready)
+
+                        # Switch host to spectator -> now enabling require_player_ready succeeds!
+                        await host_ws.send_str(json.dumps({"type": "switch_role", "target_role": "spectator"}))
+                        await asyncio.sleep(0.06)
+                        await host_ws.send_str(json.dumps({
+                            "type": "update_settings",
+                            "settings": {"player_count": 4, "require_player_ready": True},
+                        }))
+                        await asyncio.sleep(0.08)
+                        self.assertEqual(srv.settings.player_count, 4)
+                        self.assertTrue(srv.settings.require_player_ready)
+
+                        # Join 1 human player & fill remaining 3 slots with bots (bots auto-ready; human not yet)
+                        await p_ws.send_str(json.dumps({
+                            "type": "join",
+                            "name": "参赛玩家",
+                            "app_version": APP_VERSION,
+                            "protocol_version": PROTOCOL_VERSION,
+                            "platform": "pc",
+                        }))
+                        w_p = json.loads(await asyncio.wait_for(p_ws.receive_str(), timeout=4.0))
+                        self.assertEqual(w_p["type"], "welcome")
+                        await host_ws.send_str(json.dumps({"type": "fill_bots"}))
+                        await asyncio.sleep(0.1)
+                        self.assertEqual(len(srv.slots), 4)
+                        self.assertIsNone(srv.engine)  # Waiting for human player to click Ready!
+                        self.assertFalse(srv.slots[0].is_ready)
+                        self.assertTrue(all(s.is_ready for s in srv.slots[1:]))
+
+                        # Human player toggles ready -> game auto-starts!
+                        await p_ws.send_str(json.dumps({"type": "toggle_ready"}))
+                        game_state = None
+                        for _ in range(25):
+                            msg = await asyncio.wait_for(p_ws.receive(), timeout=3.0)
+                            if msg.type == aiohttp.WSMsgType.TEXT:
+                                parsed = json.loads(msg.data)
+                                if parsed.get("type") == "state" and parsed.get("game"):
+                                    game_state = parsed["game"]
+                                    break
+                        self.assertIsNotNone(game_state)
+                        self.assertIsNotNone(srv.engine)
+                        self.assertEqual(len(game_state["players"]), 4)
+
+                        # Switching spectator host back to player (after freeing a slot) resets require_player_ready -> False
+                        await host_ws.send_str(json.dumps({"type": "restart_lobby"}))
+                        await asyncio.sleep(0.08)
+                        await host_ws.send_str(json.dumps({"type": "remove_bot"}))
+                        await asyncio.sleep(0.06)
+                        await host_ws.send_str(json.dumps({"type": "switch_role", "target_role": "player"}))
+                        await asyncio.sleep(0.08)
+                        self.assertFalse(srv.settings.require_player_ready)
+            finally:
+                await asyncio.wait_for(srv.stop(), timeout=5.0)
+
+        await asyncio.wait_for(_run(), timeout=15.0)
+
 
 if __name__ == "__main__":
     unittest.main()

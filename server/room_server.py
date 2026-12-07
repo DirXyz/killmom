@@ -148,6 +148,7 @@ class LobbySlot:
     last_chat_ts: float = 0.0
     last_emoji_ts: float = 0.0
     last_interact_ts: float = 0.0
+    is_ready: bool = False
 
 
 @dataclass
@@ -828,6 +829,11 @@ class RoomServer:
                 if len(self.slots) >= max_p:
                     await self._send_error(conn, f"参赛席位已满（{len(self.slots)}/{max_p}人）。")
                     return
+                if member.is_host and self.settings.require_player_ready:
+                    self.settings.require_player_ready = False
+                    for s in self.slots:
+                        if not s.is_bot:
+                            s.is_ready = False
                 self.spectators = [sp for sp in self.spectators if sp.player_id != player_id]
                 self.slots.append(
                     LobbySlot(
@@ -838,6 +844,7 @@ class RoomServer:
                         conn=member.conn,
                         last_voice_ts=member.last_voice_ts,
                         client_platform=member.client_platform,
+                        is_ready=False,
                     )
                 )
                 await self._broadcast_state()
@@ -867,7 +874,15 @@ class RoomServer:
             if self.engine is not None:
                 await self._send_error(conn, "对局进行中无法修改规则。")
                 return
-            self.settings = RoomSettings.from_dict(data.get("settings"))
+            prev_ready_req = self.settings.require_player_ready
+            next_settings = RoomSettings.from_dict(data.get("settings"))
+            if next_settings.require_player_ready and kind != "spectator":
+                await self._send_error(conn, "只有旁观者房主可以开启玩家自准备设置。")
+                next_settings.require_player_ready = False
+            self.settings = next_settings
+            if self.settings.require_player_ready and not prev_ready_req:
+                for s in self.slots:
+                    s.is_ready = bool(s.is_bot)
             while len(self.slots) > self.settings.player_count:
                 bot_idx = next(
                     (idx for idx in range(len(self.slots) - 1, -1, -1) if self.slots[idx].is_bot),
@@ -876,6 +891,19 @@ class RoomServer:
                 if bot_idx is None:
                     break
                 self.slots.pop(bot_idx)
+            await self._maybe_auto_start_if_all_ready(notify_conn=conn)
+            await self._broadcast_state()
+            return
+
+        if mtype == "toggle_ready":
+            if kind != "player" or self.engine is not None:
+                return
+            if not self.settings.require_player_ready:
+                await self._send_error(conn, "当前房间未开启玩家自准备功能。")
+                return
+            assert isinstance(member, LobbySlot)
+            member.is_ready = bool(data["ready"]) if "ready" in data else (not member.is_ready)
+            await self._maybe_auto_start_if_all_ready(notify_conn=conn)
             await self._broadcast_state()
             return
 
@@ -891,7 +919,8 @@ class RoomServer:
                 return
             bot_id = f"bot_{uuid.uuid4().hex[:6]}"
             bot_name = self._next_bot_name()
-            self.slots.append(LobbySlot(player_id=bot_id, name=bot_name, is_bot=True, is_host=False))
+            self.slots.append(LobbySlot(player_id=bot_id, name=bot_name, is_bot=True, is_host=False, is_ready=True))
+            await self._maybe_auto_start_if_all_ready(notify_conn=conn)
             await self._broadcast_state()
             return
 
@@ -917,7 +946,8 @@ class RoomServer:
             while len(self.slots) < self.settings.player_count:
                 bot_id = f"bot_{uuid.uuid4().hex[:6]}"
                 bot_name = self._next_bot_name()
-                self.slots.append(LobbySlot(player_id=bot_id, name=bot_name, is_bot=True, is_host=False))
+                self.slots.append(LobbySlot(player_id=bot_id, name=bot_name, is_bot=True, is_host=False, is_ready=True))
+            await self._maybe_auto_start_if_all_ready(notify_conn=conn)
             await self._broadcast_state()
             return
 
@@ -953,18 +983,7 @@ class RoomServer:
                     f"还差几位牌友凑齐 {self.settings.player_count} 人（点“AI 填满空位”最快哦）！",
                 )
                 return
-            specs = [
-                {"player_id": s.player_id, "name": s.name, "is_bot": s.is_bot}
-                for s in self.slots
-            ]
-            try:
-                self.engine = GameEngine(specs, settings=self.settings)
-            except GameError as exc:
-                await self._send_error(conn, str(exc))
-                return
-            self.chat_history = []
-            self._next_chat_id = 1
-            self._sync_prompt_timer()
+            await self._start_match_locked(notify_conn=conn)
             await self._broadcast_state()
             return
 
@@ -977,6 +996,8 @@ class RoomServer:
             self.slots = [
                 s for s in self.slots if (s.conn is not None) or (s.is_bot and s.player_id.startswith("bot_"))
             ]
+            for s in self.slots:
+                s.is_ready = bool(s.is_bot)
             self.spectators = [sp for sp in self.spectators if sp.conn is not None]
             for sp in self.spectators:
                 sp.follow_seat = None
@@ -1164,6 +1185,37 @@ class RoomServer:
     # Helpers & broadcasting
     # ------------------------------------------------------------------
 
+    async def _start_match_locked(self, notify_conn: Optional[ClientConn] = None) -> bool:
+        if self.engine is not None or len(self.slots) != self.settings.player_count:
+            return False
+        specs = [
+            {"player_id": s.player_id, "name": s.name, "is_bot": s.is_bot}
+            for s in self.slots
+        ]
+        try:
+            self.engine = GameEngine(specs, settings=self.settings)
+        except GameError as exc:
+            if notify_conn is not None:
+                await self._send_error(notify_conn, str(exc))
+            return False
+        self.chat_history = []
+        self._next_chat_id = 1
+        self._sync_prompt_timer()
+        return True
+
+    async def _maybe_auto_start_if_all_ready(self, notify_conn: Optional[ClientConn] = None) -> None:
+        if self.engine is not None or not self.settings.require_player_ready:
+            return
+        if len(self.slots) != self.settings.player_count:
+            return
+        if not self.slots or not all(s.is_bot or s.is_ready for s in self.slots):
+            return
+        started = await self._start_match_locked(notify_conn=notify_conn)
+        if not started and self.settings.require_player_ready:
+            for s in self.slots:
+                if not s.is_bot:
+                    s.is_ready = False
+
     def _has_any_host(self) -> bool:
         return any(s.is_host for s in self.slots) or any(sp.is_host for sp in self.spectators)
 
@@ -1171,6 +1223,10 @@ class RoomServer:
         next_human = next((s for s in self.slots if not s.is_bot and not s.disconnected_human), None)
         if next_human:
             next_human.is_host = True
+            if self.settings.require_player_ready:
+                self.settings.require_player_ready = False
+                for s in self.slots:
+                    s.is_ready = bool(s.is_bot)
             return
         next_pc_spec = next((sp for sp in self.spectators if sp.client_platform == "pc"), None)
         if next_pc_spec:
@@ -1239,6 +1295,7 @@ class RoomServer:
                 "name": s.name,
                 "is_bot": s.is_bot,
                 "is_host": s.is_host,
+                "is_ready": bool(s.is_bot or s.is_ready),
                 "platform": s.client_platform,
                 "connected": s.is_bot or (s.conn is not None and not s.conn.closed),
                 "speaking": (now - s.last_voice_ts) < 0.45,
@@ -1280,6 +1337,7 @@ class RoomServer:
                     "player_id": s.player_id,
                     "name": s.name,
                     "is_host": s.is_host,
+                    "is_ready": bool(s.is_ready),
                     "is_spectator": False,
                     "slot_index": idx,
                     "spectator_index": -1,

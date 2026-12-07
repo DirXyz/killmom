@@ -38,7 +38,301 @@ const cardMotifs = {
   demon: '<path d="M6 57V43l10-7 2-18q1-5 5-3l3 15 9-10q4-3 6 1l-6 14 6 9-7 16zm68 0V43l-10-7-2-18q-1-5-5-3l-3 15-9-10q-4-3-6 1l6 14-6 9 7 16z"/>',
 };
 
+const ILLUSTRATED_ROLE_SVGS = {
+  echo: `<svg class="role-card-svg role-card-illustrated" viewBox="0 0 320 120" preserveAspectRatio="xMidYMid slice" aria-hidden="true" focusable="false">
+    <defs>
+      <radialGradient id="echoBg" cx="76%" cy="50%" r="65%">
+        <stop offset="0%" stop-color="#4c1d95" stop-opacity="0.95" />
+        <stop offset="55%" stop-color="#1e1b4b" stop-opacity="0.95" />
+        <stop offset="100%" stop-color="#090b1a" />
+      </radialGradient>
+      <linearGradient id="echoNeon" x1="0%" y1="0%" x2="100%" y2="100%">
+        <stop offset="0%" stop-color="#38bdf8" />
+        <stop offset="100%" stop-color="#e879f9" />
+      </linearGradient>
+    </defs>
+    <rect width="320" height="120" fill="url(#echoBg)" />
+    <g fill="none" stroke-linecap="round">
+      <circle cx="242" cy="60" r="56" stroke="#7c3aed" stroke-width="2" stroke-dasharray="10 6" opacity="0.55" />
+      <circle cx="242" cy="60" r="42" stroke="#38bdf8" stroke-width="2.6" opacity="0.7" />
+      <circle cx="242" cy="60" r="28" stroke="#e879f9" stroke-width="3" opacity="0.88" />
+      <path d="M126 60 Q144 36 162 60 T198 60" stroke="#38bdf8" stroke-width="3" opacity="0.75" />
+      <path d="M136 60 Q152 44 168 60 T200 60" stroke="#c084fc" stroke-width="2.2" opacity="0.8" />
+    </g>
+    <g stroke="#0f172a" stroke-width="2.5" stroke-linejoin="round">
+      <polygon points="218,50 250,32 250,88 218,70" fill="url(#echoNeon)" />
+      <rect x="206" y="51" width="14" height="18" rx="4" fill="#c084fc" />
+      <path d="M258 43 Q272 60 258 77" fill="none" stroke="#67e8f9" stroke-width="3.2" />
+      <path d="M268 33 Q288 60 268 87" fill="none" stroke="#f0abfc" stroke-width="2.8" />
+    </g>
+    <circle cx="242" cy="60" r="6" fill="#f8fafc" stroke="#0f172a" stroke-width="2" />
+    <circle cx="176" cy="24" r="2.5" fill="#67e8f9" opacity="0.8" />
+    <circle cx="294" cy="26" r="2" fill="#f0abfc" opacity="0.85" />
+    <circle cx="288" cy="96" r="2.5" fill="#38bdf8" opacity="0.75" />
+  </svg>`,
+  vampire: `<svg class="role-card-svg role-card-illustrated" viewBox="0 0 320 120" preserveAspectRatio="xMidYMid slice" aria-hidden="true" focusable="false">
+    <defs>
+      <radialGradient id="vampBg" cx="76%" cy="48%" r="64%">
+        <stop offset="0%" stop-color="#881337" stop-opacity="0.92" />
+        <stop offset="55%" stop-color="#2a0613" stop-opacity="0.96" />
+        <stop offset="100%" stop-color="#0d0308" />
+      </radialGradient>
+    </defs>
+    <rect width="320" height="120" fill="url(#vampBg)" />
+    <g fill="none" stroke="#fb7185" opacity="0.55">
+      <circle cx="242" cy="60" r="46" stroke-width="2" stroke-dasharray="6 5" />
+      <polygon points="242,18 278,82 206,82" stroke-width="2" />
+      <polygon points="242,102 278,38 206,38" stroke-width="1.6" />
+    </g>
+    <g stroke="#1a040c" stroke-width="2.4" stroke-linejoin="round">
+      <path d="M222 44 C228 24, 256 24, 262 44 L254 80 L242 96 L230 80 Z" fill="#e11d48" />
+      <path d="M232 45 L237 64 L242 45 L247 64 L252 45 Z" fill="#fff1f2" />
+      <path d="M180 34 Q194 22 204 34 Q214 22 228 34 Q212 36 204 42 Q196 36 180 34 Z" fill="#18050b" stroke="#fb7185" stroke-width="1.6" />
+      <path d="M262 24 Q273 14 281 24 Q289 14 300 24 Q287 26 281 31 Q275 26 262 24 Z" fill="#18050b" stroke="#fb7185" stroke-width="1.6" />
+    </g>
+    <path d="M242 96 C236 105, 248 109, 242 115" fill="none" stroke="#fda4af" stroke-width="2.5" stroke-linecap="round" />
+    <circle cx="282" cy="84" r="3" fill="#fb7185" />
+    <circle cx="194" cy="88" r="2.2" fill="#fda4af" opacity="0.75" />
+  </svg>`,
+  bishop: `<svg class="role-card-svg role-card-illustrated" viewBox="0 0 320 120" preserveAspectRatio="xMidYMid slice" aria-hidden="true" focusable="false">
+    <defs>
+      <radialGradient id="bishBg" cx="76%" cy="44%" r="65%">
+        <stop offset="0%" stop-color="#b45309" stop-opacity="0.92" />
+        <stop offset="55%" stop-color="#451a03" stop-opacity="0.95" />
+        <stop offset="100%" stop-color="#140903" />
+      </radialGradient>
+    </defs>
+    <rect width="320" height="120" fill="url(#bishBg)" />
+    <g opacity="0.34" fill="#fde047">
+      <polygon points="242,4 202,120 226,120" />
+      <polygon points="242,4 258,120 284,120" />
+    </g>
+    <g fill="none" stroke="#fbbf24">
+      <circle cx="242" cy="54" r="42" stroke-width="2.6" opacity="0.8" />
+      <circle cx="242" cy="54" r="32" stroke-width="2" stroke-dasharray="5 5" opacity="0.9" />
+    </g>
+    <g stroke="#291202" stroke-width="2.4" stroke-linejoin="round">
+      <rect x="236" y="22" width="12" height="64" rx="3" fill="#fde047" />
+      <rect x="218" y="40" width="48" height="12" rx="3" fill="#fbbf24" />
+      <path d="M188 78 Q202 64 214 78 Q202 88 188 78 Z" fill="#fef3c7" />
+      <path d="M270 80 Q284 66 296 80 Q284 90 270 80 Z" fill="#fef3c7" />
+    </g>
+    <rect x="198" y="88" width="24" height="16" rx="3" fill="#fef08a" stroke="#291202" stroke-width="2" transform="rotate(-10 210 96)" />
+    <circle cx="284" cy="28" r="2.6" fill="#fef08a" />
+  </svg>`,
+  alchemist: `<svg class="role-card-svg role-card-illustrated" viewBox="0 0 320 120" preserveAspectRatio="xMidYMid slice" aria-hidden="true" focusable="false">
+    <defs>
+      <radialGradient id="alcBg" cx="76%" cy="52%" r="66%">
+        <stop offset="0%" stop-color="#0f766e" stop-opacity="0.95" />
+        <stop offset="55%" stop-color="#042f2e" stop-opacity="0.96" />
+        <stop offset="100%" stop-color="#031518" />
+      </radialGradient>
+    </defs>
+    <rect width="320" height="120" fill="url(#alcBg)" />
+    <g fill="none" stroke="#2dd4bf" opacity="0.72">
+      <circle cx="242" cy="60" r="46" stroke-width="2.2" />
+      <polygon points="242,16 280,82 204,82" stroke-width="2" />
+      <polygon points="242,104 280,38 204,38" stroke-width="2" />
+    </g>
+    <g stroke="#042f2e" stroke-width="2.4" stroke-linejoin="round">
+      <path d="M232 32 L252 32 L250 48 L268 82 C270 88, 265 94, 258 94 L226 94 C219 94, 214 88, 216 82 L234 48 Z" fill="#14b8a6" />
+      <path d="M220 76 C230 70, 254 82, 264 76 L266 84 C267 89, 263 92, 258 92 L226 92 C221 92, 217 89, 218 84 Z" fill="#a7f3d0" />
+      <rect x="272" y="54" width="22" height="34" rx="8" fill="#38bdf8" />
+      <rect x="278" y="46" width="10" height="10" rx="2" fill="#e0f2fe" />
+    </g>
+    <circle cx="242" cy="22" r="4" fill="#5eead4" stroke="#042f2e" stroke-width="1.8" />
+    <circle cx="204" cy="40" r="3" fill="#6ee7b7" />
+    <circle cx="284" cy="36" r="2.5" fill="#99f6e4" />
+  </svg>`,
+  ghost: `<svg class="role-card-svg role-card-illustrated" viewBox="0 0 320 120" preserveAspectRatio="xMidYMid slice" aria-hidden="true" focusable="false">
+    <defs>
+      <radialGradient id="ghoBg" cx="76%" cy="50%" r="64%">
+        <stop offset="0%" stop-color="#3730a3" stop-opacity="0.94" />
+        <stop offset="55%" stop-color="#0f172a" stop-opacity="0.96" />
+        <stop offset="100%" stop-color="#050814" />
+      </radialGradient>
+    </defs>
+    <rect width="320" height="120" fill="url(#ghoBg)" />
+    <g fill="none" stroke-linecap="round">
+      <path d="M242 60 m-46 0 a46 46 0 1 1 82 26" stroke="#38bdf8" stroke-width="3" opacity="0.7" />
+      <path d="M242 60 m-32 0 a32 32 0 1 0 58 -20" stroke="#a78bfa" stroke-width="2.6" opacity="0.8" />
+    </g>
+    <g stroke="#090d1e" stroke-width="2.4" stroke-linejoin="round">
+      <path d="M218 76 C214 40, 232 24, 244 24 C260 24, 272 42, 268 78 L258 92 L248 82 L238 94 L228 82 Z" fill="#93c5fd" />
+      <circle cx="236" cy="52" r="4.5" fill="#0f172a" />
+      <circle cx="252" cy="52" r="4.5" fill="#0f172a" />
+      <circle cx="236" cy="52" r="1.8" fill="#67e8f9" />
+      <circle cx="252" cy="52" r="1.8" fill="#67e8f9" />
+    </g>
+    <circle cx="192" cy="34" r="2.6" fill="#bae6fd" />
+    <circle cx="290" cy="30" r="2.4" fill="#c4b5fd" />
+    <circle cx="286" cy="92" r="3" fill="#38bdf8" />
+    <circle cx="198" cy="90" r="2" fill="#a78bfa" />
+  </svg>`,
+  emperor: `<svg class="role-card-svg role-card-illustrated" viewBox="0 0 320 120" preserveAspectRatio="xMidYMid slice" aria-hidden="true" focusable="false">
+    <defs>
+      <radialGradient id="empBg" cx="76%" cy="50%" r="65%">
+        <stop offset="0%" stop-color="#991b1b" stop-opacity="0.94" />
+        <stop offset="55%" stop-color="#450a0a" stop-opacity="0.96" />
+        <stop offset="100%" stop-color="#1a0406" />
+      </radialGradient>
+    </defs>
+    <rect width="320" height="120" fill="url(#empBg)" />
+    <g stroke="#fbbf24" stroke-width="2" opacity="0.45">
+      <line x1="242" y1="60" x2="184" y2="14" />
+      <line x1="242" y1="60" x2="242" y2="4" />
+      <line x1="242" y1="60" x2="300" y2="14" />
+      <line x1="242" y1="60" x2="306" y2="60" />
+      <line x1="242" y1="60" x2="180" y2="60" />
+    </g>
+    <g stroke="#290808" stroke-width="2.4" stroke-linejoin="round">
+      <polygon points="186,28 206,28 206,86 196,76 186,86" fill="#dc2626" />
+      <polygon points="278,28 298,28 298,86 288,76 278,86" fill="#dc2626" />
+      <path d="M214 34 L270 34 L268 72 L242 96 L216 72 Z" fill="#fbbf24" />
+      <path d="M222 42 L262 42 L260 68 L242 86 L224 68 Z" fill="#b91c1c" />
+      <polygon points="224,32 232,18 242,28 252,18 260,32" fill="#fde047" />
+      <rect x="239" y="34" width="6" height="58" rx="2" fill="#fef3c7" />
+      <rect x="228" y="48" width="28" height="6" rx="2" fill="#fde047" />
+    </g>
+  </svg>`,
+  succubus: `<svg class="role-card-svg role-card-illustrated" viewBox="0 0 320 120" preserveAspectRatio="xMidYMid slice" aria-hidden="true" focusable="false">
+    <defs>
+      <radialGradient id="sucBg" cx="76%" cy="50%" r="65%">
+        <stop offset="0%" stop-color="#9d174d" stop-opacity="0.94" />
+        <stop offset="55%" stop-color="#3b0764" stop-opacity="0.96" />
+        <stop offset="100%" stop-color="#160324" />
+      </radialGradient>
+    </defs>
+    <rect width="320" height="120" fill="url(#sucBg)" />
+    <g fill="none" stroke-linecap="round">
+      <path d="M180 94 Q212 68 242 84 T304 42" stroke="#f472b6" stroke-width="3.2" opacity="0.85" />
+      <polygon points="298,38 309,38 304,50" fill="#f472b6" stroke="#1e042e" stroke-width="1.6" />
+    </g>
+    <g stroke="#1e042e" stroke-width="2.5" stroke-linejoin="round">
+      <path d="M242 92 C210 72, 204 40, 224 30 C235 25, 242 35, 242 41 C242 35, 249 25, 260 30 C280 40, 274 72, 242 92 Z" fill="#ec4899" />
+      <path d="M226 40 Q232 34 238 42" fill="none" stroke="#fbcfe8" stroke-width="2.8" stroke-linecap="round" />
+    </g>
+    <circle cx="196" cy="34" r="3.5" fill="#f472b6" opacity="0.7" />
+    <circle cx="288" cy="84" r="3" fill="#e879f9" opacity="0.75" />
+    <circle cx="212" cy="92" r="2.2" fill="#fbcfe8" opacity="0.8" />
+  </svg>`,
+  thief: `<svg class="role-card-svg role-card-illustrated" viewBox="0 0 320 120" preserveAspectRatio="xMidYMid slice" aria-hidden="true" focusable="false">
+    <defs>
+      <radialGradient id="thiBg" cx="76%" cy="52%" r="65%">
+        <stop offset="0%" stop-color="#312e81" stop-opacity="0.94" />
+        <stop offset="55%" stop-color="#0f172a" stop-opacity="0.96" />
+        <stop offset="100%" stop-color="#050814" />
+      </radialGradient>
+    </defs>
+    <rect width="320" height="120" fill="url(#thiBg)" />
+    <g fill="none" stroke="#818cf8" stroke-width="3" stroke-linecap="round" opacity="0.85">
+      <path d="M188 26 L232 70" />
+      <path d="M202 20 L246 64" />
+      <path d="M216 26 L260 70" />
+    </g>
+    <g stroke="#090d1e" stroke-width="2.4" stroke-linejoin="round">
+      <path d="M224 44 L260 44 L252 54 C270 62, 274 96, 242 96 C210 96, 214 62, 232 54 Z" fill="#d97706" />
+      <rect x="228" y="48" width="28" height="7" rx="3" fill="#fbbf24" />
+      <text x="242" y="83" text-anchor="middle" font-size="20" font-weight="900" fill="#fef3c7" stroke="none">$</text>
+      <circle cx="278" cy="84" r="9" fill="#fbbf24" />
+      <polygon points="204,76 216,66 226,78 214,90" fill="#38bdf8" />
+    </g>
+  </svg>`
+};
+
+const VECTOR_SKILL_SVGS = {
+  echo: `<svg class="skill-art skill-art-svg" viewBox="0 0 120 120" aria-hidden="true" focusable="false">
+    <circle cx="60" cy="60" r="46" fill="none" stroke="#38bdf8" stroke-width="4" stroke-dasharray="14 8" opacity="0.85" />
+    <circle cx="60" cy="60" r="31" fill="none" stroke="#e879f9" stroke-width="4.5" />
+    <circle cx="60" cy="60" r="14" fill="#c084fc" stroke="#0f172a" stroke-width="3" />
+  </svg>`,
+  echo_target: `<svg class="skill-art skill-art-svg" viewBox="0 0 120 120" aria-hidden="true" focusable="false">
+    <polygon points="60,14 100,60 60,106 20,60" fill="rgba(124,58,237,0.35)" stroke="#67e8f9" stroke-width="4" />
+    <circle cx="60" cy="60" r="22" fill="none" stroke="#f0abfc" stroke-width="4" stroke-dasharray="10 6" />
+    <circle cx="60" cy="60" r="7" fill="#fff" />
+  </svg>`,
+  vampire: `<svg class="skill-art skill-art-svg" viewBox="0 0 120 120" aria-hidden="true" focusable="false">
+    <circle cx="60" cy="60" r="44" fill="rgba(136,19,55,0.4)" stroke="#fb7185" stroke-width="4" stroke-dasharray="8 6" />
+    <path d="M40 38 L50 76 L60 44 L70 76 L80 38 Z" fill="#fff1f2" stroke="#1a040c" stroke-width="3" stroke-linejoin="round" />
+  </svg>`,
+  vampire_target: `<svg class="skill-art skill-art-svg" viewBox="0 0 120 120" aria-hidden="true" focusable="false">
+    <circle cx="60" cy="60" r="42" fill="rgba(225,29,72,0.32)" stroke="#e11d48" stroke-width="4" />
+    <path d="M40 34 L50 70 L60 40 L70 70 L80 34" fill="none" stroke="#fda4af" stroke-width="5" stroke-linecap="round" stroke-linejoin="round" />
+    <path d="M60 76 C52 88, 68 92, 60 104" fill="none" stroke="#fb7185" stroke-width="4.5" stroke-linecap="round" />
+  </svg>`,
+  bishop: `<svg class="skill-art skill-art-svg" viewBox="0 0 120 120" aria-hidden="true" focusable="false">
+    <circle cx="60" cy="60" r="44" fill="rgba(251,191,36,0.22)" stroke="#fde047" stroke-width="4" />
+    <rect x="53" y="24" width="14" height="72" rx="4" fill="#fde047" stroke="#291202" stroke-width="3" />
+    <rect x="28" y="44" width="64" height="14" rx="4" fill="#fbbf24" stroke="#291202" stroke-width="3" />
+  </svg>`,
+  bishop_target: `<svg class="skill-art skill-art-svg" viewBox="0 0 120 120" aria-hidden="true" focusable="false">
+    <ellipse cx="60" cy="30" rx="34" ry="11" fill="none" stroke="#fde047" stroke-width="5" />
+    <polygon points="36,36 84,36 96,104 24,104" fill="rgba(253,224,71,0.26)" />
+    <path d="M34 74 Q48 56 60 74 Q72 56 86 74" fill="none" stroke="#fef3c7" stroke-width="4.5" stroke-linecap="round" />
+  </svg>`,
+  alchemist: `<svg class="skill-art skill-art-svg" viewBox="0 0 120 120" aria-hidden="true" focusable="false">
+    <circle cx="60" cy="60" r="44" fill="rgba(15,118,110,0.34)" stroke="#2dd4bf" stroke-width="4" />
+    <polygon points="60,18 96,82 24,82" fill="none" stroke="#5eead4" stroke-width="3.5" />
+    <polygon points="60,102 96,38 24,38" fill="none" stroke="#34d399" stroke-width="3.5" />
+  </svg>`,
+  ghost: `<svg class="skill-art skill-art-svg" viewBox="0 0 120 120" aria-hidden="true" focusable="false">
+    <path d="M60 60 m-44 0 a44 44 0 1 1 78 24" fill="none" stroke="#38bdf8" stroke-width="5" stroke-linecap="round" />
+    <path d="M60 60 m-26 0 a26 26 0 1 0 48 -18" fill="none" stroke="#a78bfa" stroke-width="4.5" stroke-linecap="round" />
+    <circle cx="60" cy="60" r="9" fill="#bae6fd" />
+  </svg>`,
+  emperor: `<svg class="skill-art skill-art-svg" viewBox="0 0 120 120" aria-hidden="true" focusable="false">
+    <path d="M26 30 L94 30 L90 74 L60 102 L30 74 Z" fill="rgba(251,191,36,0.3)" stroke="#fde047" stroke-width="4.5" stroke-linejoin="round" />
+    <polygon points="36,30 48,14 60,26 72,14 84,30" fill="#fbbf24" stroke="#290808" stroke-width="3" stroke-linejoin="round" />
+  </svg>`,
+  succubus: `<svg class="skill-art skill-art-svg" viewBox="0 0 120 120" aria-hidden="true" focusable="false">
+    <path d="M60 96 C24 72, 20 38, 42 28 C53 23, 60 34, 60 40 C60 34, 67 23, 78 28 C100 38, 96 72, 60 96 Z" fill="rgba(236,72,153,0.45)" stroke="#f472b6" stroke-width="4.5" />
+  </svg>`,
+  succubus_target: `<svg class="skill-art skill-art-svg" viewBox="0 0 120 120" aria-hidden="true" focusable="false">
+    <circle cx="60" cy="60" r="42" fill="none" stroke="#e879f9" stroke-width="4" stroke-dasharray="10 6" />
+    <path d="M60 86 C36 70, 34 46, 48 39 C55 36, 60 43, 60 47 C60 43, 65 36, 72 39 C86 46, 84 70, 60 86 Z" fill="#ec4899" stroke="#1e042e" stroke-width="3" />
+  </svg>`,
+  thief: `<svg class="skill-art skill-art-svg" viewBox="0 0 120 120" aria-hidden="true" focusable="false">
+    <path d="M24 34 L76 86 M40 22 L92 74 M56 26 L98 68" stroke="#818cf8" stroke-width="6" stroke-linecap="round" />
+  </svg>`,
+  thief_target: `<svg class="skill-art skill-art-svg" viewBox="0 0 120 120" aria-hidden="true" focusable="false">
+    <path d="M22 86 L86 22 M34 98 L98 34" stroke="#6366f1" stroke-width="6" stroke-linecap="round" />
+    <circle cx="60" cy="60" r="20" fill="#fbbf24" stroke="#090d1e" stroke-width="3.5" />
+    <text x="60" y="67" text-anchor="middle" font-size="22" font-weight="900" fill="#090d1e">$</text>
+  </svg>`,
+  guard_target: `<svg class="skill-art skill-art-svg" viewBox="0 0 120 120" aria-hidden="true" focusable="false">
+    <path d="M30 26 L90 26 L86 72 L60 98 L34 72 Z" fill="rgba(56,189,248,0.28)" stroke="#38bdf8" stroke-width="5" stroke-linejoin="round" />
+  </svg>`,
+  loyalist_target: `<svg class="skill-art skill-art-svg" viewBox="0 0 120 120" aria-hidden="true" focusable="false">
+    <circle cx="60" cy="60" r="40" fill="rgba(245,158,11,0.25)" stroke="#fbbf24" stroke-width="4.5" stroke-dasharray="12 6" />
+    <path d="M60 22 L70 50 L60 96 L50 50 Z" fill="#fef3c7" stroke="#451a03" stroke-width="3" />
+  </svg>`,
+  doctor_target: `<svg class="skill-art skill-art-svg" viewBox="0 0 120 120" aria-hidden="true" focusable="false">
+    <circle cx="60" cy="60" r="42" fill="rgba(16,185,129,0.24)" stroke="#34d399" stroke-width="4" />
+    <rect x="52" y="30" width="16" height="60" rx="4" fill="#34d399" stroke="#022c22" stroke-width="3" />
+    <rect x="30" y="52" width="60" height="16" rx="4" fill="#34d399" stroke="#022c22" stroke-width="3" />
+  </svg>`,
+  detective_target: `<svg class="skill-art skill-art-svg" viewBox="0 0 120 120" aria-hidden="true" focusable="false">
+    <circle cx="54" cy="54" r="28" fill="rgba(56,189,248,0.22)" stroke="#38bdf8" stroke-width="5" />
+    <line x1="74" y1="74" x2="98" y2="98" stroke="#fbbf24" stroke-width="7" stroke-linecap="round" />
+  </svg>`,
+  demon_target: `<svg class="skill-art skill-art-svg" viewBox="0 0 120 120" aria-hidden="true" focusable="false">
+    <path d="M26 94 L94 26 M26 26 L94 94" stroke="#f43f5e" stroke-width="6" stroke-linecap="round" />
+    <circle cx="60" cy="60" r="24" fill="none" stroke="#fbbf24" stroke-width="4" />
+  </svg>`,
+  lord_target: `<svg class="skill-art skill-art-svg" viewBox="0 0 120 120" aria-hidden="true" focusable="false">
+    <circle cx="60" cy="60" r="44" fill="rgba(180,83,9,0.24)" stroke="#f59e0b" stroke-width="4.5" stroke-dasharray="10 6" />
+    <polygon points="34,74 42,40 60,56 78,40 86,74" fill="#fbbf24" stroke="#451a03" stroke-width="3" stroke-linejoin="round" />
+  </svg>`
+};
+
+export function hasSkillArt(key) {
+  return Object.hasOwn(VECTOR_SKILL_SVGS, key) || Object.hasOwn(frames, key);
+}
+
 export function skillArt(key) {
+  if (Object.hasOwn(VECTOR_SKILL_SVGS, key)) {
+    return VECTOR_SKILL_SVGS[key];
+  }
   if (!Object.hasOwn(frames, key)) return "";
   return `<svg class="skill-art skill-art-${key}" viewBox="${frames[key]}" aria-hidden="true" focusable="false">
     <image href="/static/assets/vfx/role-effects.jpg" width="2400" height="1792" />
@@ -84,7 +378,9 @@ export function roleCardArt(player) {
       </svg>`;
       break;
     default:
-      art = getRoleSvg(player.role);
+      art = Object.hasOwn(ILLUSTRATED_ROLE_SVGS, player.role)
+        ? ILLUSTRATED_ROLE_SVGS[player.role]
+        : getRoleSvg(player.role);
   }
   return `<span class="role-card-art" aria-hidden="true">${art}</span>`;
 }

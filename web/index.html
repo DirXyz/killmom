@@ -16,7 +16,7 @@
     <div class="connect-shell">
       <div class="connect-topbar">
         <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-          <span id="app-version-pill" class="pill">版本 v1.5.1 · PC端</span>
+          <span id="app-version-pill" class="pill">版本 v1.5.2 · PC端</span>
           <button id="btn-nameplate-edit" class="btn btn-sm nameplate-pill" title="点击直接改名">
             🏷️ <span id="nameplate-text">未起名 · 点这里报上大名</span>
           </button>
@@ -133,6 +133,7 @@
           <button id="btn-add-bot" class="btn btn-sm">+ 塞个人机</button>
           <button id="btn-fill-bots" class="btn btn-sm">AI 填满空位</button>
           <button id="btn-remove-bot" class="btn btn-sm">- 请走人机</button>
+          <button id="btn-toggle-ready" class="btn btn-sm hidden">准备</button>
           <button id="btn-start-game" class="btn btn-gold" style="margin-left:auto;">发牌开打！</button>
         </div>
       </div>
@@ -233,8 +234,8 @@
               <input type="number" data-setting="bishop_cooldown_turns" min="0" max="10" value="3" />
             </div>
             <div class="setting-item">
-              <label>皇帝-御驾亲征冷却回合 (0为一次性，默认4)</label>
-              <input type="number" data-setting="emperor_cooldown_turns" min="0" max="10" value="4" />
+              <label>皇帝-御驾亲征冷却回合 (0为一次性，默认5)</label>
+              <input type="number" data-setting="emperor_cooldown_turns" min="0" max="10" value="5" />
             </div>
             <div class="setting-item">
               <label>吸血鬼-猩红注入冷却回合 (0为一次性，默认5)</label>
@@ -272,6 +273,13 @@
               <select data-setting="spectator_god_view">
                 <option value="true">开启上帝视角（默认·可见全场身份）</option>
                 <option value="false">普通视角（仅可见已公开身份）</option>
+              </select>
+            </div>
+            <div class="setting-item">
+              <label>旁观者房主玩家自准备（默认关闭）</label>
+              <select data-setting="require_player_ready">
+                <option value="false">关闭（房主手动开局·默认）</option>
+                <option value="true">开启（全员准备自动开始，仅旁观房主可开）</option>
               </select>
             </div>
             <div class="setting-item">
@@ -609,7 +617,7 @@
           <div class="setting-row-block setting-inline-card">
             <div>
               <strong style="font-size:14px;">版本信息与热更新</strong>
-              <div style="font-size:12px;color:var(--ink-muted);" id="set-version-info">当前 v1.5.1</div>
+              <div style="font-size:12px;color:var(--ink-muted);" id="set-version-info">当前 v1.5.2</div>
             </div>
             <button id="btn-set-check-update" class="btn btn-sm btn-gold">去瞄一眼新版</button>
           </div>
@@ -792,7 +800,7 @@
       <h3>去 GitHub 瞄一眼新版</h3>
       <div id="upd-status-box" class="upd-status-box">
         <div class="upd-ver-row">
-          <span>当前版本：<strong id="upd-cur-ver">v1.5.1</strong></span>
+          <span>当前版本：<strong id="upd-cur-ver">v1.5.2</strong></span>
           <span>最新版本：<strong id="upd-latest-ver">还没看</strong></span>
         </div>
         <div id="upd-message" class="upd-message">点下面“再查一次”，去 GitHub Releases 看看有没有更新包。</div>

@@ -9,7 +9,7 @@ import {
   initSurfaceTextures,
 } from "./art.js";
 import { SoundEngine, VoiceChat } from "./audio.js";
-import { roleCardArt, skillArt } from "./role-art.js";
+import { hasSkillArt, roleCardArt, skillArt } from "./role-art.js";
 import { InputManager } from "./input.js";
 import {
   applyDownloadedUpdate,
@@ -1426,6 +1426,7 @@ function processNewEvents(events) {
       triggerSeatJuice(evt.source_seat, "juice-bounce");
       triggerSeatJuice(evt.target_seat, "juice-bounce");
       spawnSkillAccent(evt.source_seat, "guard");
+      spawnCardImpact(evt.target_seat, "guard_target", "守护");
       flySkillEffect(evt.source_seat, evt.target_seat, "guard", "♥");
       spawnFloatText(evt.source_seat, `-${evt.amount}♥`, "#db2777");
       spawnFloatText(evt.target_seat, `+${evt.amount}♥`, "#2ed573");
@@ -1433,6 +1434,11 @@ function processNewEvents(events) {
     } else if (evt.type === "skill_loyalist") {
       triggerCameraPunch(true);
       triggerSeatJuice(evt.source_seat, "hit-flash");
+      spawnSkillAccent(evt.source_seat, "loyalist_target", "忠烈");
+      if (evt.target_seat != null) {
+        spawnCardImpact(evt.target_seat, "loyalist_target", "爆破");
+        flySkillEffect(evt.source_seat, evt.target_seat, "loyalist", "💥");
+      }
       showCutIn(getRoleSvg("loyalist"), "忠臣 · 忠烈自爆", `${seatName(evt.source_seat)} 引爆炸药包`, "#ffc312");
     } else if (evt.type === "skill_cowboy_lock") {
       triggerSeatJuice(evt.source_seat, "juice-bounce");
@@ -1450,12 +1456,16 @@ function processNewEvents(events) {
     } else if (evt.type === "skill_doctor") {
       triggerSeatJuice(evt.source_seat, "juice-bounce");
       triggerSeatJuice(evt.target_seat, "juice-bounce");
-      spawnSkillAccent(evt.target_seat, "doctor", `+${evt.restored ?? evt.hp} 血`);
+      spawnSkillAccent(evt.source_seat, "doctor", "救治");
+      spawnCardImpact(evt.target_seat, "doctor_target", `+${evt.restored ?? evt.hp} 血`);
+      flySkillEffect(evt.source_seat, evt.target_seat, "doctor", "✚");
       spawnFloatText(evt.target_seat, `复活至 ${evt.hp}♥`, "#10b981");
       showCutIn(getRoleSvg("doctor"), "医生 · 起死回生", `${seatName(evt.source_seat)} 救活了 ${seatName(evt.target_seat)}`, "#10b981");
     } else if (evt.type === "skill_detective") {
       triggerSeatJuice(evt.source_seat, "juice-bounce");
-      spawnSkillAccent(evt.target_seat, "detective");
+      spawnSkillAccent(evt.source_seat, "detective", "查验");
+      spawnCardImpact(evt.target_seat, "detective_target", "查明");
+      flySkillEffect(evt.source_seat, evt.target_seat, "detective", "🔍");
       showCutIn(getRoleSvg("detective"), "侦探 · 真相大白", `${seatName(evt.source_seat)} 查明并公开 ${seatName(evt.target_seat)} 身份`, "#60a5fa");
     } else if (evt.type === "skill_assassin_hit") {
       triggerCameraPunch(true);
@@ -1475,6 +1485,9 @@ function processNewEvents(events) {
     } else if (evt.type === "skill_lord") {
       triggerCameraPunch(false);
       triggerSeatJuice(evt.source_seat, "juice-bounce");
+      spawnSkillAccent(evt.source_seat, "lord", "领域");
+      spawnCardImpact(evt.target_seat, "lord_target", evt.deferred ? "下回合" : "压制");
+      flySkillEffect(evt.source_seat, evt.target_seat, "lord", "♛");
       showCutIn(getRoleSvg("lord"), "领主 · 领域压制",
         evt.deferred ? `${seatName(evt.target_seat)} 下回合生效` : `${seatName(evt.target_seat)} 已被压制`, "#be123c");
     } else if (evt.type === "skill_reaper") {
@@ -1496,28 +1509,43 @@ function processNewEvents(events) {
     } else if (evt.type === "skill_demon") {
       triggerCameraPunch(false);
       triggerSeatJuice(evt.source_seat, "juice-bounce");
+      spawnSkillAccent(evt.source_seat, "demon", "单挑");
+      spawnCardImpact(evt.target_seat, "demon_target", "单挑");
+      flySkillEffect(evt.source_seat, evt.target_seat, "demon", "⚔");
       showCutIn(getRoleSvg("demon"), "恶魔之子 · 生死单挑", `${seatName(evt.source_seat)} 挑战 ${seatName(evt.target_seat)}`, "#9c51ff");
     } else if (evt.type === "skill_echo") {
       triggerSeatJuice(evt.source_seat, "juice-bounce");
+      spawnSkillAccent(evt.source_seat, "echo", "复制");
+      spawnCardImpact(evt.target_seat, "echo_target", "回响");
+      flySkillEffect(evt.source_seat, evt.target_seat, "echo", "〰");
       showCutIn(getRoleSvg("echo"), "回声 · 人格复制", `${seatName(evt.source_seat)} 复制了 ${seatName(evt.target_seat)} 的能力（技能保密）`, "#7c3aed");
     } else if (evt.type === "skill_echo_secret" && !isSpectator && evt.seat === g.my_seat) {
       showToast(`你已复制 ${evt.target_seat}号 的技能：【${evt.copied_role_name} · ${evt.copied_skill_name}】`, false);
     } else if (evt.type === "skill_vampire") {
       triggerSeatJuice(evt.source_seat, "juice-bounce");
       triggerSeatJuice(evt.target_seat, "hit-flash");
+      spawnSkillAccent(evt.source_seat, "vampire", "猩红");
+      spawnCardImpact(evt.target_seat, "vampire_target", "标记");
+      flySkillEffect(evt.source_seat, evt.target_seat, "vampire", "🩸");
       spawnFloatText(evt.target_seat, "-1♥ 猩红标记", "#f43f5e");
       if (evt.healed > 0) spawnFloatText(evt.source_seat, `+${evt.healed}♥`, "#2ed573");
       showCutIn(getRoleSvg("vampire"), "吸血鬼 · 猩红注入", `${seatName(evt.source_seat)} 标记了 ${seatName(evt.target_seat)}`, "#be123c");
     } else if (evt.type === "vampire_drain") {
       triggerSeatJuice(evt.target_seat, "hit-flash");
+      spawnSkillAccent(evt.source_seat, "vampire", "汲取");
+      spawnCardImpact(evt.target_seat, "vampire_target", "-1♥");
       spawnFloatText(evt.target_seat, "-1♥ 吸取", "#f43f5e");
       if (evt.healed > 0) spawnFloatText(evt.source_seat, `+${evt.healed}♥`, "#2ed573");
     } else if (evt.type === "skill_ghost") {
       triggerSeatJuice(evt.seat, "juice-bounce");
+      spawnSkillAccent(evt.seat, "ghost", "虚空");
       showCutIn(getRoleSvg("ghost"), "幽灵 · 遁入虚空", `${seatName(evt.seat)} 全解控进入虚空 ${evt.turns || 2} 回合`, "#0284c7");
     } else if (evt.type === "skill_succubus") {
       triggerSeatJuice(evt.source_seat, "juice-bounce");
       triggerSeatJuice(evt.target_seat, "juice-bounce");
+      spawnSkillAccent(evt.source_seat, "succubus", "魅惑");
+      spawnCardImpact(evt.target_seat, "succubus_target", evt.mom_exposed ? "暴露" : "魅惑");
+      flySkillEffect(evt.source_seat, evt.target_seat, "succubus", "💗");
       const joinedLabel = evt.joined_faction === "echo" ? "独立阵营" : "杀手阵营";
       showCutIn(
         getRoleSvg("succubus"),
@@ -1529,20 +1557,29 @@ function processNewEvents(events) {
       );
     } else if (evt.type === "skill_alchemist") {
       triggerSeatJuice(evt.seat, "juice-bounce");
+      spawnSkillAccent(evt.seat, "alchemist", "炼金");
       showCutIn(getRoleSvg("alchemist"), "炼金术师 · 炼金术", `${seatName(evt.seat)} 炼化转化了 ${evt.count || 1} 张牌`, "#0d9488");
     } else if (evt.type === "skill_bishop") {
       triggerSeatJuice(evt.source_seat, "juice-bounce");
       triggerSeatJuice(evt.target_seat, "juice-bounce");
+      spawnSkillAccent(evt.source_seat, "bishop", "赐福");
+      spawnCardImpact(evt.target_seat, "bishop_target", "圣光");
+      flySkillEffect(evt.source_seat, evt.target_seat, "bishop", "✨");
       showCutIn(getRoleSvg("bishop"), "主教 · 圣光赐福", `${seatName(evt.source_seat)} 为 ${seatName(evt.target_seat)} 赐福 3 回合`, "#d97706");
     } else if (evt.type === "bishop_blessing") {
       const bMap = { heal: "赐福回复/回春 ✨", damage_boost: "赐福下次伤害 +1 ⚔", draw: "赐福额外摸 1 牌 🃏" };
+      spawnCardImpact(evt.target_seat, "bishop_target", "赐福");
       spawnFloatText(evt.target_seat, bMap[evt.effect] || "圣光赐福 ✨", "#d97706");
     } else if (evt.type === "skill_emperor") {
       triggerSeatJuice(evt.source_seat, "juice-bounce");
+      spawnSkillAccent(evt.source_seat, "emperor", "御驾");
       showCutIn(getRoleSvg("emperor"), "皇帝 · 御驾亲征", `${seatName(evt.source_seat)} ${evt.turns || 2}回合免疫全部非伤害负面效果`, "#b45309");
     } else if (evt.type === "skill_thief") {
       triggerSeatJuice(evt.source_seat, "juice-bounce");
       triggerSeatJuice(evt.target_seat, "hit-flash");
+      spawnSkillAccent(evt.source_seat, "thief", "盗窃");
+      spawnCardImpact(evt.target_seat, "thief_target", `-${evt.count}牌`);
+      flySkillEffect(evt.target_seat, evt.source_seat, "thief", "💰");
       spawnFloatText(evt.source_seat, `盗取 ${evt.count} 牌`, "#4f46e5");
       showCutIn(getRoleSvg("thief"), "窃贼 · 妙手盗窃", `${seatName(evt.source_seat)} 拿走了 ${seatName(evt.target_seat)} 全部 ${evt.count} 张手牌`, "#4f46e5");
     } else if (evt.type === "duel_tie" || evt.type === "duel_resolved") {
@@ -1671,11 +1708,12 @@ function spawnSkillAccent(seat, key, label = "") {
   if (!layer || !pod) return;
   const bounds = layer.getBoundingClientRect();
   const card = pod.getBoundingClientRect();
+  const artHtml = skillArt(key);
   const accent = document.createElement("div");
-  accent.className = `role-effect role-effect-${key}`;
+  accent.className = `role-effect role-effect-${key}${artHtml.includes("skill-art-svg") ? " role-effect-svg" : ""}`;
   accent.style.left = `${Math.min(bounds.width - 24, card.right - bounds.left - 21)}px`;
   accent.style.top = `${card.top - bounds.top + Math.min(30, card.height / 2)}px`;
-  accent.innerHTML = `${skillArt(key)}${label ? `<strong>${esc(label)}</strong>` : ""}`;
+  accent.innerHTML = `${artHtml}${label ? `<strong>${esc(label)}</strong>` : ""}`;
   layer.appendChild(accent);
   setTimeout(() => accent.remove(), 1300);
   pod.classList.add("role-effect-active");
@@ -1688,10 +1726,14 @@ function spawnSkillAccent(seat, key, label = "") {
 
 function cardImpactMarkup(seat) {
   const effect = seatCardImpacts.get(seat);
-  return effect ? `<span class="role-card-impact role-card-impact-${effect.key}">
-    <img src="/static/assets/roles/${effect.key}-hit.jpg" alt="" />
+  if (!effect) return "";
+  const visual = hasSkillArt(effect.key)
+    ? skillArt(effect.key)
+    : `<img src="/static/assets/roles/${effect.key}-hit.jpg" alt="" />`;
+  return `<span class="role-card-impact role-card-impact-${effect.key}">
+    ${visual}
     <strong>${esc(effect.label)}</strong>
-  </span>` : "";
+  </span>`;
 }
 
 function spawnCardImpact(seat, key, label) {
@@ -2127,6 +2169,13 @@ function renderLobby() {
       if (p.is_bot) tags.push('<span class="pill green">人机</span>');
       if (p.platform === "android") tags.push('<span class="pill blue">手机</span>');
       if (p.player_id === you.player_id) tags.push('<span class="pill">我</span>');
+      if (lobby.settings.require_player_ready) {
+        tags.push(
+          p.is_bot || p.is_ready
+            ? '<span class="pill green">已准备</span>'
+            : '<span class="pill">未准备</span>'
+        );
+      }
       const kickBtn =
         you.is_host && p.player_id !== you.player_id
           ? `<button class="btn btn-sm btn-danger" data-kick="${esc(p.player_id)}" data-bot="${p.is_bot ? "1" : "0"}">请出</button>`
@@ -2179,6 +2228,16 @@ function renderLobby() {
   $("btn-fill-bots").disabled = !isHost || lobby.players.length >= targetPlayers;
   $("btn-remove-bot").disabled = !isHost || !lobby.players.some((p) => p.is_bot);
   $("btn-start-game").disabled = !isHost || lobby.players.length !== targetPlayers;
+  const readyBtn = $("btn-toggle-ready");
+  if (readyBtn) {
+    const mySlot = lobby.players.find((p) => p.player_id === you.player_id);
+    const showReady = Boolean(lobby.settings.require_player_ready && !you.is_spectator && mySlot);
+    readyBtn.classList.toggle("hidden", !showReady);
+    if (showReady) {
+      readyBtn.textContent = mySlot.is_ready ? "取消准备" : "准备";
+      readyBtn.className = `btn btn-sm ${mySlot.is_ready ? "" : "btn-gold"}`.trim();
+    }
+  }
   $("settings-readonly-tip").classList.toggle("hidden", isHost);
 
   syncSettingsForm(lobby.settings, isHost);
@@ -2194,7 +2253,9 @@ function syncSettingsForm(settings, isHost) {
     } else {
       el.value = val;
     }
-    el.disabled = !isHost;
+    el.disabled = key === "require_player_ready"
+      ? !isHost || !state.you?.is_spectator
+      : !isHost;
   });
   const totalFromFactions =
     Number(settings.mom_faction_count || 0) +
@@ -2328,6 +2389,7 @@ $("btn-switch-role").addEventListener("click", () => {
 $("btn-add-bot").addEventListener("click", () => sendWs({ type: "add_bot" }));
 $("btn-fill-bots").addEventListener("click", () => sendWs({ type: "fill_bots" }));
 $("btn-remove-bot").addEventListener("click", () => sendWs({ type: "remove_bot" }));
+$("btn-toggle-ready")?.addEventListener("click", () => sendWs({ type: "toggle_ready" }));
 $("btn-start-game").addEventListener("click", () => sendWs({ type: "start_game" }));
 
 $("btn-leave-room").addEventListener("click", leaveRoom);
@@ -2477,9 +2539,9 @@ function isSeatTargetable(p) {
     p.emperor_ward_turns > 0 &&
     p.status === "alive" &&
     [
-      "card_duel", "card_steal", "card_dismantle", "card_swap_hand",
+      "card_steal", "card_dismantle", "card_swap_hand",
       "card_anti_heal", "card_poison", "card_chaos",
-      "skill_knight", "skill_demon", "skill_succubus", "skill_thief", "skill_echo",
+      "skill_knight", "skill_succubus", "skill_thief", "skill_echo",
     ].includes(kind)
   );
   if (wardedEmperorBlocked) {
@@ -2495,10 +2557,10 @@ function isSeatTargetable(p) {
     );
   }
   if (kind === "card_peach_any") {
-    const canEchoUndeadSelfSave = Boolean(
-      isImmortalUndeadDying && me?.role === "echo" && p.seat === g.my_seat && p.status === "dying"
+    const canUndeadSelfSave = Boolean(
+      isImmortalUndeadDying && p.seat === g.my_seat && p.status === "dying"
     );
-    if (canEchoUndeadSelfSave) return true;
+    if (canUndeadSelfSave) return true;
     if (isImmortalUndeadDying && p.seat === g.my_seat) return false;
     return (
       p.status === "dying" ||
@@ -2897,7 +2959,7 @@ function isCardUsable(card, me, g, isMyAction, isMyDiscard) {
     if (card.type === "peach") {
       return g.players.some((p) => {
         if (p.seat === me.seat) {
-          return me.role === "echo";
+          return true;
         }
         if (p.ghost_void_turns > 0) return false;
         if (me.dueling_knight_seat && p.seat !== me.dueling_knight_seat) return false;
@@ -2908,7 +2970,7 @@ function isCardUsable(card, me, g, isMyAction, isMyDiscard) {
       });
     }
     if (card.type === "wine") {
-      return me.role === "echo";
+      return true;
     }
     if (card.type === "purify") {
       if (me.sealed_active || me.cowboy_target_seat) return false;
@@ -2997,7 +3059,7 @@ function isCardUsable(card, me, g, isMyAction, isMyDiscard) {
     );
   }
   if (card.type === "duel") {
-    return me.ghost_void_turns === 0 && nonEmperorWardOthers.some((p) => p.status === "alive");
+    return me.ghost_void_turns === 0 && allowedOthers.some((p) => p.status === "alive");
   }
   if (card.type === "harvest") {
     return true;
