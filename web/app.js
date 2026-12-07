@@ -133,8 +133,6 @@ const state = {
   imperialEdictCardId: null,
   alchemistModalOpen: false,
   alchemistSelected: new Set(),
-  emperorTargetSeat: null,
-  emperorSelected: new Set(),
   cutinTimer: null,
   selfDeathTimer: null,
   joyCardIndex: 0,
@@ -1541,7 +1539,7 @@ function processNewEvents(events) {
       spawnFloatText(evt.target_seat, bMap[evt.effect] || "圣光赐福 ✨", "#d97706");
     } else if (evt.type === "skill_emperor") {
       triggerSeatJuice(evt.source_seat, "juice-bounce");
-      showCutIn(getRoleSvg("emperor"), "皇帝 · 御驾亲征", `${seatName(evt.source_seat)} ${evt.turns || 3}回合免疫 ${seatName(evt.target_seat)} 的攻势`, "#b45309");
+      showCutIn(getRoleSvg("emperor"), "皇帝 · 御驾亲征", `${seatName(evt.source_seat)} ${evt.turns || 2}回合免疫全部非伤害负面效果`, "#b45309");
     } else if (evt.type === "skill_thief") {
       triggerSeatJuice(evt.source_seat, "juice-bounce");
       triggerSeatJuice(evt.target_seat, "hit-flash");
@@ -2356,8 +2354,6 @@ function resetInteractiveGameState() {
   state.imperialEdictCardId = null;
   state.alchemistModalOpen = false;
   state.alchemistSelected.clear();
-  state.emperorTargetSeat = null;
-  state.emperorSelected.clear();
   state.hoveredCardType = null;
   state.keyboardNavActive = false;
   state.discardSelected.clear();
@@ -2476,15 +2472,20 @@ function isSeatTargetable(p) {
   if (p.seat !== me.seat && p.ghost_void_turns > 0) {
     return false;
   }
-  const blockedEmperor = Boolean(
-    me?.blocked_by_emperor_seat &&
-    me.blocked_by_emperor_seat === p.seat &&
-    (kind.startsWith("skill_") || ["card_strike", "card_slash", "card_crossbow", "card_poison", "card_chaos", "card_duel"].includes(kind))
+  const wardedEmperorBlocked = Boolean(
+    p.seat !== me.seat &&
+    p.emperor_ward_turns > 0 &&
+    p.status === "alive" &&
+    [
+      "card_duel", "card_steal", "card_dismantle", "card_swap_hand",
+      "card_anti_heal", "card_poison", "card_chaos",
+      "skill_knight", "skill_demon", "skill_succubus", "skill_thief", "skill_echo",
+    ].includes(kind)
   );
-  if (blockedEmperor) {
+  if (wardedEmperorBlocked) {
     return false;
   }
-  if ((kind === "card_strike" || kind === "card_slash" || kind === "card_crossbow" || kind === "card_poison" || kind === "card_chaos" || kind === "card_duel") && me?.ghost_void_turns > 0) {
+  if ((kind === "card_strike" || kind === "card_slash" || kind === "card_crossbow" || kind === "card_duel") && me?.ghost_void_turns > 0) {
     return false;
   }
   if ((kind === "card_strike" || kind === "card_crossbow") && me?.wine_buff) {
@@ -2650,9 +2651,6 @@ function handleSeatClick(seat) {
     sendGameAction({ type: "skill_succubus", target_seat: seat });
   } else if (tm.kind === "skill_bishop") {
     sendGameAction({ type: "skill_bishop", target_seat: seat });
-  } else if (tm.kind === "skill_emperor") {
-    state.emperorTargetSeat = seat;
-    state.emperorSelected = new Set();
   } else if (tm.kind === "skill_thief") {
     sendGameAction({ type: "skill_thief", target_seat: seat });
   }
@@ -2909,6 +2907,9 @@ function isCardUsable(card, me, g, isMyAction, isMyDiscard) {
         );
       });
     }
+    if (card.type === "wine") {
+      return me.role === "echo";
+    }
     if (card.type === "purify") {
       if (me.sealed_active || me.cowboy_target_seat) return false;
       return g.players.some((p) => {
@@ -2942,15 +2943,15 @@ function isCardUsable(card, me, g, isMyAction, isMyDiscard) {
       p.ghost_void_turns === 0 &&
       (!me.dueling_knight_seat || p.seat === me.dueling_knight_seat)
   );
-  const nonEmperorOthers = allowedOthers.filter(
-    (p) => !me.blocked_by_emperor_seat || me.blocked_by_emperor_seat !== p.seat
+  const nonEmperorWardOthers = allowedOthers.filter(
+    (p) => !(p.emperor_ward_turns > 0 && p.status === "alive")
   );
 
   if (card.type === "strike") {
     return (
       me.ghost_void_turns === 0 &&
       g.attacks_used_this_turn < 1 &&
-      nonEmperorOthers.some(
+      allowedOthers.some(
         (p) => p.status === "alive" || (Boolean(me.wine_buff) && p.status === "dying" && p.undead_immortal)
       )
     );
@@ -2959,7 +2960,7 @@ function isCardUsable(card, me, g, isMyAction, isMyDiscard) {
     return (
       me.ghost_void_turns === 0 &&
       g.attacks_used_this_turn < 1 &&
-      nonEmperorOthers.some(
+      allowedOthers.some(
         (p) => p.status === "alive" || (p.status === "dying" && p.undead_immortal)
       )
     );
@@ -2970,7 +2971,7 @@ function isCardUsable(card, me, g, isMyAction, isMyDiscard) {
       me.ghost_void_turns === 0 &&
       g.attacks_used_this_turn < 1 &&
       hasStrike &&
-      nonEmperorOthers.some(
+      allowedOthers.some(
         (p) => p.status === "alive" || (Boolean(me.wine_buff) && p.status === "dying" && p.undead_immortal)
       )
     );
@@ -2991,18 +2992,18 @@ function isCardUsable(card, me, g, isMyAction, isMyDiscard) {
     return !me.wine_used_this_turn && !me.wine_buff;
   }
   if (card.type === "steal" || card.type === "dismantle") {
-    return allowedOthers.some(
+    return nonEmperorWardOthers.some(
       (p) => (p.status === "alive" || p.status === "dying") && p.hand_count > 0
     );
   }
   if (card.type === "duel") {
-    return me.ghost_void_turns === 0 && nonEmperorOthers.some((p) => p.status === "alive");
+    return me.ghost_void_turns === 0 && nonEmperorWardOthers.some((p) => p.status === "alive");
   }
   if (card.type === "harvest") {
     return true;
   }
   if (card.type === "swap_hand") {
-    return allowedOthers.some((p) => p.status === "alive" || p.status === "dying");
+    return nonEmperorWardOthers.some((p) => p.status === "alive" || p.status === "dying");
   }
   if (card.type === "miracle_heal") {
     return g.players.some((p) => {
@@ -3014,10 +3015,10 @@ function isCardUsable(card, me, g, isMyAction, isMyDiscard) {
     });
   }
   if (card.type === "anti_heal") {
-    return allowedOthers.some((p) => p.status === "alive");
+    return nonEmperorWardOthers.some((p) => p.status === "alive");
   }
   if (card.type === "poison" || card.type === "chaos") {
-    return me.ghost_void_turns === 0 && nonEmperorOthers.some((p) => p.status === "alive");
+    return nonEmperorWardOthers.some((p) => p.status === "alive");
   }
   if (card.type === "ex_nihilo" || card.type === "imperial_edict") {
     return card.type === "ex_nihilo" || !me.dueling_knight_seat;
@@ -3061,7 +3062,7 @@ function renderGame() {
     g.sub_phase === "draw"
       ? "你的抽牌阶段"
       : g.sub_phase === "discard"
-        ? "你的弃牌阶段"
+        ? (g.discard_return_sub_phase === "action" ? "抽牌超限 · 先弃牌" : "你的弃牌阶段")
         : "你的出牌回合";
   const phaseMap = {
     peeking: "开局查看身份",
@@ -3264,11 +3265,8 @@ function renderGame() {
     if (p.bishop_damage_boost > 0 && (isSelfSeat || p.revealed || g.god_view)) {
       chips.push(`<span class="mini-tag bishop">下伤+${p.bishop_damage_boost}</span>`);
     }
-    if (p.emperor_ward_target_seat && p.emperor_ward_turns > 0) {
-      chips.push(`<span class="mini-tag emperor">御驾→${p.emperor_ward_target_seat}号(${p.emperor_ward_turns})</span>`);
-    }
-    if (p.blocked_by_emperor_seat) {
-      chips.push(`<span class="mini-tag emperor">受御驾约束:#${p.blocked_by_emperor_seat}</span>`);
+    if (p.emperor_ward_turns > 0 && p.status === "alive") {
+      chips.push(`<span class="mini-tag emperor">御驾免疫:${p.emperor_ward_turns}</span>`);
     }
     if (p.charmed_to_killer || p.charmed_to_echo) {
       chips.push(`<span class="mini-tag charmed">已被魅惑</span>`);
@@ -3618,7 +3616,9 @@ function renderBottomHud(me) {
         g.sub_phase === "draw"
           ? "先在中间决定摸不摸牌～"
           : g.sub_phase === "discard"
-            ? `手牌超啦，挑 ${me.hand.length - g.settings.max_hand_size} 张牌扔掉`
+            ? (g.discard_return_sub_phase === "action"
+              ? `抽牌后手牌超啦，先挑 ${me.hand.length - g.settings.max_hand_size} 张牌扔掉再出牌`
+              : `手牌超啦，挑 ${me.hand.length - g.settings.max_hand_size} 张牌扔掉`)
             : "到你啦！选牌出招，或者点右边亮底牌";
     } else {
       targetText.textContent = "等等，对面正在憋大招…";
@@ -3815,7 +3815,6 @@ function canClickRoleSkill(me, g) {
     if (me.role === "thief" && (me.thief_skill_used || me.thief_cooldown > 0)) return false;
     if (me.role === "alchemist" && (me.alchemist_charges <= 0 || me.alchemist_used_this_turn)) return false;
   }
-  if (effRole === "emperor" && (me.hand || []).length < 3) return false;
   if (effRole === "alchemist" && (me.hand || []).length < 1) return false;
   if (!g.settings.skills_anytime) {
     if (g.current_seat !== me.seat || g.sub_phase !== "action") return false;
@@ -3941,8 +3940,6 @@ $("btn-cancel-target").addEventListener("click", () => {
   state.targetMode = null;
   state.guardTargetSeat = null;
   state.crossbowState = null;
-  state.emperorTargetSeat = null;
-  state.emperorSelected.clear();
   state.alchemistModalOpen = false;
   state.alchemistSelected.clear();
   renderGame();
@@ -4027,10 +4024,7 @@ $("btn-skill-use").addEventListener("click", () => {
     state.targetMode = { kind: "skill_bishop" };
     renderGame();
   } else if (effRole === "emperor") {
-    state.emperorTargetSeat = null;
-    state.emperorSelected = new Set();
-    state.targetMode = { kind: "skill_emperor" };
-    renderGame();
+    sendGameAction({ type: "skill_emperor" });
   } else if (effRole === "thief") {
     state.targetMode = { kind: "skill_thief" };
     renderGame();
@@ -4272,59 +4266,6 @@ function renderPromptModal(me) {
     return;
   }
 
-  if (state.emperorTargetSeat) {
-    const tgt = g.players.find((x) => x.seat === state.emperorTargetSeat);
-    const hand = me.hand || [];
-    if (!tgt || tgt.status !== "alive" || hand.length < 3) {
-      state.emperorTargetSeat = null;
-      state.emperorSelected.clear();
-      modal.classList.add("hidden");
-      return;
-    }
-    modal.classList.remove("hidden");
-    const cardsHtml = hand
-      .map((c) => {
-        const cm = CARD_META[c.type] || { name: c.type };
-        const sel = state.emperorSelected.has(c.id) ? "selected" : "";
-        return `<button type="button" class="alchemy-pick-btn ${sel}" data-emp-card="${c.id}">${getCardSvg(c.type)}<span>${esc(cm.name)}</span></button>`;
-      })
-      .join("");
-    box.innerHTML = `
-      <h3>皇帝 · 御驾亲征（自选弃 3 张牌）</h3>
-      <p>钦点目标：<strong>${tgt.seat}号 ${esc(tgt.name)}</strong>。请选择要丢弃的 3 张手牌（${state.emperorSelected.size}/3）：</p>
-      <div class="alchemy-card-grid">${cardsHtml}</div>
-      <div class="modal-actions">
-        <button id="m-emp-cancel" class="btn">取消</button>
-        <button id="m-emp-ok" class="btn btn-gold" ${state.emperorSelected.size === 3 ? "" : "disabled"}>确认御驾亲征！</button>
-      </div>
-    `;
-    box.querySelectorAll("[data-emp-card]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        const cid = btn.getAttribute("data-emp-card");
-        if (state.emperorSelected.has(cid)) {
-          state.emperorSelected.delete(cid);
-        } else if (state.emperorSelected.size < 3) {
-          state.emperorSelected.add(cid);
-        }
-        renderPromptModal(me);
-      });
-    });
-    $("m-emp-cancel").onclick = () => {
-      state.emperorTargetSeat = null;
-      state.emperorSelected.clear();
-      modal.classList.add("hidden");
-    };
-    $("m-emp-ok").onclick = () => {
-      const ids = Array.from(state.emperorSelected);
-      const tSeat = state.emperorTargetSeat;
-      state.emperorTargetSeat = null;
-      state.emperorSelected.clear();
-      modal.classList.add("hidden");
-      sendGameAction({ type: "skill_emperor", target_seat: tSeat, card_ids: ids });
-    };
-    return;
-  }
-
   if (state.loyalistConfirmOpen) {
     modal.classList.remove("hidden");
     const baseDmg = Math.max(1, g.settings.loyalist_damage ?? g.settings.initial_hp - 1);
@@ -4432,7 +4373,6 @@ function renderPromptModal(me) {
 
   // Server active_prompt has priority over any pending client-local modal!
   state.alchemistModalOpen = false;
-  state.emperorTargetSeat = null;
   state.loyalistConfirmOpen = false;
   state.assassinTargetSeat = null;
   state.imperialEdictCardId = null;

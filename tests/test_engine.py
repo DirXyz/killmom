@@ -814,7 +814,7 @@ class TestGameEngineRules(unittest.TestCase):
         self.assertEqual(shown_role(eng.get_state_for(guard.player_id)), "trickster")
 
     def test_wine_crossbow_steal_dismantle_cards(self):
-        eng = start_playing_engine(classic_settings(initial_hp=4))
+        eng = start_playing_engine(classic_settings(initial_hp=4, max_hand_size=10))
         cur = eng._player_by_seat(eng.current_seat)
         other = next(p for p in eng.players if p.seat != cur.seat and p.role != "mom")
 
@@ -2105,47 +2105,47 @@ class TestGameEngineRules(unittest.TestCase):
         eng.current_seat = emp.seat
         eng.sub_phase = "action"
 
-        # < 3 cards rejected
-        emp.hand = [{"id": "e1", "type": "strike"}, {"id": "e2", "type": "dodge"}]
-        with self.assertRaises(GameError):
-            eng.perform_action(emp.player_id, {"type": "skill_emperor", "target_seat": killer.seat, "card_ids": ["e1", "e2"]})
-
-        # Exactly 3 cards allowed & discarded; 3 turns effect, CD does NOT start until 3 turns finish!
-        emp.hand.append({"id": "e3", "type": "peach"})
-        eng.perform_action(emp.player_id, {"type": "skill_emperor", "target_seat": killer.seat, "card_ids": ["e1", "e2", "e3"]})
-        self.assertEqual(len(emp.hand), 0)
-        self.assertEqual(emp.emperor_ward_target_seat, killer.seat)
-        self.assertEqual(emp.emperor_ward_turns, 3)
+        # 0-hand activation allowed, cleanses poison/anti-heal/chaos, lasts 2 turns, CD starts only after 2 turns finish!
+        emp.anti_heal_turns = 2
+        emp.poison_stage = "active"
+        emp.chaos_active = True
+        eng.perform_action(emp.player_id, {"type": "skill_emperor"})
+        self.assertEqual(emp.anti_heal_turns, 0)
+        self.assertIsNone(emp.poison_stage)
+        self.assertFalse(emp.chaos_active)
+        self.assertEqual(emp.emperor_ward_turns, 2)
         self.assertEqual(emp.emperor_cooldown, 0)
 
-        # Killer cannot strike, poison, chaos, or skill-target Emperor; AOE skips Emperor!
+        # Killer cannot poison/chaos/anti-heal/steal/dismantle/duel Emperor, BUT CAN still deal damage (Strike & AOE)!
         eng.current_seat = killer.seat
         eng.sub_phase = "action"
         killer.hand = [
             {"id": "k_st", "type": "strike"},
             {"id": "k_po", "type": "poison"},
             {"id": "k_ch", "type": "chaos"},
+            {"id": "k_du", "type": "duel"},
             {"id": "k_sa", "type": "savage_assault"},
         ]
-        with self.assertRaises(GameError):
-            eng.perform_action(killer.player_id, {"type": "play_strike", "card_id": "k_st", "target_seat": emp.seat})
         with self.assertRaises(GameError):
             eng.perform_action(killer.player_id, {"type": "play_poison", "card_id": "k_po", "target_seat": emp.seat})
         with self.assertRaises(GameError):
             eng.perform_action(killer.player_id, {"type": "play_chaos", "card_id": "k_ch", "target_seat": emp.seat})
         with self.assertRaises(GameError):
-            eng.perform_action(killer.player_id, {"type": "skill_killer", "target_seat": emp.seat})
+            eng.perform_action(killer.player_id, {"type": "play_duel", "card_id": "k_du", "target_seat": emp.seat})
+        # Damage works normally!
+        eng.perform_action(killer.player_id, {"type": "play_strike", "card_id": "k_st", "target_seat": emp.seat})
+        self.assertEqual(emp.hp, 3)
         eng.perform_action(killer.player_id, {"type": "play_savage_assault", "card_id": "k_sa"})
-        self.assertEqual(emp.hp, 4)  # Exempt from Killer's AOE!
+        self.assertEqual(emp.hp, 2)
+        eng.perform_action(killer.player_id, {"type": "skill_killer", "target_seat": emp.seat})
+        self.assertEqual(emp.hp, 1)
 
-        # 3 Emperor turns tick 3 -> 2 -> 1 -> 0, THEN start 4-turn CD!
-        for rem in (2, 1):
-            eng._begin_turn(emp.seat)
-            self.assertEqual(emp.emperor_ward_turns, rem)
-            self.assertEqual(emp.emperor_cooldown, 0)
+        # 2 Emperor turns tick 2 -> 1 -> 0, THEN start 4-turn CD (5 decrements)!
+        eng._begin_turn(emp.seat)
+        self.assertEqual(emp.emperor_ward_turns, 1)
+        self.assertEqual(emp.emperor_cooldown, 0)
         eng._begin_turn(emp.seat)
         self.assertEqual(emp.emperor_ward_turns, 0)
-        self.assertIsNone(emp.emperor_ward_target_seat)
         self.assertEqual(emp.emperor_cooldown, 5)
         for rem in (4, 3, 2, 1, 0):
             eng._begin_turn(emp.seat)
@@ -2162,7 +2162,7 @@ class TestGameEngineRules(unittest.TestCase):
             )
         )
         self.assertEqual(eng.settings.ghost_cooldown_turns, 5)
-        self.assertEqual(eng.settings.thief_cooldown_turns, 4)
+        self.assertEqual(eng.settings.thief_cooldown_turns, 3)
         thief = seat_of(eng, "thief")
         guard = seat_of(eng, "guard")
         eng.current_seat = thief.seat
@@ -2174,7 +2174,7 @@ class TestGameEngineRules(unittest.TestCase):
         with self.assertRaises(GameError):
             eng.perform_action(thief.player_id, {"type": "skill_thief", "target_seat": guard.seat})
 
-        # Mark guard DEAD with cards remaining -> Thief still takes ALL cards, reveals identity, enters default 4-turn CD!
+        # Mark guard DEAD with cards remaining -> Thief still takes ALL cards, reveals identity, enters default 3-turn CD!
         guard.status = "dead"
         guard.hand = [
             {"id": "g1", "type": "peach"},
@@ -2185,7 +2185,7 @@ class TestGameEngineRules(unittest.TestCase):
         self.assertTrue(thief.revealed)
         self.assertEqual(len(guard.hand), 0)
         self.assertEqual(len(thief.hand), 3)
-        self.assertEqual(thief.thief_cooldown, 5)
+        self.assertEqual(thief.thief_cooldown, 4)
         self.assertIn("盗窃", eng.feed[-1]["badge"])
         self.assertEqual(eng.feed[-1]["target_seat"], guard.seat)
 
@@ -2321,11 +2321,12 @@ class TestGameEngineRules(unittest.TestCase):
         eng_g.current_seat = ghost.seat
         eng_g.sub_phase = "action"
         eng_g.perform_action(ghost.player_id, {"type": "skill_ghost"})
-        ghost.hand = [{"id": "gp", "type": "poison"}, {"id": "gc", "type": "chaos"}]
+        ghost.hand = [{"id": "gp", "type": "poison"}, {"id": "gc", "type": "chaos"}, {"id": "gs", "type": "strike"}]
+        # Ghost in Void CAN play poison & chaos, while still blocked from dealing damage!
+        eng_g.perform_action(ghost.player_id, {"type": "play_poison", "card_id": "gp", "target_seat": mom_g.seat})
+        eng_g.perform_action(ghost.player_id, {"type": "play_chaos", "card_id": "gc", "target_seat": mom_g.seat})
         with self.assertRaises(GameError):
-            eng_g.perform_action(ghost.player_id, {"type": "play_poison", "card_id": "gp", "target_seat": mom_g.seat})
-        with self.assertRaises(GameError):
-            eng_g.perform_action(ghost.player_id, {"type": "play_chaos", "card_id": "gc", "target_seat": mom_g.seat})
+            eng_g.perform_action(ghost.player_id, {"type": "play_strike", "card_id": "gs", "target_seat": mom_g.seat})
 
         # 4. Immortal Undead can be killed by Wine Strike & Crossbow first Wine shot,
         #    and can defend Slash OR Wine Strike with 1 Dodge OR 1 Nullify!
@@ -2515,7 +2516,7 @@ class TestGameEngineRules(unittest.TestCase):
         spec_events = eng_pv.get_state_for_spectator(god_view=False)["events"]
         self.assertIsNone([e for e in spec_events if e["type"] == "player_dead" and e["seat"] == d_pv.seat][-1]["role"])
 
-        # 4. Discard phase auto-finishes if Emperor/Thief reduces hand <= max_hand_size
+        # 4. Discard phase auto-finishes if Thief reduces hand <= max_hand_size
         eng_dc = start_playing_engine(
             RoomSettings(
                 player_count=6,
@@ -2526,14 +2527,11 @@ class TestGameEngineRules(unittest.TestCase):
             )
         )
         emp = seat_of(eng_dc, "emperor")
-        klr = seat_of(eng_dc, "killer")
+        thf = seat_of(eng_dc, "thief")
         eng_dc.current_seat = emp.seat
         eng_dc.sub_phase = "discard"
         emp.hand = [{"id": f"c{i}", "type": "strike"} for i in range(6)]
-        eng_dc.perform_action(
-            emp.player_id,
-            {"type": "skill_emperor", "target_seat": klr.seat, "card_ids": ["c0", "c1", "c2"]},
-        )
+        eng_dc.perform_action(thf.player_id, {"type": "skill_thief", "target_seat": emp.seat})
         self.assertNotEqual(eng_dc.sub_phase, "discard")
         self.assertNotEqual(eng_dc.current_seat, emp.seat)
 
@@ -2575,7 +2573,7 @@ class TestGameEngineRules(unittest.TestCase):
         eng_ek.perform_action(reaper_k.player_id, {"type": "skill_reaper", "target_seat": echo_k.seat})
         self.assertEqual(echo_k.status, "dying")
 
-        # 6. Chaos redirect on Poison respects Emperor ward
+        # 6. Chaos redirect on Poison respects reworked self-warded Emperor
         eng_cp = start_playing_engine(
             RoomSettings(
                 player_count=6,
@@ -2590,8 +2588,7 @@ class TestGameEngineRules(unittest.TestCase):
         grd_c = seat_of(eng_cp, "guard")
         eng_cp.current_seat = emp_c.seat
         eng_cp.sub_phase = "action"
-        emp_c.hand = [{"id": f"ec{i}", "type": "strike"} for i in range(3)]
-        eng_cp.perform_action(emp_c.player_id, {"type": "skill_emperor", "target_seat": klr_c.seat, "card_ids": ["ec0", "ec1", "ec2"]})
+        eng_cp.perform_action(emp_c.player_id, {"type": "skill_emperor"})
         klr_c.chaos_active = True
         klr_c.hand = [{"id": "kp_c", "type": "poison"}]
         eng_cp.current_seat = klr_c.seat
@@ -2840,6 +2837,254 @@ class TestGameEngineRules(unittest.TestCase):
         self.assertIsNone(eng_h.active_prompt)
         # discard pile increased by 1 (harvest itself) + 2 leftovers = +3
         self.assertEqual(len(eng_h.discard_pile), discard_before + 3)
+
+    def test_v151_patch_rules(self):
+        # 1. Echo & Thief default CDs are 3
+        dflt = RoomSettings()
+        self.assertEqual(dflt.echo_cooldown_turns, 3)
+        self.assertEqual(dflt.thief_cooldown_turns, 3)
+
+        # 2. Pre-action discard after draw phase when hand > max_hand_size
+        eng_pre = start_playing_engine(classic_settings(initial_hp=4, max_hand_size=4, draw_per_turn=2))
+        cur = eng_pre._player_by_seat(eng_pre.current_seat)
+        cur.hand = [{"id": f"h{i}", "type": "strike"} for i in range(4)]
+        eng_pre._begin_turn(cur.seat)
+        self.assertEqual(eng_pre.sub_phase, "draw")
+        eng_pre.perform_action(cur.player_id, {"type": "draw_card"})
+        eng_pre.perform_action(cur.player_id, {"type": "draw_card"})
+        self.assertEqual(len(cur.hand), 6)
+        self.assertEqual(eng_pre.sub_phase, "discard")
+        self.assertEqual(eng_pre.discard_return_sub_phase, "action")
+        other_s = next(p.seat for p in eng_pre.players if p.seat != cur.seat)
+        # Cannot play cards before discarding down to max_hand_size
+        with self.assertRaises(GameError):
+            eng_pre.perform_action(cur.player_id, {"type": "play_strike", "card_id": cur.hand[0]["id"], "target_seat": other_s})
+        eng_pre.perform_action(cur.player_id, {"type": "discard", "card_ids": [cur.hand[0]["id"], cur.hand[1]["id"]]})
+        self.assertEqual(eng_pre.sub_phase, "action")
+        self.assertEqual(len(cur.hand), 4)
+        # Ending turn still checks end-of-turn discard normally if hand grows via Ex Nihilo
+        cur.hand.append({"id": "ex_pre", "type": "ex_nihilo"})
+        eng_pre.perform_action(cur.player_id, {"type": "play_ex_nihilo", "card_id": "ex_pre"})
+        self.assertEqual(len(cur.hand), 6)
+        eng_pre.perform_action(cur.player_id, {"type": "end_turn"})
+        self.assertEqual(eng_pre.sub_phase, "discard")
+        self.assertEqual(eng_pre.discard_return_sub_phase, "end_turn")
+        eng_pre.perform_action(cur.player_id, {"type": "discard", "card_ids": [cur.hand[0]["id"], cur.hand[1]["id"]]})
+        self.assertNotEqual(eng_pre.current_seat, cur.seat)
+
+        # 3. Anti-heal + Miracle Heal revive rules vs Anti-heal ONLY revive rules (incl. self-save; immortal undead stays full)
+        eng_r = start_playing_engine(
+            RoomSettings(
+                player_count=6,
+                role_pool_mode="custom",
+                enabled_roles=["mom", "guard", "doctor", "undead", "killer", "demon"],
+                initial_hp=4,
+                revive_hp=3,
+                skills_anytime=True,
+            )
+        )
+        mom_r = seat_of(eng_r, "mom")
+        grd_r = seat_of(eng_r, "guard")
+        doc_r = seat_of(eng_r, "doctor")
+        und_r = seat_of(eng_r, "undead")
+        eng_r.current_seat = mom_r.seat
+        eng_r.sub_phase = "action"
+
+        # Case A: ONLY anti-heal (no miracle) -> keeps anti-heal AND revives at 1 HP even though revive_hp=3!
+        grd_r.status = "dying"
+        grd_r.hp = 0
+        grd_r.anti_heal_turns = 2
+        grd_r.miracle_heal_buff = False
+        mom_r.hand = [{"id": "pr1", "type": "peach"}, {"id": "pr2", "type": "peach"}]
+        eng_r.perform_action(mom_r.player_id, {"type": "play_peach_revive", "card_id": "pr1", "target_seat": grd_r.seat})
+        self.assertEqual(grd_r.status, "alive")
+        self.assertEqual(grd_r.hp, 1)
+        self.assertEqual(grd_r.anti_heal_turns, 2)
+
+        # Case B: anti-heal + miracle_heal -> clears anti-heal AND revives at 1 HP!
+        grd_r.status = "dying"
+        grd_r.hp = 0
+        grd_r.anti_heal_turns = 2
+        grd_r.miracle_heal_buff = True
+        eng_r.perform_action(mom_r.player_id, {"type": "play_peach_revive", "card_id": "pr2", "target_seat": grd_r.seat})
+        self.assertEqual(grd_r.status, "alive")
+        self.assertEqual(grd_r.hp, 1)
+        self.assertEqual(grd_r.anti_heal_turns, 0)
+        self.assertFalse(grd_r.miracle_heal_buff)
+
+        # Case C: Doctor revive with anti-heal + miracle -> clears anti-heal, 1 HP
+        grd_r.status = "dead"
+        grd_r.hp = 0
+        grd_r.anti_heal_turns = 1
+        grd_r.miracle_heal_buff = True
+        eng_r.perform_action(doc_r.player_id, {"type": "skill_doctor", "target_seat": grd_r.seat})
+        self.assertEqual(grd_r.status, "alive")
+        self.assertEqual(grd_r.hp, 1)
+        self.assertEqual(grd_r.anti_heal_turns, 0)
+
+        # Case D: Instant self-save with Peach under anti-heal only vs anti-heal + miracle
+        grd_r.hp = 1
+        grd_r.anti_heal_turns = 2
+        grd_r.miracle_heal_buff = False
+        grd_r.hand = [{"id": "sp1", "type": "peach"}]
+        eng_r._apply_damage(grd_r.seat, 1, source_seat=None, allow_self_save=True)
+        eng_r.perform_action(grd_r.player_id, {"type": "respond_self_save", "use_peach": True, "card_id": "sp1"})
+        self.assertEqual(grd_r.hp, 1)
+        self.assertEqual(grd_r.anti_heal_turns, 2)
+
+        grd_r.miracle_heal_buff = True
+        grd_r.hand = [{"id": "sp2", "type": "peach"}]
+        eng_r._apply_damage(grd_r.seat, 1, source_seat=None, allow_self_save=True)
+        eng_r.perform_action(grd_r.player_id, {"type": "respond_self_save", "use_peach": True, "card_id": "sp2"})
+        self.assertEqual(grd_r.hp, 1)
+        self.assertEqual(grd_r.anti_heal_turns, 0)
+        self.assertFalse(grd_r.miracle_heal_buff)
+
+        # Case E: Immortal Undead revived under anti-heal still shrinks max_hp and fills to max_hp!
+        und_r.status = "dying"
+        und_r.hp = 0
+        und_r.undead_immortal_revealed = True
+        und_r.anti_heal_turns = 1
+        mom_r.hand = [{"id": "pu", "type": "peach"}]
+        eng_r.perform_action(mom_r.player_id, {"type": "play_peach_revive", "card_id": "pu", "target_seat": und_r.seat})
+        self.assertEqual(und_r.status, "alive")
+        self.assertEqual(und_r.max_hp, 3)
+        self.assertEqual(und_r.hp, 3)
+
+        # 4. Echo copying Undead CAN use Wine in own immortal dying turn to revive; true Undead still CANNOT!
+        eng_ew = start_playing_engine(
+            RoomSettings(
+                player_count=6,
+                role_pool_mode="custom",
+                enabled_roles=["mom", "guard", "undead", "killer", "assassin", "echo"],
+                initial_hp=4,
+                skills_anytime=True,
+            )
+        )
+        echo_w = seat_of(eng_ew, "echo")
+        und_w = seat_of(eng_ew, "undead")
+        eng_ew._begin_turn(echo_w.seat)
+        eng_ew.sub_phase = "action"
+        eng_ew.perform_action(echo_w.player_id, {"type": "skill_echo", "target_seat": und_w.seat})
+        echo_w.status = "dying"
+        echo_w.hp = 0
+        echo_w.undead_immortal_revealed = True
+        echo_w.hand = [{"id": "ew1", "type": "wine"}]
+        eng_ew.perform_action(echo_w.player_id, {"type": "play_wine", "card_id": "ew1"})
+        self.assertEqual(echo_w.status, "alive")
+        self.assertIsNone(echo_w.echo_copied_role)
+        self.assertEqual(echo_w.echo_cooldown, 4)  # Default Echo CD 3 -> 4 decrements
+
+        und_w.status = "dying"
+        und_w.hp = 0
+        und_w.undead_immortal_revealed = True
+        und_w.hand = [{"id": "uw1", "type": "wine"}]
+        eng_ew.current_seat = und_w.seat
+        eng_ew.sub_phase = "action"
+        with self.assertRaises(GameError):
+            eng_ew.perform_action(und_w.player_id, {"type": "play_wine", "card_id": "uw1"})
+
+        # 5. Ghost in Void CAN play anti_heal, poison, chaos (still cannot damage)
+        eng_gv = start_playing_engine(
+            RoomSettings(
+                player_count=6,
+                role_pool_mode="custom",
+                enabled_roles=["mom", "guard", "ghost", "killer", "assassin", "demon"],
+                initial_hp=4,
+                skills_anytime=True,
+            )
+        )
+        gh_v = seat_of(eng_gv, "ghost")
+        gd_v = seat_of(eng_gv, "guard")
+        gd_v.hand = []
+        eng_gv._begin_turn(gh_v.seat)
+        eng_gv.sub_phase = "action"
+        eng_gv.perform_action(gh_v.player_id, {"type": "skill_ghost"})
+        gh_v.hand = [
+            {"id": "gv_ah", "type": "anti_heal"},
+            {"id": "gv_po", "type": "poison"},
+            {"id": "gv_ch", "type": "chaos"},
+        ]
+        eng_gv.perform_action(gh_v.player_id, {"type": "play_anti_heal", "card_id": "gv_ah", "target_seat": gd_v.seat})
+        eng_gv.perform_action(gh_v.player_id, {"type": "play_poison", "card_id": "gv_po", "target_seat": gd_v.seat})
+        eng_gv.perform_action(gh_v.player_id, {"type": "play_chaos", "card_id": "gv_ch", "target_seat": gd_v.seat})
+        self.assertEqual(gd_v.anti_heal_turns, 1)
+        self.assertEqual(gd_v.poison_stage, "pending")
+        self.assertTrue(gd_v.chaos_active)
+
+        # 6. Full reworked Emperor non-damage immunity matrix
+        eng_em = start_playing_engine(
+            RoomSettings(
+                player_count=7,
+                role_pool_mode="custom",
+                enabled_roles=["mom", "emperor", "knight", "succubus", "thief", "echo", "killer"],
+                initial_hp=4,
+                skills_anytime=True,
+            )
+        )
+        emp_m = seat_of(eng_em, "emperor")
+        kni_m = seat_of(eng_em, "knight")
+        suc_m = seat_of(eng_em, "succubus")
+        thf_m = seat_of(eng_em, "thief")
+        ech_m = seat_of(eng_em, "echo")
+        for p in eng_em.players:
+            p.hand = []
+        eng_em._begin_turn(emp_m.seat)
+        eng_em.sub_phase = "action"
+        eng_em.perform_action(emp_m.player_id, {"type": "skill_emperor"})
+        emp_m.hand = [{"id": "eh1", "type": "dodge"}]
+        emp_m.hp = 1  # Low HP so Succubus would normally be valid
+        kni_m.hand = [
+            {"id": "kc_st", "type": "steal"},
+            {"id": "kc_dm", "type": "dismantle"},
+            {"id": "kc_sw", "type": "swap_hand"},
+            {"id": "kc_ah", "type": "anti_heal"},
+            {"id": "kc_ed", "type": "imperial_edict"},
+            {"id": "kc_du", "type": "duel"},
+            {"id": "kc_sl", "type": "slash"},
+        ]
+        eng_em.current_seat = kni_m.seat
+        eng_em.sub_phase = "action"
+        for cid, atype in [
+            ("kc_st", "play_steal"),
+            ("kc_dm", "play_dismantle"),
+            ("kc_sw", "play_swap_hand"),
+            ("kc_ah", "play_anti_heal"),
+            ("kc_du", "play_duel"),
+        ]:
+            with self.assertRaises(GameError):
+                eng_em.perform_action(kni_m.player_id, {"type": atype, "card_id": cid, "target_seat": emp_m.seat})
+        eng_em.perform_action(kni_m.player_id, {"type": "play_imperial_edict", "card_id": "kc_ed", "mode": "anti_heal_others"})
+        self.assertEqual(emp_m.anti_heal_turns, 0)
+        with self.assertRaises(GameError):
+            eng_em.perform_action(kni_m.player_id, {"type": "skill_knight", "target_seat": emp_m.seat})
+        with self.assertRaises(GameError):
+            eng_em.perform_action(suc_m.player_id, {"type": "skill_succubus", "target_seat": emp_m.seat})
+        with self.assertRaises(GameError):
+            eng_em.perform_action(thf_m.player_id, {"type": "skill_thief", "target_seat": emp_m.seat})
+        with self.assertRaises(GameError):
+            eng_em.perform_action(ech_m.player_id, {"type": "skill_echo", "target_seat": emp_m.seat})
+        # Emperor CAN still take normal damage from Slash!
+        eng_em.perform_action(kni_m.player_id, {"type": "play_slash", "card_id": "kc_sl", "target_seat": emp_m.seat})
+        self.assertEqual(emp_m.status, "dying")
+
+        # Also verify Demon duel cannot select warded Emperor
+        eng_em2 = start_playing_engine(
+            RoomSettings(
+                player_count=5,
+                role_pool_mode="custom",
+                enabled_roles=["mom", "emperor", "guard", "killer", "demon"],
+                initial_hp=4,
+                skills_anytime=True,
+            )
+        )
+        emp2 = seat_of(eng_em2, "emperor")
+        dem2 = seat_of(eng_em2, "demon")
+        eng_em2._begin_turn(emp2.seat)
+        eng_em2.sub_phase = "action"
+        eng_em2.perform_action(emp2.player_id, {"type": "skill_emperor"})
+        with self.assertRaises(GameError):
+            eng_em2.perform_action(dem2.player_id, {"type": "skill_demon", "target_seat": emp2.seat})
 
 
 if __name__ == "__main__":

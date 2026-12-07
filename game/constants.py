@@ -162,7 +162,7 @@ ROLES: Dict[str, Dict[str, str]] = {
         "faction": "mom",
         "faction_name": "妈妈阵营",
         "skill_name": "御驾亲征",
-        "description": "默认4回合CD（3回合效果结束后开始转CD，可调，0为一次性）：手中至少有3张牌时，自选丢弃3张牌并指定一名存活玩家，3回合内该玩家无法对皇帝造成伤害、撒毒或混乱，也不能使用技能选中皇帝。",
+        "description": "默认4回合CD（2回合效果结束后开始转CD，可调，0为一次性）：无需弃牌直接发动，清除自身中毒、禁疗与混沌，2回合内无法被决斗牌/骑士决斗/恶魔单挑/魅惑/盗窃/人格复制选中，且免疫混乱、中毒、禁疗、过河拆桥、顺手牵羊与偷梁换柱；可正常受到伤害。",
     },
     "vampire": {
         "id": "vampire",
@@ -178,7 +178,7 @@ ROLES: Dict[str, Dict[str, str]] = {
         "faction": "killer",
         "faction_name": "杀手阵营",
         "skill_name": "遁入虚空",
-        "description": "默认5回合CD（虚空结束后开始转CD，可调，0为一次性）：解除自身全部负面状态与技能锁定（有CD发起者进CD，无CD则2回合恢复），进入虚空2回合——免疫单体牌/指向技能/群体牌，期间不可对他人造成伤害、混乱他人或暗中撒毒。",
+        "description": "默认5回合CD（虚空结束后开始转CD，可调，0为一次性）：解除自身全部负面状态与技能锁定（有CD发起者进CD，无CD则2回合恢复），进入虚空2回合——免疫单体牌/指向技能/群体牌，期间不可对他人造成伤害（仍可打出混乱、禁疗与毒药）。",
     },
     "succubus": {
         "id": "succubus",
@@ -194,7 +194,7 @@ ROLES: Dict[str, Dict[str, str]] = {
         "faction": "killer",
         "faction_name": "杀手阵营",
         "skill_name": "盗窃",
-        "description": "默认4回合CD（可调，0为一次性）：暴露身份并选择一名持有至少1张手牌的存活、濒死或出局玩家，夺走其全部手牌（全局公开播报偷窃结果）。",
+        "description": "默认3回合CD（可调，0为一次性）：暴露身份并选择一名持有至少1张手牌的存活、濒死或出局玩家，夺走其全部手牌（全局公开播报偷窃结果）。",
     },
     "echo": {
         "id": "echo",
@@ -202,7 +202,7 @@ ROLES: Dict[str, Dict[str, str]] = {
         "faction": "echo",
         "faction_name": "独立阵营",
         "skill_name": "人格复制",
-        "description": "独立阵营，不改变自身阵营；选择除赏金/欺诈外的玩家复制其技能并公开自身身份（全员仅知复制目标，不知具体技能）。使用一次复制技能后立刻变回「人格复制」并进4回合CD（可调）；复制魅魔可将目标拉入己方独立阵营共享胜负，复制忠臣自爆保留1血，复制亡灵需复活后再变回且不灭可用桃自救。",
+        "description": "独立阵营，不改变自身阵营；选择除赏金/欺诈外的玩家复制其技能并公开自身身份（全员仅知复制目标，不知具体技能）。使用一次复制技能后立刻变回「人格复制」并进3回合CD（可调）；复制魅魔可将目标拉入己方独立阵营共享胜负，复制忠臣自爆保留1血，复制亡灵需复活后再变回且不灭可用桃或酒自救。",
     },
 }
 
@@ -505,14 +505,14 @@ class RoomSettings:
     lord_cooldown_turns: int = 4
     assassin_cooldown_turns: int = 4
     reaper_cooldown_turns: int = 5
-    echo_cooldown_turns: int = 4
+    echo_cooldown_turns: int = 3
     vampire_cooldown_turns: int = 5
     ghost_cooldown_turns: int = 5
     succubus_cooldown_turns: int = 0
     alchemist_cooldown_turns: int = 3
     bishop_cooldown_turns: int = 3
     emperor_cooldown_turns: int = 4
-    thief_cooldown_turns: int = 4
+    thief_cooldown_turns: int = 3
 
     def __post_init__(self) -> None:
         self.player_count = max(4, min(15, int(self.player_count)))
@@ -603,14 +603,14 @@ class RoomSettings:
         lord_cooldown_turns = _clamp_int(data.get("lord_cooldown_turns"), 4, 0, 10)
         assassin_cooldown_turns = _clamp_int(data.get("assassin_cooldown_turns"), 4, 0, 10)
         reaper_cooldown_turns = _clamp_int(data.get("reaper_cooldown_turns"), 5, 0, 10)
-        echo_cooldown_turns = _clamp_int(data.get("echo_cooldown_turns"), 4, 0, 10)
+        echo_cooldown_turns = _clamp_int(data.get("echo_cooldown_turns"), 3, 0, 10)
         vampire_cooldown_turns = _clamp_int(data.get("vampire_cooldown_turns"), 5, 0, 10)
         ghost_cooldown_turns = _clamp_int(data.get("ghost_cooldown_turns"), 5, 0, 10)
         succubus_cooldown_turns = _clamp_int(data.get("succubus_cooldown_turns"), 0, 0, 10)
         alchemist_cooldown_turns = _clamp_int(data.get("alchemist_cooldown_turns"), 3, 0, 10)
         bishop_cooldown_turns = _clamp_int(data.get("bishop_cooldown_turns"), 3, 0, 10)
         emperor_cooldown_turns = _clamp_int(data.get("emperor_cooldown_turns"), 4, 0, 10)
-        thief_cooldown_turns = _clamp_int(data.get("thief_cooldown_turns"), 4, 0, 10)
+        thief_cooldown_turns = _clamp_int(data.get("thief_cooldown_turns"), 3, 0, 10)
 
         has_faction_keys = any(
             k in data for k in ("mom_faction_count", "killer_faction_count", "third_faction_count")

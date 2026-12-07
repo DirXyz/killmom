@@ -222,6 +222,7 @@ class GameEngine:
 
         self.phase: str = "peeking"  # "peeking" | "playing" | "game_over"
         self.sub_phase: str = "peeking"  # "peeking" | "draw" | "action" | "discard"
+        self.discard_return_sub_phase: str = "end_turn"  # "action" (pre-action) | "end_turn"
         self.current_seat: int = 1
         self.turn_number: int = 0
         self._turn_sequence: int = 0
@@ -474,12 +475,11 @@ class GameEngine:
     def _is_ghost_void(self, p: PlayerState) -> bool:
         return p.ghost_void_turns > 0 and p.status == "alive"
 
+    def _is_emperor_warded(self, target: PlayerState) -> bool:
+        return target.status == "alive" and target.emperor_ward_turns > 0
+
     def _is_emperor_protected_from(self, target: PlayerState, attacker: PlayerState) -> bool:
-        return (
-            target.status == "alive"
-            and target.emperor_ward_turns > 0
-            and target.emperor_ward_target_seat == attacker.seat
-        )
+        return target.seat != attacker.seat and self._is_emperor_warded(target)
 
     def _assert_can_target_by_card(
         self,
@@ -487,25 +487,27 @@ class GameEngine:
         target: PlayerState,
         offensive: bool = False,
         poison_or_chaos: bool = False,
+        non_damage_trick: bool = False,
+        is_card_duel: bool = False,
     ) -> None:
         self._assert_knight_duel_target(actor, target.seat)
         if target.seat != actor.seat and self._is_ghost_void(target):
             raise GameError(f"{target.seat}号【{target.name}】处于【遁入虚空】状态，无法被单体卡牌选中！")
-        if (offensive or poison_or_chaos) and actor.seat != target.seat and self._is_ghost_void(actor):
-            raise GameError("你当前处于【遁入虚空】状态，期间无法对他人造成伤害、施加混乱或暗中撒毒！")
-        if (offensive or poison_or_chaos) and target.seat != actor.seat and self._is_emperor_protected_from(target, actor):
-            raise GameError(
-                f"{target.seat}号发动了【御驾亲征】，你在生效期间无法对其造成伤害、撒毒或混沌！"
-            )
+        if offensive and actor.seat != target.seat and self._is_ghost_void(actor):
+            raise GameError("你当前处于【遁入虚空】状态，期间无法对他人造成伤害！")
+        if is_card_duel and target.seat != actor.seat and self._is_emperor_warded(target):
+            raise GameError(f"{target.seat}号【{target.name}】处于【御驾亲征】状态，无法被【决斗】选中！")
+        if (poison_or_chaos or non_damage_trick) and target.seat != actor.seat and self._is_emperor_warded(target):
+            raise GameError(f"{target.seat}号【{target.name}】处于【御驾亲征】状态，免疫该非伤害类效果！")
 
-    def _assert_can_target_by_skill(self, actor: PlayerState, target: PlayerState) -> None:
+    def _assert_can_target_by_skill(
+        self, actor: PlayerState, target: PlayerState, respect_emperor_ward: bool = False
+    ) -> None:
         self._assert_knight_duel_target(actor, target.seat)
         if target.seat != actor.seat and self._is_ghost_void(target):
             raise GameError(f"{target.seat}号【{target.name}】处于【遁入虚空】状态，无法被技能选中！")
-        if target.seat != actor.seat and self._is_emperor_protected_from(target, actor):
-            raise GameError(
-                f"{target.seat}号发动了【御驾亲征】，你在生效期间无法使用技能选中该玩家！"
-            )
+        if respect_emperor_ward and target.seat != actor.seat and self._is_emperor_warded(target):
+            raise GameError(f"{target.seat}号【{target.name}】处于【御驾亲征】状态，无法被该技能选中！")
 
     def _break_vampire_marks_for(self, target: PlayerState, reason: str, start_cd: bool = True) -> None:
         for vp in self.players:
@@ -657,7 +659,7 @@ class GameEngine:
                     self._break_vampire_marks_for(tgt, reason="一方濒死或出局", start_cd=True)
             if p.bishop_blessing_source_seat is not None and p.status != "alive":
                 self._finish_bishop_effect_for(p, reason="受祝福者濒死或出局")
-            if p.emperor_ward_target_seat is not None and p.status != "alive":
+            if p.emperor_ward_turns > 0 and p.status != "alive":
                 self._finish_emperor_ward(p, reason="皇帝濒死或出局")
 
     def _same_faction_excl_bounty(self, a: PlayerState, b: PlayerState) -> bool:
@@ -993,9 +995,6 @@ class GameEngine:
         target.bishop_damage_boost = 0
         if target.emperor_ward_turns > 0:
             self._finish_emperor_ward(target, reason="皇帝出局")
-        for ep in self.players:
-            if ep.emperor_ward_target_seat == target.seat and ep.emperor_ward_turns > 0:
-                self._finish_emperor_ward(ep, reason="目标出局")
         self._break_vampire_marks_for(target, reason="玩家出局", start_cd=True)
         self._clear_broken_duels_and_locks()
 
@@ -1053,24 +1052,31 @@ class GameEngine:
     def _revive_target(
         self, target: PlayerState, is_peach_card: bool, fixed_hp: Optional[int] = None
     ) -> None:
-        if self._has_skill(target, "undead"):
-            if target.undead_immortal_revealed or target.undead_dying_rounds_elapsed >= 1:
-                target.max_hp = max(1, target.max_hp - 1)
-                target.hp = target.max_hp
-            else:
-                bonus = 1 if (is_peach_card and target.miracle_heal_buff) else 0
-                if bonus:
-                    target.miracle_heal_buff = False
-                base_hp = fixed_hp if fixed_hp is not None else 1
-                target.hp = max(1, min(target.max_hp, base_hp + bonus))
-            target.undead_dying_rounds_elapsed = 0
-            target.undead_immortal_revealed = False
+        is_undead = self._has_skill(target, "undead")
+        is_undead_immortal = is_undead and (
+            target.undead_immortal_revealed or target.undead_dying_rounds_elapsed >= 1
+        )
+        if is_undead_immortal:
+            if target.anti_heal_turns > 0 and target.miracle_heal_buff:
+                target.anti_heal_turns = 0
+                target.miracle_heal_buff = False
+            target.max_hp = max(1, target.max_hp - 1)
+            target.hp = target.max_hp
+        elif target.anti_heal_turns > 0:
+            if target.miracle_heal_buff:
+                target.anti_heal_turns = 0
+                target.miracle_heal_buff = False
+            target.hp = 1
         else:
             bonus = 1 if (is_peach_card and target.miracle_heal_buff) else 0
             if bonus:
                 target.miracle_heal_buff = False
-            base_hp = fixed_hp if fixed_hp is not None else self.settings.revive_hp
+            default_hp = 1 if is_undead else self.settings.revive_hp
+            base_hp = fixed_hp if fixed_hp is not None else default_hp
             target.hp = max(1, min(target.max_hp, base_hp + bonus))
+        if is_undead:
+            target.undead_dying_rounds_elapsed = 0
+            target.undead_immortal_revealed = False
         target.status = "alive"
         target.dying_trigger_seat = None
         target.dying_rounds_left = 0
@@ -1102,7 +1108,6 @@ class GameEngine:
         return actual
 
     def _finish_emperor_ward(self, emperor: PlayerState, reason: str = "") -> None:
-        old_target = emperor.emperor_ward_target_seat
         emperor.emperor_ward_target_seat = None
         emperor.emperor_ward_turns = 0
         if emperor.role == "emperor":
@@ -1114,7 +1119,7 @@ class GameEngine:
         else:
             cd_note = ""
         self._add_log(
-            f"【御驾期满】{emperor.seat}号【{emperor.name}】对 {old_target}号 的【御驾亲征】效果结束（{reason or '已到期'}）{cd_note}！"
+            f"【御驾期满】{emperor.seat}号【{emperor.name}】的【御驾亲征】状态已结束（{reason or '已到期'}）{cd_note}！"
         )
 
     def _finish_bishop_effect_for(self, target: PlayerState, reason: str = "") -> None:
@@ -1191,11 +1196,6 @@ class GameEngine:
 
         src_player = self._seat_to_player.get(source_seat) if source_seat else None
         if src_player and src_player.seat != target.seat:
-            if self._is_emperor_protected_from(target, src_player):
-                self._add_log(
-                    f"【御驾护体】{target.seat}号发动的【御驾亲征】免疫了来自 {src_player.seat}号 的伤害！"
-                )
-                return
             if self._is_ghost_void(src_player) and damage_kind != "cactus_reflect":
                 self._add_log(f"【虚空限制】{src_player.seat}号处于【遁入虚空】状态，无法对他人造成伤害。")
                 return
@@ -1586,7 +1586,7 @@ class GameEngine:
                 tgt = self._player_by_seat(eff["target_seat"])
                 if vp.status != "alive" or tgt.status != "alive" or vp.vampire_mark_target_seat != tgt.seat:
                     continue
-                if self._is_emperor_protected_from(tgt, vp) or self._is_ghost_void(tgt) or self._is_ghost_void(vp):
+                if self._is_ghost_void(tgt) or self._is_ghost_void(vp):
                     self._add_log(f"【猩红吸取】{tgt.seat}号【{tgt.name}】当前免疫来自 {vp.seat}号 的伤害，本次定时吸取未生效。")
                     continue
                 can_nullify = bool(
@@ -1626,6 +1626,7 @@ class GameEngine:
         self.current_turn_acted = False
         self.attacks_used_this_turn = 0
         self.draws_taken_this_turn = 0
+        self.discard_return_sub_phase = "end_turn"
         player = self._player_by_seat(seat)
         player.wine_used_this_turn = False
         player.wine_carried_from_prev_turn = bool(player.wine_buff)
@@ -1729,7 +1730,7 @@ class GameEngine:
         if player.emperor_ward_turns > 0:
             player.emperor_ward_turns -= 1
             if player.emperor_ward_turns == 0:
-                self._finish_emperor_ward(player, reason="3回合效果结束")
+                self._finish_emperor_ward(player, reason="2回合效果结束")
         if player.thief_cooldown > 0:
             player.thief_cooldown -= 1
             if player.thief_cooldown == 0 and player.role == "thief":
@@ -1847,9 +1848,9 @@ class GameEngine:
             immortal_note = "（亡灵不灭阶段：仅可摸1张牌、对他人用桃/净化）" if is_immortal_undead else ""
             self._add_log(f"--- 第 {self.turn_number} 回合：{player.seat}号【{player.name}】回合开始{immortal_note} ---")
         else:
-            self.sub_phase = "action"
             self.draws_remaining = 0
             self._add_log(f"--- 第 {self.turn_number} 回合：{player.seat}号【{player.name}】回合开始 ---")
+            self._enter_action_or_pre_discard(player)
 
         self._emit_event(
             "turn_started",
@@ -2205,6 +2206,18 @@ class GameEngine:
             self._add_log("所有玩家查看完毕！发牌完成，1号玩家开始第一回合。")
             self._begin_turn(1)
 
+    def _enter_action_or_pre_discard(self, actor: PlayerState) -> None:
+        if len(actor.hand) > self.settings.max_hand_size:
+            self.sub_phase = "discard"
+            self.discard_return_sub_phase = "action"
+            excess = len(actor.hand) - self.settings.max_hand_size
+            self._add_log(
+                f"{actor.seat}号【{actor.name}】抽牌后手牌超出上限（{len(actor.hand)}/{self.settings.max_hand_size}），须先弃置 {excess} 张牌才能出牌。"
+            )
+        else:
+            self.discard_return_sub_phase = "end_turn"
+            self.sub_phase = "action"
+
     def _action_draw_card(self, actor: PlayerState) -> None:
         if self.phase != "playing" or self.active_prompt is not None:
             raise GameError("当前无法抽牌。")
@@ -2222,8 +2235,8 @@ class GameEngine:
         drawn = self._draw_cards(actor, 1)
         if not drawn:
             self.draws_remaining = 0
-            self.sub_phase = "action"
-            self._add_log("牌堆与弃牌堆均已空，进入出牌阶段。")
+            self._add_log("牌堆与弃牌堆均已空，结束抽牌。")
+            self._enter_action_or_pre_discard(actor)
             return
 
         card = drawn[0]
@@ -2248,7 +2261,7 @@ class GameEngine:
             },
         )
         if self.draws_remaining <= 0:
-            self.sub_phase = "action"
+            self._enter_action_or_pre_discard(actor)
 
     def _action_finish_draw(self, actor: PlayerState) -> None:
         if self.phase != "playing" or self.active_prompt is not None:
@@ -2259,7 +2272,7 @@ class GameEngine:
             raise GameError("只有存活或处于不灭阶段的亡灵玩家才能操作。")
 
         if self.draws_taken_this_turn == 0:
-            self._add_log(f"{actor.seat}号【{actor.name}】选择不抽牌，直接进入出牌阶段。")
+            self._add_log(f"{actor.seat}号【{actor.name}】选择不抽牌。")
             self._add_draw_feed(
                 actor=actor,
                 kind="skip_draw",
@@ -2268,7 +2281,7 @@ class GameEngine:
                 accent="gray",
             )
         self.draws_remaining = 0
-        self.sub_phase = "action"
+        self._enter_action_or_pre_discard(actor)
 
     def _require_own_action_phase(self, actor: PlayerState) -> None:
         if self.phase != "playing":
@@ -2626,7 +2639,29 @@ class GameEngine:
         self._apply_peach_on_alive(actor, target, chaos_shifted=shifted)
 
     def _action_play_wine(self, actor: PlayerState, action: Dict[str, Any]) -> None:
-        self._require_can_play_cards(actor)
+        is_echo_undead_immortal = self._is_copying_echo(actor, "undead") and self._is_immortal_undead_dying(actor)
+        self._require_can_play_cards(actor, allowed_in_immortal_undead=is_echo_undead_immortal)
+        if is_echo_undead_immortal:
+            card = self._pop_card(actor, str(action.get("card_id", "")), "wine")
+            self._discard_card(card)
+            self._mark_turn_acted(actor)
+            self._revive_target(actor, is_peach_card=False)
+            self._add_log(
+                f"【回声·酒自救】{actor.seat}号【{actor.name}】处于亡灵不灭阶段，饮【酒】复活自身（恢复至 {actor.hp}/{actor.max_hp} 血）并解除复制！"
+            )
+            self._add_feed(
+                kind="play_wine",
+                icon="wine",
+                badge="酒·复活",
+                actor=actor,
+                target=actor,
+                detail=f"回{actor.hp}血",
+                accent="purple",
+            )
+            self._emit_event("card_wine", {"source_seat": actor.seat, "target_seat": actor.seat, "mode": "revive"})
+            self._check_bounty_rogue(actor)
+            self._check_win_conditions()
+            return
         if actor.wine_used_this_turn:
             raise GameError("每回合只能使用 1 张【酒】进行增伤。")
         if actor.wine_buff:
@@ -2753,6 +2788,13 @@ class GameEngine:
             self._emit_event("vampire_drain", {"source_seat": actor.seat, "target_seat": target.seat, "healed": healed})
             self._apply_damage(target.seat, 1, source_seat=actor.seat, allow_self_save=True, damage_kind="vampire_drain")
             return
+        if (
+            trick_kind in ("steal", "dismantle", "swap_hand", "duel", "anti_heal", "edict_anti_heal")
+            and target.seat != actor.seat
+            and self._is_emperor_warded(target)
+        ):
+            self._add_log(f"{chaos_prefix}【御驾护体】{target.seat}号处于【御驾亲征】状态，免疫了该锦囊效果！")
+            return
         if trick_kind in ("steal", "dismantle"):
             if target.status not in ("alive", "dying") or not target.hand:
                 cname = CARDS[trick_kind]["name"]
@@ -2777,8 +2819,8 @@ class GameEngine:
             if target.seat == actor.seat:
                 self._add_log(f"{chaos_prefix}{actor.seat}号【{actor.name}】打出的【决斗】因混乱转回自身，决斗取消。")
                 return
-            if self._is_emperor_protected_from(target, actor) or self._is_ghost_void(actor) or self._is_ghost_void(target):
-                self._add_log(f"{chaos_prefix}【决斗】因虚空或御驾护体免疫而失效。")
+            if self._is_ghost_void(actor) or self._is_ghost_void(target):
+                self._add_log(f"{chaos_prefix}【决斗】因虚空免疫而失效。")
                 return
             self._add_log(
                 f"{chaos_prefix}{actor.seat}号【{actor.name}】向 {target.seat}号【{target.name}】发起【决斗】！由 {target.seat}号开始轮流打出【杀】（期间禁止使用技能，不吃酒）！"
@@ -2851,7 +2893,7 @@ class GameEngine:
         if target_seat == actor.seat:
             raise GameError("不能对自己使用【顺手牵羊】。")
         intended = self._player_by_seat(target_seat)
-        self._assert_can_target_by_card(actor, intended)
+        self._assert_can_target_by_card(actor, intended, non_damage_trick=True)
         if intended.status not in ("alive", "dying"):
             raise GameError("只能对存活或濒死玩家使用【顺手牵羊】。")
         if not intended.hand:
@@ -2874,7 +2916,7 @@ class GameEngine:
         if target_seat == actor.seat:
             raise GameError("不能对自己使用【过河拆桥】。")
         intended = self._player_by_seat(target_seat)
-        self._assert_can_target_by_card(actor, intended)
+        self._assert_can_target_by_card(actor, intended, non_damage_trick=True)
         if intended.status not in ("alive", "dying"):
             raise GameError("只能对存活或濒死玩家使用【过河拆桥】。")
         if not intended.hand:
@@ -2897,7 +2939,7 @@ class GameEngine:
         if target_seat == actor.seat:
             raise GameError("不能对自己使用【决斗】。")
         intended = self._player_by_seat(target_seat)
-        self._assert_can_target_by_card(actor, intended, offensive=True)
+        self._assert_can_target_by_card(actor, intended, offensive=True, is_card_duel=True)
         if intended.status != "alive":
             raise GameError("只能对存活玩家发起【决斗】。")
 
@@ -3034,7 +3076,6 @@ class GameEngine:
             if s != actor.seat
             and self._player_by_seat(s).status == "alive"
             and not self._is_ghost_void(self._player_by_seat(s))
-            and not self._is_emperor_protected_from(self._player_by_seat(s), actor)
         ]
         for s in other_alive:
             self.effect_queue.append(
@@ -3078,7 +3119,7 @@ class GameEngine:
         if target_seat == actor.seat:
             raise GameError("不能对自己使用【偷梁换柱】。")
         intended = self._player_by_seat(target_seat)
-        self._assert_can_target_by_card(actor, intended)
+        self._assert_can_target_by_card(actor, intended, non_damage_trick=True)
         if intended.status not in ("alive", "dying"):
             raise GameError("只能与存活或濒死玩家交换手牌。")
 
@@ -3113,6 +3154,7 @@ class GameEngine:
                 if s != actor.seat
                 and self._player_by_seat(s).status == "alive"
                 and not self._is_ghost_void(self._player_by_seat(s))
+                and not self._is_emperor_warded(self._player_by_seat(s))
             ]
             self._add_log(
                 f"{actor.seat}号【{actor.name}】宣读【天子敕令 · 断绝医道】！除其外所有存活玩家将禁疗 1 回合（可用【无懈可击】抵消）！"
@@ -3297,7 +3339,7 @@ class GameEngine:
         if target_seat == actor.seat:
             raise GameError("不能对自己使用【禁疗】。")
         intended = self._player_by_seat(target_seat)
-        self._assert_can_target_by_card(actor, intended)
+        self._assert_can_target_by_card(actor, intended, non_damage_trick=True)
         if intended.status != "alive":
             raise GameError("只能对存活玩家使用【禁疗】。")
 
@@ -3418,6 +3460,7 @@ class GameEngine:
         excess = len(actor.hand) - self.settings.max_hand_size
         if excess > 0:
             self.sub_phase = "discard"
+            self.discard_return_sub_phase = "end_turn"
             self._add_log(f"{actor.seat}号【{actor.name}】手牌超出上限，需弃置 {excess} 张牌。")
         else:
             self._advance_turn(actor.seat)
@@ -3427,8 +3470,13 @@ class GameEngine:
             return
         cur = self._player_by_seat(self.current_seat)
         if len(cur.hand) <= self.settings.max_hand_size:
-            self._add_log(f"{cur.seat}号【{cur.name}】手牌已符合上限要求，回合结束。")
-            self._advance_turn(cur.seat)
+            if self.discard_return_sub_phase == "action":
+                self.discard_return_sub_phase = "end_turn"
+                self.sub_phase = "action"
+                self._add_log(f"{cur.seat}号【{cur.name}】手牌已符合上限，进入出牌阶段。")
+            else:
+                self._add_log(f"{cur.seat}号【{cur.name}】手牌已符合上限要求，回合结束。")
+                self._advance_turn(cur.seat)
 
     def _action_discard(self, actor: PlayerState, action: Dict[str, Any]) -> None:
         if self.phase != "playing" or self.active_prompt is not None:
@@ -3453,8 +3501,13 @@ class GameEngine:
             card = self._pop_card(actor, str(cid))
             self._discard_card(card)
 
-        self._add_log(f"{actor.seat}号【{actor.name}】弃置了 {needed} 张手牌，回合结束。")
-        self._advance_turn(actor.seat)
+        if self.discard_return_sub_phase == "action":
+            self.discard_return_sub_phase = "end_turn"
+            self.sub_phase = "action"
+            self._add_log(f"{actor.seat}号【{actor.name}】先弃置了 {needed} 张手牌，进入出牌阶段。")
+        else:
+            self._add_log(f"{actor.seat}号【{actor.name}】弃置了 {needed} 张手牌，回合结束。")
+            self._advance_turn(actor.seat)
 
     # ------------------------------------------------------------------
     # Interrupt prompt responses
@@ -3877,10 +3930,16 @@ class GameEngine:
                 actor.poison_stage = None
                 actor.poison_ticks_remaining = 0
                 actor.poison_revealed = False
-                bonus = 1 if actor.miracle_heal_buff else 0
-                if bonus:
-                    actor.miracle_heal_buff = False
-                actor.hp = min(actor.max_hp, 1 + bonus)
+                if actor.anti_heal_turns > 0:
+                    if actor.miracle_heal_buff:
+                        actor.anti_heal_turns = 0
+                        actor.miracle_heal_buff = False
+                    actor.hp = 1
+                else:
+                    bonus = 1 if actor.miracle_heal_buff else 0
+                    if bonus:
+                        actor.miracle_heal_buff = False
+                    actor.hp = min(actor.max_hp, 1 + bonus)
             else:
                 actor.hp = 1
             actor.status = "alive"
@@ -4269,7 +4328,6 @@ class GameEngine:
         neighbors = [
             s for s in self._nearest_alive_neighbors(actor.seat)
             if not self._is_ghost_void(self._player_by_seat(s))
-            and not self._is_emperor_protected_from(self._player_by_seat(s), actor)
         ]
         knight = self._active_dueling_knight_for(actor)
         if knight and any(n != knight.seat for n in neighbors):
@@ -4428,7 +4486,7 @@ class GameEngine:
         if target_seat == actor.seat:
             raise GameError("不能对自己发起骑士决斗。")
         target = self._player_by_seat(target_seat)
-        self._assert_can_target_by_skill(actor, target)
+        self._assert_can_target_by_skill(actor, target, respect_emperor_ward=True)
         if target.status != "alive":
             raise GameError("只能对存活玩家发起骑士决斗。")
 
@@ -4871,7 +4929,7 @@ class GameEngine:
         if target_seat == actor.seat:
             raise GameError("不能对自己发起单挑。")
         target = self._player_by_seat(target_seat)
-        self._assert_can_target_by_skill(actor, target)
+        self._assert_can_target_by_skill(actor, target, respect_emperor_ward=True)
         if target.status != "alive":
             raise GameError("只能对存活玩家发起生死单挑。")
 
@@ -4914,7 +4972,7 @@ class GameEngine:
         if target_seat == actor.seat:
             raise GameError("不能复制自己。")
         target = self._player_by_seat(target_seat)
-        self._assert_can_target_by_skill(actor, target)
+        self._assert_can_target_by_skill(actor, target, respect_emperor_ward=True)
         if target.status != "alive":
             raise GameError("只能复制存活玩家的技能。")
         if target.role in ("bounty", "trickster", "echo"):
@@ -5052,7 +5110,7 @@ class GameEngine:
         if target_seat == actor.seat:
             raise GameError("不能魅惑自己。")
         target = self._player_by_seat(target_seat)
-        self._assert_can_target_by_skill(actor, target)
+        self._assert_can_target_by_skill(actor, target, respect_emperor_ward=True)
         if not ((target.status == "alive" and target.hp == 1) or target.status == "dying"):
             raise GameError("【魅惑】只能选择仅剩 1 滴血或处于濒死状态的玩家。")
         if target.role == "mom" and target.revealed:
@@ -5248,49 +5306,33 @@ class GameEngine:
         if not is_echo and actor.emperor_cooldown > 0:
             raise GameError(f"皇帝的【御驾亲征】冷却中（还需等待 {actor.emperor_cooldown} 个自己回合开始）。")
 
-        if len(actor.hand) < 3:
-            raise GameError("发动【御驾亲征】需要手中至少持有 3 张手牌。")
-        card_ids = action.get("card_ids") or []
-        if (
-            not isinstance(card_ids, list)
-            or not all(isinstance(c, str) for c in card_ids)
-            or len(card_ids) != 3
-            or len(set(card_ids)) != 3
-        ):
-            raise GameError("必须自选丢弃 3 张不同的手牌来发动【御驾亲征】。")
-
-        target_seat = int(action.get("target_seat", 0))
-        if target_seat == actor.seat:
-            raise GameError("不能对自己发动【御驾亲征】。")
-        target = self._player_by_seat(target_seat)
-        self._assert_can_target_by_skill(actor, target)
-        if target.status != "alive":
-            raise GameError("只能指定存活玩家发动【御驾亲征】。")
-
-        for cid in card_ids:
-            self._discard_card(self._pop_card(actor, str(cid)))
-
         self._mark_turn_acted(actor)
         if is_echo:
             self._complete_echo_copy_use(actor)
         self._reveal_skill_user(actor)
-        actor.emperor_ward_target_seat = target.seat
-        actor.emperor_ward_turns = 3
+
+        # Cleanse existing poison, anti-heal, and chaos on activation
+        actor.anti_heal_turns = 0
+        actor.chaos_active = False
+        actor.poison_stage = None
+        actor.poison_ticks_remaining = 0
+        actor.poison_revealed = False
+
+        actor.emperor_ward_target_seat = None
+        actor.emperor_ward_turns = 2
 
         self._add_log(
-            f"【御驾亲征】{actor.seat}号【{actor.name}】（{ROLES[actor.role]['name']}）弃置 3 张牌钦点 {target.seat}号【{target.name}】！3回合内 {target.seat}号 无法对其造成伤害、撒毒、混乱或用技能选中他！"
+            f"【御驾亲征】{actor.seat}号【{actor.name}】（{ROLES[actor.role]['name']}）清除自身中毒/禁疗/混沌！2回合内免疫全部非伤害类效果，但可正常受到伤害！"
         )
         self._add_feed(
             kind="skill_emperor",
             icon="emperor",
-            badge="御驾亲征 3回合",
+            badge="御驾亲征 2回合",
             actor=actor,
-            target=target,
-            detail="免疫伤害/毒/乱/技",
+            target_text="清控·免疫非伤效果",
             accent="gold",
         )
-        self._emit_event("skill_emperor", {"source_seat": actor.seat, "target_seat": target.seat, "turns": 3})
-        self._maybe_finish_discard_phase()
+        self._emit_event("skill_emperor", {"source_seat": actor.seat, "seat": actor.seat, "turns": 2})
 
     def _action_skill_thief(self, actor: PlayerState, action: Dict[str, Any]) -> None:
         if not self._has_skill(actor, "thief"):
@@ -5306,7 +5348,7 @@ class GameEngine:
         if target_seat == actor.seat:
             raise GameError("不能盗窃自己。")
         target = self._player_by_seat(target_seat)
-        self._assert_can_target_by_skill(actor, target)
+        self._assert_can_target_by_skill(actor, target, respect_emperor_ward=True)
         if not target.hand:
             raise GameError("目标玩家当前没有手牌，无法对其发动【盗窃】。")
 
@@ -5410,10 +5452,6 @@ class GameEngine:
         dueling_knight = self._active_dueling_knight_for(p)
         marking_vampire = next(
             (vp for vp in self.players if vp.vampire_mark_target_seat == p.seat and vp.status == "alive"),
-            None,
-        )
-        blocking_emperor = next(
-            (ep for ep in self.players if ep.emperor_ward_target_seat == p.seat and ep.emperor_ward_turns > 0 and ep.status == "alive"),
             None,
         )
         can_see_self_skill_state = is_self or p.revealed or god_view
@@ -5520,10 +5558,10 @@ class GameEngine:
             ),
             "emperor_skill_used": p.emperor_skill_used if can_see_self_skill_state else False,
             "emperor_cooldown": p.emperor_cooldown if can_see_self_skill_state else 0,
-            "emperor_ward_target_seat": p.emperor_ward_target_seat,
+            "emperor_ward_target_seat": None,
             "emperor_ward_turns": p.emperor_ward_turns,
-            "emperor_effect_active": bool(p.emperor_ward_turns > 0) if can_see_self_skill_state else False,
-            "blocked_by_emperor_seat": blocking_emperor.seat if blocking_emperor else None,
+            "emperor_effect_active": bool(p.emperor_ward_turns > 0),
+            "blocked_by_emperor_seat": None,
             "thief_skill_used": p.thief_skill_used if can_see_self_skill_state else False,
             "thief_cooldown": p.thief_cooldown if can_see_self_skill_state else 0,
         }
@@ -5576,6 +5614,7 @@ class GameEngine:
         return {
             "phase": self.phase,
             "sub_phase": self.sub_phase,
+            "discard_return_sub_phase": self.discard_return_sub_phase,
             "my_seat": viewer.seat,
             "player_count": self.num_players,
             "is_spectator": False,
@@ -5653,6 +5692,7 @@ class GameEngine:
         return {
             "phase": self.phase,
             "sub_phase": self.sub_phase,
+            "discard_return_sub_phase": self.discard_return_sub_phase,
             "my_seat": anchor_seat,
             "player_count": self.num_players,
             "is_spectator": True,
