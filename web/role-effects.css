@@ -2,11 +2,47 @@
   position: absolute;
   inset: 4px 6px 4px auto;
   width: 42%;
+  z-index: 0;
   display: grid;
   place-items: center;
   opacity: var(--role-art-opacity, .32);
   pointer-events: none;
   transition: opacity 150ms ease;
+}
+
+.seat-pod > :is(.seat-top, .seat-meta, .status-chips-row, .peek-badge) {
+  position: relative;
+  z-index: 2;
+}
+
+.seat-meta > span:last-child {
+  color: #1e2540 !important;
+  background: rgba(255, 255, 255, 0.76);
+  border: 1.5px solid rgba(30, 37, 64, 0.22);
+  border-radius: 999px;
+  padding: 1px 7px;
+  line-height: 1.3;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.seat-pod:is(
+  [data-role-art="reaper"],
+  [data-role-art="demon"],
+  [data-role-art="undead"],
+  [data-role-art="assassin"],
+  [data-role-art="echo"],
+  [data-role-art="vampire"],
+  [data-role-art="bishop"],
+  [data-role-art="alchemist"],
+  [data-role-art="ghost"],
+  [data-role-art="emperor"],
+  [data-role-art="succubus"],
+  [data-role-art="thief"]
+):not(.dead, .dying) .seat-meta > span:last-child {
+  color: #f8fafc !important;
+  background: rgba(9, 12, 26, 0.78);
+  border-color: rgba(255, 255, 255, 0.28);
 }
 
 .seat-pod.role-effect-active > .role-card-art { opacity: .05 !important; }
@@ -121,6 +157,7 @@
 .seat-chain-art {
   position: absolute;
   inset: 0;
+  z-index: 1;
   width: auto;
   height: auto;
   border-radius: inherit;
