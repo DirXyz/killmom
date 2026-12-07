@@ -400,38 +400,68 @@
   14%, 85% { opacity: 1; transform: translate(-50%, 0); }
 }
 
-.role-card-illustrated {
-  width: 100%;
-  height: 100%;
-  display: block;
-  opacity: 0.96;
-  filter: saturate(1.12) contrast(1.04);
+.role-card-art-full {
+  inset: 0;
+  width: auto;
+  border-radius: inherit;
+  overflow: hidden;
+  --role-art-opacity: 0.94;
 }
 
-.seat-pod[data-role="echo"],
-.seat-pod[data-role="vampire"],
-.seat-pod[data-role="bishop"],
-.seat-pod[data-role="alchemist"],
-.seat-pod[data-role="ghost"],
-.seat-pod[data-role="emperor"],
-.seat-pod[data-role="succubus"],
-.seat-pod[data-role="thief"] {
-  color: #f8fafc;
-}
-
-.seat-pod[data-role="echo"] .role-card-art::after,
-.seat-pod[data-role="vampire"] .role-card-art::after,
-.seat-pod[data-role="bishop"] .role-card-art::after,
-.seat-pod[data-role="alchemist"] .role-card-art::after,
-.seat-pod[data-role="ghost"] .role-card-art::after,
-.seat-pod[data-role="emperor"] .role-card-art::after,
-.seat-pod[data-role="succubus"] .role-card-art::after,
-.seat-pod[data-role="thief"] .role-card-art::after {
+.role-card-art-full::after {
   content: "";
   position: absolute;
   inset: 0;
   pointer-events: none;
-  background: linear-gradient(90deg, rgba(6, 9, 18, 0.72) 0%, rgba(6, 9, 18, 0.36) 52%, rgba(6, 9, 18, 0.04) 100%);
+  background: linear-gradient(to right, rgba(10, 13, 26, 0.72), rgba(10, 13, 26, 0.28) 54%, rgba(10, 13, 26, 0.04));
+}
+
+.role-card-illustrated {
+  width: 100%;
+  height: 100%;
+  display: block;
+  filter: saturate(1.1) contrast(1.04);
+}
+
+.seat-pod:is(
+  [data-role-art="echo"],
+  [data-role-art="vampire"],
+  [data-role-art="bishop"],
+  [data-role-art="alchemist"],
+  [data-role-art="ghost"],
+  [data-role-art="emperor"],
+  [data-role-art="succubus"],
+  [data-role-art="thief"]
+):not(.dead, .dying) {
+  --ink-text: #fff4e8;
+  --ink-muted: #e2e8f0;
+  background: #14172b;
+}
+
+.seat-pod:is(
+  [data-role-art="echo"],
+  [data-role-art="vampire"],
+  [data-role-art="bishop"],
+  [data-role-art="alchemist"],
+  [data-role-art="ghost"],
+  [data-role-art="emperor"],
+  [data-role-art="succubus"],
+  [data-role-art="thief"]
+):not(.dead, .dying) .seat-role-name {
+  color: #fff4e8 !important;
+}
+
+.seat-pod:is(.dead, .dying) .role-card-art-full {
+  opacity: 0.22;
+  filter: grayscale(0.65);
+}
+
+.my-role-panel .role-card-art-full {
+  opacity: 0.26;
+}
+
+.my-role-panel .role-card-art-full::after {
+  background: linear-gradient(to right, #fff5e8eb, transparent);
 }
 
 .skill-art-svg {

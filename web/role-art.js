@@ -378,9 +378,10 @@ export function roleCardArt(player) {
       </svg>`;
       break;
     default:
-      art = Object.hasOwn(ILLUSTRATED_ROLE_SVGS, player.role)
-        ? ILLUSTRATED_ROLE_SVGS[player.role]
-        : getRoleSvg(player.role);
+      if (Object.hasOwn(ILLUSTRATED_ROLE_SVGS, player.role)) {
+        return `<span class="role-card-art role-card-art-full" aria-hidden="true">${ILLUSTRATED_ROLE_SVGS[player.role]}</span>`;
+      }
+      art = getRoleSvg(player.role);
   }
   return `<span class="role-card-art" aria-hidden="true">${art}</span>`;
 }
