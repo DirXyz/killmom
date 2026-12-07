@@ -10,7 +10,7 @@ ROLES: Dict[str, Dict[str, str]] = {
         "faction": "mom",
         "faction_name": "妈妈阵营",
         "skill_name": "母爱复苏",
-        "description": "被动技能：首次濒死因救援轮数耗尽自然流血出局时，自动1血复活并暴露身份（整局限1次；死神/恶魔单挑/刺客秒杀直接出局不触发）。一旦妈妈彻底死亡，妈妈阵营即无法获胜。",
+        "description": "【被动·整局1次】首次濒死未获救自然流血时，自动1血复活并暴露身份（死神/恶魔单挑/刺客直接击杀不触发）。妈妈彻底死亡则妈妈阵营判负。",
     },
     "guard": {
         "id": "guard",
@@ -18,7 +18,7 @@ ROLES: Dict[str, Dict[str, str]] = {
         "faction": "mom",
         "faction_name": "妈妈阵营",
         "skill_name": "生命守护",
-        "description": "无冷却无次数限制，使用后身份暴露：将自身1点至全部生命值转移给其他存活玩家（可超过目标初始血量上限，全转则会令自己进入濒死）。",
+        "description": "【主动·默认无CD，可设CD/一次性】暴露身份，将自身1至全部血量转给其他存活玩家（可超上限；全转则自己濒死）。",
     },
     "loyalist": {
         "id": "loyalist",
@@ -26,7 +26,7 @@ ROLES: Dict[str, Dict[str, str]] = {
         "faction": "mom",
         "faction_name": "妈妈阵营",
         "skill_name": "忠烈自爆",
-        "description": "使用后身份暴露并立即自杀进入濒死，对圆桌左右相邻的存活玩家造成不可闪避伤害（被拉起后需经过4个自己回合恢复CD，且再次自爆伤害-1，最低1点）。",
+        "description": "【主动·被救起后默认4回合CD，可调/设0一次性】暴露身份并自杀濒死，对左右相邻存活玩家造成高额不可闪避伤害（再次自爆伤害-1，最低1）。",
     },
     "cowboy": {
         "id": "cowboy",
@@ -34,7 +34,7 @@ ROLES: Dict[str, Dict[str, str]] = {
         "faction": "mom",
         "faction_name": "妈妈阵营",
         "skill_name": "午时已到",
-        "description": "整局限1次（若锁定目标公开为同阵营则自动解除并在自身2回合后恢复技能）：暴露身份并锁定一名存活玩家开始蓄力（第1轮1点，每次回到牛仔回合+1，上限为目标当前血量）。蓄力期间无法抽牌或出牌，随时可开枪造成当前蓄力点数的不可闪避伤害。",
+        "description": "【主动·默认一次性，可调CD】暴露身份锁定目标蓄力（首轮1伤，每回合+1至目标当前血量），蓄力时禁抽禁出，随时开枪造成不可闪避伤害（目标公开同阵营自动解锁并2回合恢复）。",
     },
     "knight": {
         "id": "knight",
@@ -42,7 +42,7 @@ ROLES: Dict[str, Dict[str, str]] = {
         "faction": "mom",
         "faction_name": "妈妈阵营",
         "skill_name": "骑士决斗",
-        "description": "整局限1次（若目标公开为同阵营则自动解除并在自身2回合后恢复技能）：暴露身份并选择一名存活玩家发起决斗，在任意一方濒死或死亡前，该目标只能对骑士或自己出牌/发动技能。",
+        "description": "【主动·默认一次性，可调CD】暴露身份挑起决斗，任一方濒死/出局前，目标只能对骑士或自己出牌/放技能（决斗结束后转CD；同阵营自动解斗并2回合恢复）。",
     },
     "doctor": {
         "id": "doctor",
@@ -50,7 +50,7 @@ ROLES: Dict[str, Dict[str, str]] = {
         "faction": "mom",
         "faction_name": "妈妈阵营",
         "skill_name": "起死回生",
-        "description": "整局限1次，使用后暴露身份，选择任意一名已出局或濒死的玩家将其复活（恢复开局设定血量并保留原手牌；亡灵复活上限按规则调整）。",
+        "description": "【主动·默认一次性，可调CD】暴露身份，复活任意1名已出局或濒死玩家（恢复设定血量并保留原手牌）。",
     },
     "detective": {
         "id": "detective",
@@ -58,7 +58,7 @@ ROLES: Dict[str, Dict[str, str]] = {
         "faction": "mom",
         "faction_name": "妈妈阵营",
         "skill_name": "真相大白",
-        "description": "整局限1次，使用后暴露身份，主动选择一名未公开身份的存活或濒死玩家，将其真实身份公布于众。",
+        "description": "【主动·默认一次性，可调CD】暴露身份，指定1名未公开身份的存活或濒死玩家，公开其真实职业。",
     },
     "killer": {
         "id": "killer",
@@ -66,7 +66,7 @@ ROLES: Dict[str, Dict[str, str]] = {
         "faction": "killer",
         "faction_name": "杀手阵营",
         "skill_name": "斩杀",
-        "description": "默认4回合CD（开局可调，设为0则为整局1次），使用后暴露身份，对任意存活玩家造成1点伤害并同时扣除其1点最大生命值（最低减至1；能否被【闪】躲避取决于房主设置）。",
+        "description": "【主动·默认4回合CD，0为一次性】暴露身份，对存活玩家造成1点伤害并扣除1点最大生命值（最低1；是否可闪按房主设置）。",
     },
     "assassin": {
         "id": "assassin",
@@ -74,7 +74,7 @@ ROLES: Dict[str, Dict[str, str]] = {
         "faction": "killer",
         "faction_name": "杀手阵营",
         "skill_name": "刺杀",
-        "description": "默认4回合CD（开局可调，设为0则为整局1次），使用后暴露身份并猜测一名未公开玩家的职业：猜对公开对方身份并令其降至1血（1血直接出局，亡灵进濒死）；猜错仅暴露身份并进入CD。",
+        "description": "【主动·默认4回合CD，0为一次性】暴露身份猜未公开玩家职业：猜对公开对方身份并降至1血（1血直接出局）；猜错仅暴露自己并进CD。",
     },
     "lord": {
         "id": "lord",
@@ -82,7 +82,7 @@ ROLES: Dict[str, Dict[str, str]] = {
         "faction": "killer",
         "faction_name": "杀手阵营",
         "skill_name": "领域压制",
-        "description": "默认4回合CD（开局可调，设为0则为整局1次；若目标公开为同阵营则自动解除封锁与待发状态，并在自身2回合后恢复技能）：暴露身份并封锁一名存活玩家，禁闪禁自救禁技能持续至其回合结束。",
+        "description": "【主动·默认4回合CD，0为一次性】暴露身份封锁存活玩家，禁抽禁出禁闪禁自救至其回合结束（目标公开同阵营自动解封并2回合恢复）。",
     },
     "undead": {
         "id": "undead",
@@ -90,7 +90,7 @@ ROLES: Dict[str, Dict[str, str]] = {
         "faction": "killer",
         "faction_name": "杀手阵营",
         "skill_name": "亡灵不灭",
-        "description": "被动技能：第1轮濒死与常人无异；超过1轮暴露身份进入不灭阶段（每回合仅抽1张牌，可对别人出【桃】/【净化】或对自己出【桃】/【酒】自救复活，仅限【斩】或【酒杀】击杀，且可用1张【闪】或【无懈可击】躲避），不灭复活减1上限并回满血。",
+        "description": "【被动】第1轮濒死同常人；超1轮暴露身份入不灭（每回合摸1牌，可用【桃】/【酒】自救，仅【斩】或【酒杀】可杀且可用1【闪】或【无懈】躲避），不灭复活上限-1并回满。",
     },
     "reaper": {
         "id": "reaper",
@@ -98,7 +98,7 @@ ROLES: Dict[str, Dict[str, str]] = {
         "faction": "killer",
         "faction_name": "杀手阵营",
         "skill_name": "死亡收割",
-        "description": "默认5回合CD（开局可调，设为0则为整局1次），使用后暴露身份，直接收割一名当前仅剩1滴血的存活玩家使其强制死亡出局（对亡灵则令其进入濒死态）。",
+        "description": "【主动·默认5回合CD，0为一次性】暴露身份，直接收割1名当前仅剩1血的存活玩家出局（对亡灵则进濒死）。",
     },
     "cactus": {
         "id": "cactus",
@@ -106,7 +106,7 @@ ROLES: Dict[str, Dict[str, str]] = {
         "faction": "killer",
         "faction_name": "杀手阵营",
         "skill_name": "荆棘",
-        "description": "受到非锁定/裁决类伤害（如杀、斩、杀手/忠臣技能、群体锦囊）时，可暴露身份抵消最多2点伤害（超出部分仍会受到）并对出牌者反弹1点不可闪避伤害；默认1回合CD（可修改，0为一次性）。",
+        "description": "【被动·默认1回合CD，0为一次性】受到非锁定伤害时可暴露身份抵消最多2点伤害，并反伤出牌者1点不可闪避伤害。",
     },
     "madman": {
         "id": "madman",
@@ -114,7 +114,7 @@ ROLES: Dict[str, Dict[str, str]] = {
         "faction": "killer",
         "faction_name": "杀手阵营",
         "skill_name": "疯狂抽牌",
-        "description": "使用后暴露身份，扣除自身1点生命值并随机抽取2张牌（1血时也可发动并进入濒死自救）；默认1回合CD（开局可调，设为0则为一次性）。",
+        "description": "【主动·默认1回合CD，0为一次性】暴露身份，扣除自己1点血并随机摸2张牌（1血也可发动进濒死自救）。",
     },
     "demon": {
         "id": "demon",
@@ -122,7 +122,7 @@ ROLES: Dict[str, Dict[str, str]] = {
         "faction": "demon",
         "faction_name": "独立阵营",
         "skill_name": "生死单挑",
-        "description": "无CD无次数限制：暴露身份随时选择存活玩家进行剪刀石头布（平局重猜），败者直接出局；若在单挑中亲手杀死妈妈则直接获胜。",
+        "description": "【主动·默认无CD，可设CD/一次性】暴露身份发起石头剪刀布单挑（平局重猜），败者出局；单挑杀死妈妈直接获胜。",
     },
     "bounty": {
         "id": "bounty",
@@ -130,7 +130,7 @@ ROLES: Dict[str, Dict[str, str]] = {
         "faction": "third",
         "faction_name": "独立阵营",
         "skill_name": "阵营契约",
-        "description": "开局查看任意玩家身份后自动加入其所属真实阵营；若血量首次降至1点（整局仅触发1次，被魅惑后不再触发），将立即暴露身份、摸2张牌并永久退出阵营转为独狼（仅剩自己存活时独自获胜）。",
+        "description": "【被动】开局偷看谁便加入其真实阵营；首次降至1血（整局1次，被魅惑后不触发）暴露摸2牌并转独狼，独活即赢。",
     },
     "trickster": {
         "id": "trickster",
@@ -138,7 +138,7 @@ ROLES: Dict[str, Dict[str, str]] = {
         "faction": "trickster",
         "faction_name": "独立阵营",
         "skill_name": "身份伪装",
-        "description": "独立阵营，仅剩自己存活时独自获胜；开局被查看时伪装成查看者同阵营随机身份；被侦探暴露身份时立即抽取2张牌。",
+        "description": "【被动】独活获胜；被偷看时伪装成查看者同阵营随机职业；被侦探揭露时摸2张牌。",
     },
     "alchemist": {
         "id": "alchemist",
@@ -146,7 +146,7 @@ ROLES: Dict[str, Dict[str, str]] = {
         "faction": "mom",
         "faction_name": "妈妈阵营",
         "skill_name": "炼金术",
-        "description": "开局拥有2层充能，每人每回合最多使用1次：选择1至3张手牌，分别随机转化为不同类型的新牌。默认每3个自己回合回复1层（设为0则整局仅限2次且不充能）。",
+        "description": "【主动·满2层充能，默认3回合充1层，0不充能】每回合限1次，将1~3张手牌随机转化为不同类型的新牌。",
     },
     "bishop": {
         "id": "bishop",
@@ -154,7 +154,7 @@ ROLES: Dict[str, Dict[str, str]] = {
         "faction": "mom",
         "faction_name": "妈妈阵营",
         "skill_name": "赐福",
-        "description": "默认3回合CD（3回合赐福结束后开始转CD，可调，0为一次性）：选择一名存活玩家（可包括自己）赐福，接下来3回合每回合随机获得1项增益：回复1血（若禁疗先解禁疗，满血未禁疗则得妙手回春）/本回合下次伤害+1/摸1张牌；对自己或当前回合者发动当回合立刻触发第1次。",
+        "description": "【主动·默认3回合CD（结束后转CD），0为一次性】为存活玩家赐福3回合：每回合随机回1血（解禁疗/满血得回春）、下伤+1或摸1牌。",
     },
     "emperor": {
         "id": "emperor",
@@ -162,7 +162,7 @@ ROLES: Dict[str, Dict[str, str]] = {
         "faction": "mom",
         "faction_name": "妈妈阵营",
         "skill_name": "御驾亲征",
-        "description": "默认5回合CD（2回合效果结束后开始转CD，可调，0为一次性）：无需弃牌直接发动，清除自身中毒、禁疗与混沌，2回合内无法被骑士决斗/魅惑/盗窃/人格复制选中，且免疫混乱、中毒、禁疗、过河拆桥、顺手牵羊与偷梁换柱；可正常受到伤害、被【决斗】牌选中或被恶魔之子单挑。",
+        "description": "【主动·默认5回合CD（结束后转CD），0为一次性】清自身毒/禁疗/混沌，2回合免疫骑士决斗、魅惑、盗窃、复制及非伤害牌，但不躲伤害、【决斗】牌与恶魔单挑。",
     },
     "vampire": {
         "id": "vampire",
@@ -170,7 +170,7 @@ ROLES: Dict[str, Dict[str, str]] = {
         "faction": "killer",
         "faction_name": "杀手阵营",
         "skill_name": "猩红注入",
-        "description": "指定存活玩家打上标记并立即吸取1血（不超过自身血量上限）：之后吸血鬼第1、3、5、7回合开始再吸取1血（可被无懈可击抵消）；任意一方濒死或满8回合解除标记并开始转5回合CD（可调，0为一次性）。",
+        "description": "【主动·默认5回合CD（解标后转CD），0为一次性】标记存活玩家先吸1血（不溢出），第1/3/5/7回合初各吸1血（可无懈），濒死或满8回合解标。",
     },
     "ghost": {
         "id": "ghost",
@@ -178,7 +178,7 @@ ROLES: Dict[str, Dict[str, str]] = {
         "faction": "killer",
         "faction_name": "杀手阵营",
         "skill_name": "遁入虚空",
-        "description": "默认5回合CD（虚空结束后开始转CD，可调，0为一次性）：解除自身全部负面状态与技能锁定（有CD发起者进CD，无CD则2回合恢复），进入虚空2回合——免疫单体牌/指向技能/群体牌，期间不可对他人造成伤害（仍可打出混乱、禁疗与毒药）。",
+        "description": "【主动·默认5回合CD（结束后转CD），0为一次性】全解控并进入虚空2回合：免疫单体/群体与指向技，不可造成伤害（仍可混乱/禁疗/下毒）。",
     },
     "succubus": {
         "id": "succubus",
@@ -186,7 +186,7 @@ ROLES: Dict[str, Dict[str, str]] = {
         "faction": "killer",
         "faction_name": "杀手阵营",
         "skill_name": "魅惑",
-        "description": "默认整局限1次（开局可调CD）：选择1血存活或濒死玩家（已公开的妈妈除外）：若为未公开妈妈则令其暴露身份并由魅魔摸1张牌；其余目标濒死救起并转为杀手阵营（若由回声复制施放则加入回声独立阵营），保留原技能且不公开原身份。",
+        "description": "【主动·默认一次性，可调CD】选1血或濒死玩家（已公开妈妈除外）：未公开妈妈暴露并使魅魔摸2张牌；其余目标救起并拉入杀手阵营。",
     },
     "thief": {
         "id": "thief",
@@ -194,7 +194,7 @@ ROLES: Dict[str, Dict[str, str]] = {
         "faction": "killer",
         "faction_name": "杀手阵营",
         "skill_name": "盗窃",
-        "description": "默认3回合CD（可调，0为一次性）：暴露身份并选择一名持有至少1张手牌的存活、濒死或出局玩家，夺走其全部手牌（全局公开播报偷窃结果）。",
+        "description": "【主动·默认3回合CD，0为一次性】暴露身份，夺走任意有牌玩家（存活/濒死/出局均可）全部手牌并全员可见。",
     },
     "echo": {
         "id": "echo",
@@ -202,7 +202,7 @@ ROLES: Dict[str, Dict[str, str]] = {
         "faction": "echo",
         "faction_name": "独立阵营",
         "skill_name": "人格复制",
-        "description": "独立阵营，不改变自身阵营；选择除赏金/欺诈外的玩家复制其技能并公开自身身份（全员仅知复制目标，不知具体技能）。使用一次复制技能后立刻变回「人格复制」并进3回合CD（可调）；复制魅魔可将目标拉入己方独立阵营共享胜负，复制忠臣自爆保留1血，复制亡灵需复活后再变回且不灭可用桃或酒自救。",
+        "description": "【主动·默认3回合CD，0为一次性】公开身份保密复制他人技能（禁赏金/欺诈），用1次变回并转CD；复制魅魔拉人入回声独立阵营共赢，忠臣自爆保1血，亡灵复活后变回。",
     },
 }
 
@@ -513,6 +513,13 @@ class RoomSettings:
     bishop_cooldown_turns: int = 3
     emperor_cooldown_turns: int = 5
     thief_cooldown_turns: int = 3
+    guard_cooldown_turns: int = -1
+    loyalist_cooldown_turns: int = 4
+    cowboy_cooldown_turns: int = 0
+    knight_cooldown_turns: int = 0
+    doctor_cooldown_turns: int = 0
+    detective_cooldown_turns: int = 0
+    demon_cooldown_turns: int = -1
     require_player_ready: bool = False
 
     def __post_init__(self) -> None:
@@ -581,6 +588,13 @@ class RoomSettings:
         self.bishop_cooldown_turns = max(0, min(10, int(self.bishop_cooldown_turns)))
         self.emperor_cooldown_turns = max(0, min(10, int(self.emperor_cooldown_turns)))
         self.thief_cooldown_turns = max(0, min(10, int(self.thief_cooldown_turns)))
+        self.guard_cooldown_turns = max(-1, min(10, int(self.guard_cooldown_turns)))
+        self.loyalist_cooldown_turns = max(0, min(10, int(self.loyalist_cooldown_turns)))
+        self.cowboy_cooldown_turns = max(0, min(10, int(self.cowboy_cooldown_turns)))
+        self.knight_cooldown_turns = max(0, min(10, int(self.knight_cooldown_turns)))
+        self.doctor_cooldown_turns = max(0, min(10, int(self.doctor_cooldown_turns)))
+        self.detective_cooldown_turns = max(0, min(10, int(self.detective_cooldown_turns)))
+        self.demon_cooldown_turns = max(-1, min(10, int(self.demon_cooldown_turns)))
 
     @classmethod
     def from_dict(cls, data: Dict[str, Any] | None) -> "RoomSettings":
@@ -612,6 +626,13 @@ class RoomSettings:
         bishop_cooldown_turns = _clamp_int(data.get("bishop_cooldown_turns"), 3, 0, 10)
         emperor_cooldown_turns = _clamp_int(data.get("emperor_cooldown_turns"), 5, 0, 10)
         thief_cooldown_turns = _clamp_int(data.get("thief_cooldown_turns"), 3, 0, 10)
+        guard_cooldown_turns = _clamp_int(data.get("guard_cooldown_turns"), -1, -1, 10)
+        loyalist_cooldown_turns = _clamp_int(data.get("loyalist_cooldown_turns"), 4, 0, 10)
+        cowboy_cooldown_turns = _clamp_int(data.get("cowboy_cooldown_turns"), 0, 0, 10)
+        knight_cooldown_turns = _clamp_int(data.get("knight_cooldown_turns"), 0, 0, 10)
+        doctor_cooldown_turns = _clamp_int(data.get("doctor_cooldown_turns"), 0, 0, 10)
+        detective_cooldown_turns = _clamp_int(data.get("detective_cooldown_turns"), 0, 0, 10)
+        demon_cooldown_turns = _clamp_int(data.get("demon_cooldown_turns"), -1, -1, 10)
 
         has_faction_keys = any(
             k in data for k in ("mom_faction_count", "killer_faction_count", "third_faction_count")
@@ -684,6 +705,13 @@ class RoomSettings:
             bishop_cooldown_turns=bishop_cooldown_turns,
             emperor_cooldown_turns=emperor_cooldown_turns,
             thief_cooldown_turns=thief_cooldown_turns,
+            guard_cooldown_turns=guard_cooldown_turns,
+            loyalist_cooldown_turns=loyalist_cooldown_turns,
+            cowboy_cooldown_turns=cowboy_cooldown_turns,
+            knight_cooldown_turns=knight_cooldown_turns,
+            doctor_cooldown_turns=doctor_cooldown_turns,
+            detective_cooldown_turns=detective_cooldown_turns,
+            demon_cooldown_turns=demon_cooldown_turns,
             require_player_ready=_to_bool(data.get("require_player_ready"), False),
         )
 
@@ -730,5 +758,12 @@ class RoomSettings:
             "bishop_cooldown_turns": self.bishop_cooldown_turns,
             "emperor_cooldown_turns": self.emperor_cooldown_turns,
             "thief_cooldown_turns": self.thief_cooldown_turns,
+            "guard_cooldown_turns": self.guard_cooldown_turns,
+            "loyalist_cooldown_turns": self.loyalist_cooldown_turns,
+            "cowboy_cooldown_turns": self.cowboy_cooldown_turns,
+            "knight_cooldown_turns": self.knight_cooldown_turns,
+            "doctor_cooldown_turns": self.doctor_cooldown_turns,
+            "detective_cooldown_turns": self.detective_cooldown_turns,
+            "demon_cooldown_turns": self.demon_cooldown_turns,
             "require_player_ready": self.require_player_ready,
         }

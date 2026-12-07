@@ -16,7 +16,7 @@
     <div class="connect-shell">
       <div class="connect-topbar">
         <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-          <span id="app-version-pill" class="pill">版本 v1.5.2 · PC端</span>
+          <span id="app-version-pill" class="pill">版本 v1.5.3 · PC端</span>
           <button id="btn-nameplate-edit" class="btn btn-sm nameplate-pill" title="点击直接改名">
             🏷️ <span id="nameplate-text">未起名 · 点这里报上大名</span>
           </button>
@@ -200,6 +200,38 @@
             <div class="setting-item">
               <label>旁观席位人数上限 (0~20)</label>
               <input type="number" data-setting="max_spectators" min="0" max="20" value="8" />
+            </div>
+
+            <div class="rule-section-anchor full" id="rule-sec-cooldowns">
+              <span>技能冷却设置（0为一次性 · 守卫/恶魔设-1为无限制）</span>
+            </div>
+            <div class="setting-item">
+              <label>守卫-生命守护冷却 (-1无限制，0一次性，默认-1)</label>
+              <input type="number" data-setting="guard_cooldown_turns" min="-1" max="10" value="-1" />
+            </div>
+            <div class="setting-item">
+              <label>忠臣-自爆复活冷却 (0一次性，默认4)</label>
+              <input type="number" data-setting="loyalist_cooldown_turns" min="0" max="10" value="4" />
+            </div>
+            <div class="setting-item">
+              <label>牛仔-午时已到冷却 (0一次性，默认0)</label>
+              <input type="number" data-setting="cowboy_cooldown_turns" min="0" max="10" value="0" />
+            </div>
+            <div class="setting-item">
+              <label>骑士-骑士决斗冷却 (0一次性，默认0)</label>
+              <input type="number" data-setting="knight_cooldown_turns" min="0" max="10" value="0" />
+            </div>
+            <div class="setting-item">
+              <label>医生-起死回生冷却 (0一次性，默认0)</label>
+              <input type="number" data-setting="doctor_cooldown_turns" min="0" max="10" value="0" />
+            </div>
+            <div class="setting-item">
+              <label>侦探-真相大白冷却 (0一次性，默认0)</label>
+              <input type="number" data-setting="detective_cooldown_turns" min="0" max="10" value="0" />
+            </div>
+            <div class="setting-item">
+              <label>恶魔之子-单挑冷却 (-1无限制，0一次性，默认-1)</label>
+              <input type="number" data-setting="demon_cooldown_turns" min="-1" max="10" value="-1" />
             </div>
             <div class="setting-item">
               <label>仙人掌-荆棘冷却回合 (0为一次性，默认1)</label>
@@ -418,6 +450,7 @@
           <nav class="lobby-rule-tabs" id="lobby-rule-tabs" aria-label="规则分区快捷跳转">
             <button type="button" class="rule-jump-btn active" data-rule-target="rule-sec-factions">阵营人数</button>
             <button type="button" class="rule-jump-btn" data-rule-target="rule-sec-basics">基础参数</button>
+            <button type="button" class="rule-jump-btn" data-rule-target="rule-sec-cooldowns">技能冷却</button>
             <button type="button" class="rule-jump-btn" data-rule-target="rule-sec-rules">对局规则</button>
             <button type="button" class="rule-jump-btn" data-rule-target="rule-sec-roles">职业池</button>
             <button type="button" class="rule-jump-btn" data-rule-target="rule-sec-weights">牌堆权重</button>
@@ -617,7 +650,7 @@
           <div class="setting-row-block setting-inline-card">
             <div>
               <strong style="font-size:14px;">版本信息与热更新</strong>
-              <div style="font-size:12px;color:var(--ink-muted);" id="set-version-info">当前 v1.5.2</div>
+              <div style="font-size:12px;color:var(--ink-muted);" id="set-version-info">当前 v1.5.3</div>
             </div>
             <button id="btn-set-check-update" class="btn btn-sm btn-gold">去瞄一眼新版</button>
           </div>
@@ -800,7 +833,7 @@
       <h3>去 GitHub 瞄一眼新版</h3>
       <div id="upd-status-box" class="upd-status-box">
         <div class="upd-ver-row">
-          <span>当前版本：<strong id="upd-cur-ver">v1.5.2</strong></span>
+          <span>当前版本：<strong id="upd-cur-ver">v1.5.3</strong></span>
           <span>最新版本：<strong id="upd-latest-ver">还没看</strong></span>
         </div>
         <div id="upd-message" class="upd-message">点下面“再查一次”，去 GitHub Releases 看看有没有更新包。</div>

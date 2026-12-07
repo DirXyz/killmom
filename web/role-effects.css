@@ -26,23 +26,16 @@
   flex-shrink: 0;
 }
 
-.seat-pod:is(
-  [data-role-art="reaper"],
-  [data-role-art="demon"],
-  [data-role-art="undead"],
-  [data-role-art="assassin"],
-  [data-role-art="echo"],
-  [data-role-art="vampire"],
-  [data-role-art="bishop"],
-  [data-role-art="alchemist"],
-  [data-role-art="ghost"],
-  [data-role-art="emperor"],
-  [data-role-art="succubus"],
-  [data-role-art="thief"]
-):not(.dead, .dying) .seat-meta > span:last-child {
+.seat-pod[data-role-art]:not(.dead, .dying) .seat-meta > span:last-child {
   color: #f8fafc !important;
-  background: rgba(9, 12, 26, 0.78);
-  border-color: rgba(255, 255, 255, 0.28);
+  background: rgba(9, 12, 26, 0.84);
+  border-color: rgba(255, 255, 255, 0.3);
+}
+
+.seat-pod:is(.dead, .dying) .seat-meta > span:last-child {
+  color: #1e2540 !important;
+  background: rgba(255, 255, 255, 0.88);
+  border-color: rgba(30, 37, 64, 0.25);
 }
 
 .seat-pod.role-effect-active > .role-card-art { opacity: .05 !important; }
@@ -460,31 +453,13 @@
   filter: saturate(1.1) contrast(1.04);
 }
 
-.seat-pod:is(
-  [data-role-art="echo"],
-  [data-role-art="vampire"],
-  [data-role-art="bishop"],
-  [data-role-art="alchemist"],
-  [data-role-art="ghost"],
-  [data-role-art="emperor"],
-  [data-role-art="succubus"],
-  [data-role-art="thief"]
-):not(.dead, .dying) {
+.seat-pod[data-role-art]:not(.dead, .dying) {
   --ink-text: #fff4e8;
   --ink-muted: #e2e8f0;
   background: #14172b;
 }
 
-.seat-pod:is(
-  [data-role-art="echo"],
-  [data-role-art="vampire"],
-  [data-role-art="bishop"],
-  [data-role-art="alchemist"],
-  [data-role-art="ghost"],
-  [data-role-art="emperor"],
-  [data-role-art="succubus"],
-  [data-role-art="thief"]
-):not(.dead, .dying) .seat-role-name {
+.seat-pod[data-role-art]:not(.dead, .dying) .seat-role-name {
   color: #fff4e8 !important;
 }
 

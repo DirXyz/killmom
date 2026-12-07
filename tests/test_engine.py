@@ -1934,13 +1934,13 @@ class TestGameEngineRules(unittest.TestCase):
         eng.current_seat = succ.seat
         eng.sub_phase = "action"
 
-        # Hidden Mom at 1 HP -> reveals Mom without converting faction, and Succubus draws 1 card
+        # Hidden Mom at 1 HP -> reveals Mom without converting faction, and Succubus draws 2 cards
         mom.hp = 1
         before_hand = len(succ.hand)
         eng.perform_action(succ.player_id, {"type": "skill_succubus", "target_seat": mom.seat})
         self.assertTrue(mom.revealed)
         self.assertEqual(mom.faction, "mom")
-        self.assertEqual(len(succ.hand), before_hand + 1)
+        self.assertEqual(len(succ.hand), before_hand + 2)
         # Reset CD & verify revealed Mom CANNOT be selected
         for _ in range(5):
             eng._begin_turn(succ.seat)
@@ -2414,7 +2414,7 @@ class TestGameEngineRules(unittest.TestCase):
         eng_e.perform_action(echo.player_id, {"type": "skill_succubus", "target_seat": mom_e.seat})
         self.assertTrue(mom_e.revealed)
         self.assertEqual(mom_e.faction, "mom")
-        self.assertEqual(len(echo.hand), echo_before_hand + 1)
+        self.assertEqual(len(echo.hand), echo_before_hand + 2)
 
         # Reset Echo CD & copy Succubus again -> charm dying Guard into Echo "echo" ("独立阵营")
         for _ in range(5):
@@ -3099,6 +3099,132 @@ class TestGameEngineRules(unittest.TestCase):
         eng_em2.perform_action(dem2.player_id, {"type": "respond_duel", "choice": "rock"})
         eng_em2.perform_action(emp2.player_id, {"type": "respond_duel", "choice": "scissors"})
         self.assertEqual(emp2.status, "dead")
+
+    def test_v153_patch_rules_all_7_new_cooldowns_and_succubus_2_draw(self):
+        # 1. Verify defaults for the 7 newly configurable cooldowns
+        defaults = RoomSettings()
+        self.assertEqual(defaults.guard_cooldown_turns, -1)
+        self.assertEqual(defaults.demon_cooldown_turns, -1)
+        self.assertEqual(defaults.loyalist_cooldown_turns, 4)
+        self.assertEqual(defaults.cowboy_cooldown_turns, 0)
+        self.assertEqual(defaults.knight_cooldown_turns, 0)
+        self.assertEqual(defaults.doctor_cooldown_turns, 0)
+        self.assertEqual(defaults.detective_cooldown_turns, 0)
+
+        # 2. Custom cooldown turns (1 or 2) work for Guard, Demon, Cowboy, Knight, Doctor, Detective; and 0 = once for Loyalist/Guard/Demon
+        eng = start_playing_engine(
+            RoomSettings(
+                player_count=8,
+                role_pool_mode="custom",
+                enabled_roles=["mom", "guard", "cowboy", "knight", "doctor", "detective", "killer", "demon"],
+                initial_hp=4,
+                skills_anytime=True,
+                guard_cooldown_turns=2,
+                cowboy_cooldown_turns=1,
+                knight_cooldown_turns=2,
+                doctor_cooldown_turns=2,
+                detective_cooldown_turns=1,
+                demon_cooldown_turns=2,
+            )
+        )
+        mom = seat_of(eng, "mom")
+        guard = seat_of(eng, "guard")
+        cowboy = seat_of(eng, "cowboy")
+        knight = seat_of(eng, "knight")
+        doctor = seat_of(eng, "doctor")
+        detective = seat_of(eng, "detective")
+        killer = seat_of(eng, "killer")
+        demon = seat_of(eng, "demon")
+
+        # Guard with CD=2 -> enters 3 decrements (2 cooldown turns)
+        eng.perform_action(guard.player_id, {"type": "skill_guard", "target_seat": mom.seat, "amount": 1})
+        self.assertEqual(guard.guard_cooldown, 3)
+        with self.assertRaises(GameError):
+            eng.perform_action(guard.player_id, {"type": "skill_guard", "target_seat": mom.seat, "amount": 1})
+        for rem in (2, 1, 0):
+            eng._begin_turn(guard.seat)
+            self.assertEqual(guard.guard_cooldown, rem)
+        eng.sub_phase = "action"
+        eng.perform_action(guard.player_id, {"type": "skill_guard", "target_seat": mom.seat, "amount": 1})
+
+        # Detective with CD=1 -> ticks 2 -> 1 -> 0
+        eng.perform_action(detective.player_id, {"type": "skill_detective", "target_seat": killer.seat})
+        self.assertEqual(detective.detective_cooldown, 2)
+        with self.assertRaises(GameError):
+            eng.perform_action(detective.player_id, {"type": "skill_detective", "target_seat": demon.seat})
+        eng._begin_turn(detective.seat)
+        self.assertEqual(detective.detective_cooldown, 1)
+        eng._begin_turn(detective.seat)
+        self.assertEqual(detective.detective_cooldown, 0)
+        eng.perform_action(detective.player_id, {"type": "skill_detective", "target_seat": demon.seat})
+
+        # Cowboy with CD=1 -> cooldown starts AFTER firing!
+        eng.perform_action(cowboy.player_id, {"type": "skill_cowboy_lock", "target_seat": killer.seat})
+        self.assertEqual(cowboy.cowboy_cooldown, 0)
+        eng.perform_action(cowboy.player_id, {"type": "skill_cowboy_fire"})
+        self.assertEqual(cowboy.cowboy_cooldown, 2)
+        eng._begin_turn(cowboy.seat)
+        self.assertEqual(cowboy.cowboy_cooldown, 1)
+        eng._begin_turn(cowboy.seat)
+        self.assertEqual(cowboy.cowboy_cooldown, 0)
+        eng.perform_action(cowboy.player_id, {"type": "skill_cowboy_lock", "target_seat": demon.seat})
+
+        # Doctor with CD=2
+        killer.status = "dead"
+        eng.perform_action(doctor.player_id, {"type": "skill_doctor", "target_seat": killer.seat})
+        self.assertEqual(doctor.doctor_cooldown, 3)
+
+        # Knight with CD=2 -> cooldown starts AFTER duel ends (target dies/dying)
+        eng.perform_action(knight.player_id, {"type": "skill_knight", "target_seat": killer.seat})
+        self.assertEqual(knight.knight_cooldown, 0)
+        eng._apply_damage(killer.seat, 10, source_seat=None, allow_self_save=False)
+        self.assertIsNone(knight.knight_duel_target_seat)
+        self.assertEqual(knight.knight_cooldown, 3)
+
+        # Demon with CD=2 & Guard/Demon/Loyalist with 0 = strictly once!
+        eng.perform_action(demon.player_id, {"type": "skill_demon", "target_seat": mom.seat})
+        self.assertEqual(demon.demon_cooldown, 3)
+        eng.perform_action(demon.player_id, {"type": "respond_duel", "choice": "scissors"})
+        eng.perform_action(mom.player_id, {"type": "respond_duel", "choice": "rock"})
+        self.assertEqual(demon.status, "dead")
+
+        eng_once = start_playing_engine(
+            RoomSettings(
+                player_count=5,
+                role_pool_mode="custom",
+                enabled_roles=["mom", "guard", "loyalist", "killer", "demon"],
+                initial_hp=4,
+                skills_anytime=True,
+                guard_cooldown_turns=0,
+                loyalist_cooldown_turns=0,
+                demon_cooldown_turns=0,
+            )
+        )
+        g2 = seat_of(eng_once, "guard")
+        l2 = seat_of(eng_once, "loyalist")
+        m2 = seat_of(eng_once, "mom")
+        d2 = seat_of(eng_once, "demon")
+        eng_once.perform_action(g2.player_id, {"type": "skill_guard", "target_seat": m2.seat, "amount": 1})
+        self.assertTrue(g2.guard_skill_used)
+        with self.assertRaises(GameError):
+            eng_once.perform_action(g2.player_id, {"type": "skill_guard", "target_seat": m2.seat, "amount": 1})
+
+        # Loyalist with CD=0 -> once revived, loyalist_skill_used=True so cannot explode a 2nd time!
+        eng_once.perform_action(l2.player_id, {"type": "skill_loyalist"})
+        eng_once._revive_target(l2, is_peach_card=True)
+        self.assertTrue(l2.loyalist_skill_used)
+        with self.assertRaises(GameError):
+            eng_once.perform_action(l2.player_id, {"type": "skill_loyalist"})
+
+        # Demon with CD=0 -> strictly once even if losing & revived (with demon_duel_revivable=True)
+        eng_once.settings.demon_duel_revivable = True
+        eng_once.perform_action(d2.player_id, {"type": "skill_demon", "target_seat": l2.seat})
+        self.assertTrue(d2.demon_skill_used)
+        eng_once.perform_action(d2.player_id, {"type": "respond_duel", "choice": "scissors"})
+        eng_once.perform_action(l2.player_id, {"type": "respond_duel", "choice": "rock"})
+        eng_once._revive_target(d2, is_peach_card=True)
+        with self.assertRaises(GameError):
+            eng_once.perform_action(d2.player_id, {"type": "skill_demon", "target_seat": l2.seat})
 
 
 if __name__ == "__main__":

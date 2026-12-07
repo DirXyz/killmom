@@ -14,8 +14,8 @@ android {
         applicationId = "com.dirxyz.killmom"
         minSdk = 24
         targetSdk = 34
-        versionCode = 16
-        versionName = "1.5.2"
+        versionCode = 17
+        versionName = "1.5.3"
         ndk {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86", "x86_64")
         }

@@ -3306,6 +3306,24 @@ function renderGame() {
     if (p.loyalist_cooldown > 0 && (isSelfSeat || p.revealed || g.god_view)) {
       chips.push(`<span class="mini-tag cd">自爆CD:${p.loyalist_cooldown}</span>`);
     }
+    if (p.guard_cooldown > 0 && (isSelfSeat || p.revealed || g.god_view)) {
+      chips.push(`<span class="mini-tag cd">守护CD:${p.guard_cooldown}</span>`);
+    }
+    if (p.cowboy_cooldown > 0 && (isSelfSeat || p.revealed || g.god_view)) {
+      chips.push(`<span class="mini-tag cd">蓄力CD:${p.cowboy_cooldown}</span>`);
+    }
+    if (p.knight_cooldown > 0 && (isSelfSeat || p.revealed || g.god_view)) {
+      chips.push(`<span class="mini-tag cd">决斗CD:${p.knight_cooldown}</span>`);
+    }
+    if (p.doctor_cooldown > 0 && (isSelfSeat || p.revealed || g.god_view)) {
+      chips.push(`<span class="mini-tag cd">回生CD:${p.doctor_cooldown}</span>`);
+    }
+    if (p.detective_cooldown > 0 && (isSelfSeat || p.revealed || g.god_view)) {
+      chips.push(`<span class="mini-tag cd">查验CD:${p.detective_cooldown}</span>`);
+    }
+    if (p.demon_cooldown > 0 && (isSelfSeat || p.revealed || g.god_view)) {
+      chips.push(`<span class="mini-tag cd">单挑CD:${p.demon_cooldown}</span>`);
+    }
     if (p.cowboy_recover_turns > 0 && (isSelfSeat || p.revealed || g.god_view)) {
       chips.push(`<span class="mini-tag cd">技能恢复:${p.cowboy_recover_turns}</span>`);
     }
@@ -3809,12 +3827,18 @@ function renderBottomHud(me) {
     skillBtn.textContent = `${meta.skillName || "技能"} 恢复冷却(${rec})`;
     skillBtn.disabled = true;
   } else if (!isEchoCopy && (
+    (me.role === "guard" && me.guard_cooldown > 0) ||
     (me.role === "madman" && me.madman_cooldown > 0) ||
     (me.role === "killer" && me.killer_cooldown > 0) ||
     (me.role === "assassin" && me.assassin_cooldown > 0) ||
     (me.role === "lord" && me.lord_cooldown > 0) ||
     (me.role === "reaper" && me.reaper_cooldown > 0) ||
     (me.role === "loyalist" && me.loyalist_cooldown > 0) ||
+    (me.role === "cowboy" && me.cowboy_cooldown > 0) ||
+    (me.role === "knight" && me.knight_cooldown > 0) ||
+    (me.role === "doctor" && me.doctor_cooldown > 0) ||
+    (me.role === "detective" && me.detective_cooldown > 0) ||
+    (me.role === "demon" && me.demon_cooldown > 0) ||
     (me.role === "echo" && me.echo_cooldown > 0) ||
     (me.role === "vampire" && me.vampire_cooldown > 0) ||
     (me.role === "ghost" && me.ghost_cooldown > 0) ||
@@ -3857,17 +3881,19 @@ function canClickRoleSkill(me, g) {
   if (!ACTIVE_ROLE_SKILLS.has(effRole)) return false;
   const isEchoCopy = me.role === "echo" && Boolean(me.echo_copied_role);
   if (!isEchoCopy) {
+    if (me.role === "guard" && (me.guard_skill_used || me.guard_cooldown > 0)) return false;
     if (me.role === "madman" && (me.madman_skill_used || me.madman_cooldown > 0)) return false;
     if (me.role === "killer" && (me.killer_skill_used || me.killer_cooldown > 0)) return false;
     if (me.role === "assassin" && (me.assassin_skill_used || me.assassin_cooldown > 0)) return false;
     if (me.role === "lord" && (me.lord_skill_used || me.lord_cooldown > 0)) return false;
     if (me.role === "reaper" && (me.reaper_skill_used || me.reaper_cooldown > 0)) return false;
-    if (me.role === "loyalist" && me.loyalist_cooldown > 0) return false;
-    if (me.role === "cowboy" && (me.cowboy_skill_used || me.cowboy_recover_turns > 0)) return false;
-    if (me.role === "knight" && (me.knight_skill_used || me.knight_recover_turns > 0)) return false;
+    if (me.role === "loyalist" && (me.loyalist_skill_used || me.loyalist_cooldown > 0)) return false;
+    if (me.role === "cowboy" && (me.cowboy_skill_used || me.cowboy_cooldown > 0 || me.cowboy_recover_turns > 0)) return false;
+    if (me.role === "knight" && (me.knight_skill_used || me.knight_cooldown > 0 || me.knight_recover_turns > 0)) return false;
     if (me.role === "lord" && me.lord_recover_turns > 0) return false;
-    if (me.role === "doctor" && me.doctor_skill_used) return false;
-    if (me.role === "detective" && me.detective_skill_used) return false;
+    if (me.role === "doctor" && (me.doctor_skill_used || me.doctor_cooldown > 0)) return false;
+    if (me.role === "detective" && (me.detective_skill_used || me.detective_cooldown > 0)) return false;
+    if (me.role === "demon" && (me.demon_skill_used || me.demon_cooldown > 0)) return false;
     if (me.role === "echo" && (me.echo_skill_used || me.echo_cooldown > 0)) return false;
     if (me.role === "vampire" && (me.vampire_skill_used || me.vampire_cooldown > 0 || me.vampire_mark_target_seat)) return false;
     if (me.role === "ghost" && (me.ghost_skill_used || me.ghost_cooldown > 0 || me.ghost_void_turns > 0)) return false;

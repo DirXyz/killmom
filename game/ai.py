@@ -745,7 +745,7 @@ def find_pending_bot_action(
         if cur.hp >= 2 or any(c["type"] in ("peach", "wine") for c in cur.hand):
             return cur.player_id, {"type": "skill_madman"}
 
-    if eff_role == "doctor" and (is_echo_copy or not cur.doctor_skill_used):
+    if eff_role == "doctor" and (is_echo_copy or (not cur.doctor_skill_used and cur.doctor_cooldown == 0)):
         rev_candidates = _apply_knight_duel_filter(
             cur,
             [p for p in engine.players if p.seat != cur.seat and p.status in ("dead", "dying")],
@@ -757,7 +757,7 @@ def find_pending_bot_action(
             if chosen is not None:
                 return cur.player_id, {"type": "skill_doctor", "target_seat": chosen.seat}
 
-    if eff_role == "detective" and (is_echo_copy or not cur.detective_skill_used):
+    if eff_role == "detective" and (is_echo_copy or (not cur.detective_skill_used and cur.detective_cooldown == 0)):
         det_candidates = _apply_knight_duel_filter(
             cur,
             [p for p in engine.players if p.seat != cur.seat and p.status in ("alive", "dying") and not p.revealed],
@@ -814,17 +814,21 @@ def find_pending_bot_action(
         if target_seat is not None and (cur.hp <= 2 or rng.random() < 0.4):
             return cur.player_id, {"type": "skill_lord", "target_seat": target_seat}
 
-    if eff_role == "knight" and (is_echo_copy or not cur.knight_skill_used):
+    if eff_role == "knight" and (
+        is_echo_copy or (not cur.knight_skill_used and cur.knight_cooldown == 0 and cur.knight_recover_turns == 0 and cur.knight_duel_target_seat is None)
+    ):
         target_seat = _pick_attack_target(cur, engine, rng, exclude_emperor_ward=True)
         if target_seat is not None and rng.random() < 0.35:
             return cur.player_id, {"type": "skill_knight", "target_seat": target_seat}
 
-    if eff_role == "cowboy" and (is_echo_copy or (not cur.cowboy_skill_used and cur.cowboy_target_seat is None)):
+    if eff_role == "cowboy" and (
+        is_echo_copy or (not cur.cowboy_skill_used and cur.cowboy_cooldown == 0 and cur.cowboy_recover_turns == 0 and cur.cowboy_target_seat is None)
+    ):
         target_seat = _pick_attack_target(cur, engine, rng)
         if target_seat is not None and (cur.hp >= 2 and rng.random() < 0.3):
             return cur.player_id, {"type": "skill_cowboy_lock", "target_seat": target_seat}
 
-    if eff_role == "guard" and cur.hp >= 2:
+    if eff_role == "guard" and cur.hp >= 2 and (is_echo_copy or (not cur.guard_skill_used and cur.guard_cooldown == 0)):
         cand_guards = _apply_knight_duel_filter(
             cur,
             [p for p in engine.players if p.seat != cur.seat and p.status == "alive" and p.anti_heal_turns == 0],
@@ -834,7 +838,7 @@ def find_pending_bot_action(
             if _known_role_for(cur, p.seat, engine) == "mom" and p.hp <= 2:
                 return cur.player_id, {"type": "skill_guard", "target_seat": p.seat, "amount": 1}
 
-    if eff_role == "loyalist" and (is_echo_copy or cur.loyalist_cooldown == 0) and (is_echo_copy or cur.hp <= 1) and engine._active_dueling_knight_for(cur) is None:
+    if eff_role == "loyalist" and (is_echo_copy or (not cur.loyalist_skill_used and cur.loyalist_cooldown == 0)) and (is_echo_copy or cur.hp <= 1) and engine._active_dueling_knight_for(cur) is None:
         neighbors = list(engine._nearest_alive_neighbors(cur.seat))
         if neighbors and not any(_known_role_for(cur, s, engine) == "mom" for s in neighbors):
             if any(_is_enemy(cur, None, engine, s) for s in neighbors):
@@ -847,7 +851,7 @@ def find_pending_bot_action(
             if known_t == "mom" or (cur.hp <= 2 and rng.random() < 0.6):
                 return cur.player_id, {"type": "skill_killer", "target_seat": target_seat}
 
-    if eff_role == "demon" and rng.random() < 0.35:
+    if eff_role == "demon" and (is_echo_copy or (not cur.demon_skill_used and cur.demon_cooldown == 0)) and rng.random() < 0.35:
         target_seat = _pick_attack_target(cur, engine, rng)
         if target_seat is not None:
             return cur.player_id, {"type": "skill_demon", "target_seat": target_seat}

@@ -62,14 +62,23 @@ class PlayerState:
     cowboy_target_seat: Optional[int] = None
     cowboy_charge: int = 0
     knight_skill_used: bool = False
+    knight_cooldown: int = 0
     knight_duel_target_seat: Optional[int] = None
+    cowboy_cooldown: int = 0
+    guard_skill_used: bool = False
+    guard_cooldown: int = 0
+    demon_skill_used: bool = False
+    demon_cooldown: int = 0
+    loyalist_skill_used: bool = False
     bounty_joined_faction: Optional[str] = None
     bounty_rogue: bool = False
     bounty_rogue_triggered: bool = False
     reaper_skill_used: bool = False
     reaper_cooldown: int = 0
     doctor_skill_used: bool = False
+    doctor_cooldown: int = 0
     detective_skill_used: bool = False
+    detective_cooldown: int = 0
     assassin_skill_used: bool = False
     assassin_cooldown: int = 0
     loyalist_cooldown: int = 0
@@ -542,6 +551,7 @@ class GameEngine:
                 if self._is_copying_echo(cp, "cowboy"):
                     self._complete_echo_copy_use(cp)
                 else:
+                    cp.cowboy_cooldown = 0
                     cp.cowboy_recover_turns = 3
                 self._add_log(
                     f"【{reason_label}解锁】{target.seat}号【{target.name}】解除 {cp.seat}号【牛仔】午时蓄力，2回合后恢复技能！"
@@ -566,6 +576,7 @@ class GameEngine:
                 if self._is_copying_echo(kp, "knight"):
                     self._complete_echo_copy_use(kp)
                 else:
+                    kp.knight_cooldown = 0
                     kp.knight_recover_turns = 3
                 self._add_log(
                     f"【{reason_label}解斗】{target.seat}号【{target.name}】解除 {kp.seat}号【骑士】决斗限制，2回合后恢复技能！"
@@ -644,6 +655,10 @@ class GameEngine:
                     self._emit_event("cowboy_broken", {"seat": p.seat, "target_seat": old_seat})
                     if self._is_copying_echo(p, "cowboy"):
                         self._complete_echo_copy_use(p)
+                    elif p.role == "cowboy":
+                        self._consume_skill_use(
+                            p, "cowboy_skill_used", "cowboy_cooldown", self.settings.cowboy_cooldown_turns
+                        )
             if self._has_skill(p, "knight") and p.knight_duel_target_seat is not None:
                 tgt = self._player_by_seat(p.knight_duel_target_seat)
                 if p.status != "alive" or tgt.status != "alive":
@@ -653,6 +668,10 @@ class GameEngine:
                     self._emit_event("knight_duel_ended", {"seat": p.seat, "target_seat": old_seat})
                     if self._is_copying_echo(p, "knight"):
                         self._complete_echo_copy_use(p)
+                    elif p.role == "knight":
+                        self._consume_skill_use(
+                            p, "knight_skill_used", "knight_cooldown", self.settings.knight_cooldown_turns
+                        )
             if p.vampire_mark_target_seat is not None:
                 tgt = self._player_by_seat(p.vampire_mark_target_seat)
                 if p.status != "alive" or tgt.status != "alive":
@@ -683,6 +702,7 @@ class GameEngine:
                 if self._is_copying_echo(cp, "cowboy"):
                     self._complete_echo_copy_use(cp)
                 else:
+                    cp.cowboy_cooldown = 0
                     cp.cowboy_recover_turns = 3
                 self._add_log(
                     f"【同阵营解锁】{target.seat}号【{target.name}】归属同阵营，{cp.seat}号【牛仔】午时蓄力自动解除，2回合后恢复技能！"
@@ -711,6 +731,7 @@ class GameEngine:
                 if self._is_copying_echo(kp, "knight"):
                     self._complete_echo_copy_use(kp)
                 else:
+                    kp.knight_cooldown = 0
                     kp.knight_recover_turns = 3
                 self._add_log(
                     f"【同阵营解斗】{target.seat}号【{target.name}】归属同阵营，{kp.seat}号【骑士】决斗自动解除，2回合后恢复技能！"
@@ -791,7 +812,10 @@ class GameEngine:
         return p.status == "alive" or self._is_immortal_undead_dying(p)
 
     def _consume_skill_use(self, actor: PlayerState, used_attr: str, cd_attr: str, cd_turns: int) -> None:
-        if cd_turns <= 0:
+        if cd_turns < 0:
+            setattr(actor, used_attr, False)
+            setattr(actor, cd_attr, 0)
+        elif cd_turns == 0:
             setattr(actor, used_attr, True)
             setattr(actor, cd_attr, 0)
         else:
@@ -1085,7 +1109,9 @@ class GameEngine:
         target.poison_revealed = False
         target.killed_by_demon_duel = False
         if target.role == "loyalist" and target.loyalist_uses > 0:
-            target.loyalist_cooldown = 5
+            self._consume_skill_use(
+                target, "loyalist_skill_used", "loyalist_cooldown", self.settings.loyalist_cooldown_turns
+            )
         if self._is_copying_echo(target, "undead"):
             self._complete_echo_copy_use(target)
 
@@ -1659,6 +1685,30 @@ class GameEngine:
             player.loyalist_cooldown -= 1
             if player.loyalist_cooldown == 0 and player.role == "loyalist":
                 self._add_log(f"{player.seat}号【忠臣】的【忠烈自爆】冷却已重置！")
+        if player.guard_cooldown > 0:
+            player.guard_cooldown -= 1
+            if player.guard_cooldown == 0 and player.role == "guard":
+                self._add_log(f"{player.seat}号【守卫】的【生命守护】冷却已重置！")
+        if player.cowboy_cooldown > 0:
+            player.cowboy_cooldown -= 1
+            if player.cowboy_cooldown == 0 and player.role == "cowboy":
+                self._add_log(f"{player.seat}号【牛仔】的【午时已到】冷却已重置！")
+        if player.knight_cooldown > 0:
+            player.knight_cooldown -= 1
+            if player.knight_cooldown == 0 and player.role == "knight":
+                self._add_log(f"{player.seat}号【骑士】的【骑士决斗】冷却已重置！")
+        if player.doctor_cooldown > 0:
+            player.doctor_cooldown -= 1
+            if player.doctor_cooldown == 0 and player.role == "doctor":
+                self._add_log(f"{player.seat}号【医生】的【起死回生】冷却已重置！")
+        if player.detective_cooldown > 0:
+            player.detective_cooldown -= 1
+            if player.detective_cooldown == 0 and player.role == "detective":
+                self._add_log(f"{player.seat}号【侦探】的【真相大白】冷却已重置！")
+        if player.demon_cooldown > 0:
+            player.demon_cooldown -= 1
+            if player.demon_cooldown == 0 and player.role == "demon":
+                self._add_log(f"{player.seat}号【恶魔之子】的【生死单挑】冷却已重置！")
         if player.cowboy_recover_turns > 0:
             player.cowboy_recover_turns -= 1
             if player.cowboy_recover_turns == 0 and player.role == "cowboy":
@@ -4266,6 +4316,11 @@ class GameEngine:
         if not self._has_skill(actor, "guard"):
             raise GameError("只有【守卫】可以发动生命守护。")
         self._can_use_active_skill(actor)
+        is_echo = self._is_copying_echo(actor, "guard")
+        if not is_echo and actor.guard_skill_used:
+            raise GameError("守卫的【生命守护】整局限使用一次。")
+        if not is_echo and actor.guard_cooldown > 0:
+            raise GameError(f"守卫的【生命守护】冷却中（还需等待 {actor.guard_cooldown} 个自己回合开始）。")
 
         target_seat = int(action.get("target_seat", 0))
         amount = int(action.get("amount", 0))
@@ -4282,8 +4337,9 @@ class GameEngine:
 
         self._mark_turn_acted(actor)
         self._reveal_skill_user(actor)
-        if self._is_copying_echo(actor, "guard"):
-            self._complete_echo_copy_use(actor)
+        self._consume_echo_or_role_skill(
+            actor, "guard", "guard_skill_used", "guard_cooldown", self.settings.guard_cooldown_turns
+        )
         actor.hp -= amount
         target.hp += amount
         self._add_log(
@@ -4310,6 +4366,8 @@ class GameEngine:
             raise GameError("只有【忠臣】可以发动忠烈自爆。")
         self._can_use_active_skill(actor)
         is_echo = self._is_copying_echo(actor, "loyalist")
+        if not is_echo and actor.loyalist_skill_used:
+            raise GameError("忠臣的【忠烈自爆】整局限使用一次。")
         if not is_echo and actor.loyalist_cooldown > 0:
             raise GameError(f"忠臣的【忠烈自爆】冷却中（还需等待 {actor.loyalist_cooldown} 个自己回合开始）。")
 
@@ -4369,8 +4427,11 @@ class GameEngine:
             raise GameError("只有【牛仔】可以发动午时已到。")
         self._can_use_active_skill(actor)
         is_echo = self._is_copying_echo(actor, "cowboy")
-        if (not is_echo and actor.cowboy_skill_used) or actor.cowboy_target_seat is not None:
-            raise GameError("牛仔的【午时已到】整局限使用一次。")
+        if (
+            (not is_echo and (actor.cowboy_skill_used or actor.cowboy_cooldown > 0 or actor.cowboy_recover_turns > 0))
+            or actor.cowboy_target_seat is not None
+        ):
+            raise GameError("牛仔的【午时已到】当前不可使用或正在冷却中。")
 
         target_seat = int(action.get("target_seat", 0))
         if target_seat == actor.seat:
@@ -4381,7 +4442,7 @@ class GameEngine:
             raise GameError("只能锁定存活玩家。")
 
         self._mark_turn_acted(actor)
-        if not is_echo:
+        if not is_echo and self.settings.cowboy_cooldown_turns == 0:
             actor.cowboy_skill_used = True
         actor.cowboy_target_seat = target.seat
         actor.cowboy_charge = 1
@@ -4428,8 +4489,9 @@ class GameEngine:
         charge = max(1, min(target.hp, actor.cowboy_charge))
         actor.cowboy_target_seat = None
         actor.cowboy_charge = 0
-        if self._is_copying_echo(actor, "cowboy"):
-            self._complete_echo_copy_use(actor)
+        self._consume_echo_or_role_skill(
+            actor, "cowboy", "cowboy_skill_used", "cowboy_cooldown", self.settings.cowboy_cooldown_turns
+        )
 
         self._mark_turn_acted(actor)
         self._add_log(
@@ -4467,8 +4529,11 @@ class GameEngine:
             raise GameError("只有【骑士】可以发起骑士决斗。")
         self._can_use_active_skill(actor)
         is_echo = self._is_copying_echo(actor, "knight")
-        if not is_echo and actor.knight_skill_used:
-            raise GameError("骑士决斗整局限使用一次。")
+        if (
+            (not is_echo and (actor.knight_skill_used or actor.knight_cooldown > 0 or actor.knight_recover_turns > 0))
+            or actor.knight_duel_target_seat is not None
+        ):
+            raise GameError("骑士决斗当前不可使用或正在冷却中。")
 
         target_seat = int(action.get("target_seat", 0))
         if target_seat == actor.seat:
@@ -4479,7 +4544,7 @@ class GameEngine:
             raise GameError("只能对存活玩家发起骑士决斗。")
 
         self._mark_turn_acted(actor)
-        if not is_echo:
+        if not is_echo and self.settings.knight_cooldown_turns == 0:
             actor.knight_skill_used = True
         actor.knight_duel_target_seat = target.seat
         self._reveal_skill_user(actor)
@@ -4572,6 +4637,8 @@ class GameEngine:
         is_echo = self._is_copying_echo(actor, "doctor")
         if not is_echo and actor.doctor_skill_used:
             raise GameError("医生的【起死回生】整局限使用一次。")
+        if not is_echo and actor.doctor_cooldown > 0:
+            raise GameError(f"医生的【起死回生】冷却中（还需等待 {actor.doctor_cooldown} 个自己回合开始）。")
 
         target_seat = int(action.get("target_seat", 0))
         if target_seat == actor.seat:
@@ -4582,11 +4649,10 @@ class GameEngine:
             raise GameError("只能复活已出局或濒死的玩家。")
 
         self._mark_turn_acted(actor)
-        if not is_echo:
-            actor.doctor_skill_used = True
+        self._consume_echo_or_role_skill(
+            actor, "doctor", "doctor_skill_used", "doctor_cooldown", self.settings.doctor_cooldown_turns
+        )
         self._reveal_skill_user(actor)
-        if is_echo:
-            self._complete_echo_copy_use(actor)
         previous_hp = max(0, target.hp)
         self._revive_target(target, is_peach_card=False)
 
@@ -4616,6 +4682,8 @@ class GameEngine:
         is_echo = self._is_copying_echo(actor, "detective")
         if not is_echo and actor.detective_skill_used:
             raise GameError("侦探的【真相大白】整局限使用一次。")
+        if not is_echo and actor.detective_cooldown > 0:
+            raise GameError(f"侦探的【真相大白】冷却中（还需等待 {actor.detective_cooldown} 个自己回合开始）。")
 
         target_seat = int(action.get("target_seat", 0))
         if target_seat == actor.seat:
@@ -4628,11 +4696,10 @@ class GameEngine:
             raise GameError("该玩家的身份已经公开。")
 
         self._mark_turn_acted(actor)
-        if not is_echo:
-            actor.detective_skill_used = True
+        self._consume_echo_or_role_skill(
+            actor, "detective", "detective_skill_used", "detective_cooldown", self.settings.detective_cooldown_turns
+        )
         self._reveal_skill_user(actor)
-        if is_echo:
-            self._complete_echo_copy_use(actor)
         role_name = ROLES[target.role]["name"]
 
         trickster_drawn = 0
@@ -4912,6 +4979,11 @@ class GameEngine:
         if not self._has_skill(actor, "demon"):
             raise GameError("只有【恶魔之子】可以发起生死单挑。")
         self._can_use_active_skill(actor)
+        is_echo = self._is_copying_echo(actor, "demon")
+        if not is_echo and actor.demon_skill_used:
+            raise GameError("恶魔之子的【生死单挑】整局限使用一次。")
+        if not is_echo and actor.demon_cooldown > 0:
+            raise GameError(f"恶魔之子的【生死单挑】冷却中（还需等待 {actor.demon_cooldown} 个自己回合开始）。")
 
         target_seat = int(action.get("target_seat", 0))
         if target_seat == actor.seat:
@@ -4922,6 +4994,9 @@ class GameEngine:
             raise GameError("只能对存活玩家发起生死单挑。")
 
         self._mark_turn_acted(actor)
+        self._consume_echo_or_role_skill(
+            actor, "demon", "demon_skill_used", "demon_cooldown", self.settings.demon_cooldown_turns
+        )
         self._reveal_skill_user(actor)
         self._add_log(
             f"【技能暴露】{actor.seat}号【{actor.name}】（{ROLES[actor.role]['name']}）向 {target.seat}号【{target.name}】发起生死单挑（剪刀石头布）！"
@@ -5111,7 +5186,7 @@ class GameEngine:
         self._reveal_skill_user(actor)
 
         if target.role == "mom":
-            drawn = self._draw_cards(actor, 1)
+            drawn = self._draw_cards(actor, 2)
             self._add_log(
                 f"【魅惑破隐】{actor.seat}号【{actor.name}】（{ROLES[actor.role]['name']}）对 {target.seat}号【{target.name}】发动【魅惑】，触发其身份暴露——竟然是【妈妈】！同时摸 {len(drawn)} 张牌！"
             )
@@ -5481,14 +5556,23 @@ class GameEngine:
             "knight_recover_turns": p.knight_recover_turns if (is_self or p.revealed or god_view) else 0,
             "lord_recover_turns": p.lord_recover_turns if (is_self or p.revealed or god_view) else 0,
             "cowboy_skill_used": p.cowboy_skill_used if (is_self or p.revealed or god_view) else False,
+            "cowboy_cooldown": p.cowboy_cooldown if (is_self or p.revealed or god_view) else 0,
             "cowboy_target_seat": p.cowboy_target_seat if (is_self or p.revealed or god_view) else None,
             "cowboy_charge": p.cowboy_charge if (is_self or p.revealed or god_view) else 0,
             "knight_skill_used": p.knight_skill_used if (is_self or p.revealed or god_view) else False,
+            "knight_cooldown": p.knight_cooldown if (is_self or p.revealed or god_view) else 0,
             "knight_duel_target_seat": p.knight_duel_target_seat,
             "reaper_skill_used": p.reaper_skill_used if (is_self or p.revealed or god_view) else False,
             "reaper_cooldown": p.reaper_cooldown if (is_self or p.revealed or god_view) else 0,
             "doctor_skill_used": p.doctor_skill_used if (is_self or p.revealed or god_view) else False,
+            "doctor_cooldown": p.doctor_cooldown if (is_self or p.revealed or god_view) else 0,
             "detective_skill_used": p.detective_skill_used if (is_self or p.revealed or god_view) else False,
+            "detective_cooldown": p.detective_cooldown if (is_self or p.revealed or god_view) else 0,
+            "guard_skill_used": p.guard_skill_used if (is_self or p.revealed or god_view) else False,
+            "guard_cooldown": p.guard_cooldown if (is_self or p.revealed or god_view) else 0,
+            "demon_skill_used": p.demon_skill_used if (is_self or p.revealed or god_view) else False,
+            "demon_cooldown": p.demon_cooldown if (is_self or p.revealed or god_view) else 0,
+            "loyalist_skill_used": p.loyalist_skill_used if (is_self or p.revealed or god_view) else False,
             "assassin_skill_used": p.assassin_skill_used if (is_self or p.revealed or god_view) else False,
             "assassin_cooldown": p.assassin_cooldown if (is_self or p.revealed or god_view) else 0,
             "loyalist_cooldown": p.loyalist_cooldown if (is_self or p.revealed or god_view) else 0,
