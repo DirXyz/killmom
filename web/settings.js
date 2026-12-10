@@ -1,4 +1,5 @@
 // Client configuration management, nickname gate validation, & cross-platform persistence
+import { apiFetch } from "./platform.js";
 
 const STORAGE_KEY = "killmom_client_settings_v2";
 
@@ -6,7 +7,6 @@ export const MIRROR_PRESETS = [
   { label: "直连 GitHub（海外/代理直通）", value: "" },
   { label: "ghfast.top（国内推荐）", value: "https://ghfast.top/" },
   { label: "ghproxy.net", value: "https://ghproxy.net/" },
-  { label: "mirror.ghproxy.com", value: "https://mirror.ghproxy.com/" },
   { label: "自定义镜像前缀", value: "__custom__" },
 ];
 
@@ -20,9 +20,11 @@ export const DEFAULT_CLIENT_SETTINGS = {
   master_volume: 100, // 0..100
   bgm_volume: 45, // 0..100
   sfx_volume: 85, // 0..100
+  voice_volume: 100, // 0..100
   muted: false,
   bgm_enabled: true,
   sfx_enabled: true,
+  voice_enabled: true,
   pc_sensitivity: 100, // 50..200
   key_ptt: "v",
   key_confirm: "Enter",
@@ -81,6 +83,7 @@ export function sanitizeSettings(raw, isAndroid = false) {
   out.master_volume = clampNum(raw.master_volume, base.master_volume, 0, 100);
   out.bgm_volume = clampNum(raw.bgm_volume, base.bgm_volume, 0, 100);
   out.sfx_volume = clampNum(raw.sfx_volume, base.sfx_volume, 0, 100);
+  out.voice_volume = clampNum(raw.voice_volume, base.voice_volume, 0, 100);
   out.pc_sensitivity = clampNum(raw.pc_sensitivity, base.pc_sensitivity, 50, 200);
   out.joystick_size = clampNum(raw.joystick_size, base.joystick_size, 70, 140);
   out.joystick_opacity = clampNum(raw.joystick_opacity, base.joystick_opacity, 30, 100);
@@ -88,6 +91,7 @@ export function sanitizeSettings(raw, isAndroid = false) {
   out.muted = Boolean(raw.muted);
   out.bgm_enabled = raw.bgm_enabled !== undefined ? Boolean(raw.bgm_enabled) : true;
   out.sfx_enabled = raw.sfx_enabled !== undefined ? Boolean(raw.sfx_enabled) : true;
+  out.voice_enabled = raw.voice_enabled !== undefined ? Boolean(raw.voice_enabled) : true;
   out.haptic_enabled = raw.haptic_enabled !== undefined ? Boolean(raw.haptic_enabled) : true;
 
   out.joystick_mode = ["auto", "fixed", "floating", "off"].includes(raw.joystick_mode)
@@ -178,7 +182,7 @@ export function updateClientSettings(partial, platformInfo) {
       native.saveClientConfig(serialized);
     } catch (_) {}
   } else {
-    fetch("/api/settings/config", {
+    apiFetch("/api/settings/config", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ config: currentSettings }),

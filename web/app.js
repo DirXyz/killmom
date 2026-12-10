@@ -9,13 +9,16 @@ import {
   initSurfaceTextures,
 } from "./art.js";
 import { SoundEngine, VoiceChat } from "./audio.js";
+import { ROLE_VOICE_LINES, SKILL_EVENT_VOICE_ROLE } from "./voice-lines.js";
 import { hasSkillArt, roleCardArt, skillArt } from "./role-art.js";
 import { InputManager } from "./input.js";
 import {
+  apiFetch,
   applyDownloadedUpdate,
   bindLifecycle,
   checkForUpdates,
   createRoomTransport,
+  getKmToken,
   getUpdateDownloadStatus,
   initPlatformInfo,
   normalizeTargetAddr,
@@ -402,8 +405,10 @@ function ensureVfx() {
 function connectLocalHeartbeat() {
   if (platformInfo.isAndroid) return;
   const proto = location.protocol === "https:" ? "wss:" : "ws:";
+  const token = getKmToken();
+  const qs = token ? `?token=${encodeURIComponent(token)}` : "";
   try {
-    state.localWs = new WebSocket(`${proto}//${location.host}/api/local-ws`);
+    state.localWs = new WebSocket(`${proto}//${location.host}/api/local-ws${qs}`);
   } catch (_) {}
 }
 
@@ -525,8 +530,13 @@ function syncSettingsModalUI(cfg) {
     $("set-sfx-vol").value = cfg.sfx_volume;
     $("set-sfx-val").textContent = `${cfg.sfx_volume}%`;
   }
+  if ($("set-voice-vol")) {
+    $("set-voice-vol").value = cfg.voice_volume;
+    $("set-voice-val").textContent = `${cfg.voice_volume}%`;
+  }
   if ($("set-bgm-chk")) $("set-bgm-chk").checked = Boolean(cfg.bgm_enabled);
   if ($("set-sfx-chk")) $("set-sfx-chk").checked = Boolean(cfg.sfx_enabled);
+  if ($("set-voice-chk")) $("set-voice-chk").checked = Boolean(cfg.voice_enabled);
 
   if ($("set-pc-sens")) {
     $("set-pc-sens").value = cfg.pc_sensitivity;
@@ -645,13 +655,42 @@ async function silentStartupUpdateCheck() {
   } catch (_) {}
 }
 
-function openUpdateModal(autoCheck = true) {
+async function openUpdateModal(autoCheck = true) {
   $("update-modal").classList.remove("hidden");
   $("upd-cur-ver").textContent = `v${platformInfo.appVersion}`;
   $("input-mirror-prefix").value = platformInfo.mirrorPrefix || "";
+
+  let st = null;
+  try {
+    st = await getUpdateDownloadStatus();
+  } catch (_) {}
+
   if (state.latestReleaseInfo) {
     renderUpdateCheckResult(state.latestReleaseInfo);
   }
+
+  if (st && st.status === "downloading") {
+    const pct = Math.max(0, Math.min(100, Number(st.percent || 0)));
+    $("upd-progress-wrap").classList.remove("hidden");
+    $("upd-progress-fill").style.width = `${pct}%`;
+    $("upd-progress-text").textContent = `${pct}%`;
+    $("btn-upd-download").disabled = true;
+    $("btn-upd-apply").classList.add("hidden");
+    $("upd-message").textContent = `正在继续下载更新包…（${pct}%）`;
+    pollUpdateDownload();
+    return;
+  }
+
+  if (st && st.status === "ready") {
+    $("upd-progress-wrap").classList.remove("hidden");
+    $("upd-progress-fill").style.width = "100%";
+    $("upd-progress-text").textContent = "100%";
+    $("btn-upd-download").classList.add("hidden");
+    $("btn-upd-apply").classList.remove("hidden");
+    $("upd-message").textContent = "下好啦！点“装上并重启！”马上体验最新版。";
+    return;
+  }
+
   if (autoCheck) {
     runManualUpdateCheck();
   }
@@ -695,6 +734,7 @@ function renderUpdateCheckResult(res) {
     $("update-dot")?.classList.remove("hidden");
     if (res.asset) {
       $("upd-message").textContent = `发现新版 v${res.latest_version}！（包名：${res.asset.name}）`;
+      dlBtn.disabled = false;
       dlBtn.classList.remove("hidden");
     } else {
       $("upd-message").textContent = `发现新版 v${res.latest_version}，但没匹配到这个平台的包，去 GitHub 页面手动下载吧！`;
@@ -726,6 +766,13 @@ function pollUpdateDownload() {
       const wrap = $("upd-progress-wrap");
       const fill = $("upd-progress-fill");
       const text = $("upd-progress-text");
+
+      if (st.status === "idle") {
+        wrap.classList.add("hidden");
+        $("btn-upd-download").disabled = false;
+        return;
+      }
+
       wrap.classList.remove("hidden");
       const pct = Math.max(0, Math.min(100, Number(st.percent || 0)));
       fill.style.width = `${pct}%`;
@@ -776,11 +823,24 @@ $("btn-upd-download").addEventListener("click", async () => {
   const asset = state.latestReleaseInfo?.asset;
   if (!asset) return;
   const mirror = $("input-mirror-prefix").value.trim();
-  $("btn-upd-download").disabled = true;
+  const dlBtn = $("btn-upd-download");
+  dlBtn.disabled = true;
   $("upd-progress-wrap").classList.remove("hidden");
   $("upd-message").textContent = `正在疯狂拉取 ${asset.name}…`;
-  await startUpdateDownload(asset.download_url, asset.name, mirror);
-  pollUpdateDownload();
+  try {
+    const res = await startUpdateDownload(asset.download_url, asset.name, mirror, asset.size || 0);
+    if (res && res.ok === false) {
+      dlBtn.disabled = false;
+      $("upd-progress-wrap").classList.add("hidden");
+      $("upd-message").textContent = res.error || "下载启动失败，请检查地址或镜像。";
+      return;
+    }
+    pollUpdateDownload();
+  } catch (err) {
+    dlBtn.disabled = false;
+    $("upd-progress-wrap").classList.add("hidden");
+    $("upd-message").textContent = err?.message || "下载请求失败，请稍后重试。";
+  }
 });
 
 $("btn-upd-apply").addEventListener("click", async () => {
@@ -917,6 +977,10 @@ function connectToRoom(rawAddr, nickname, { asSpectator = false, spectatorHost =
           state.transport = null;
           state.you = null;
           state.lobby = null;
+          if (state.winVoiceTimer) {
+            clearTimeout(state.winVoiceTimer);
+            state.winVoiceTimer = null;
+          }
           state.game = null;
           resetInteractiveGameState();
           $("prompt-modal").classList.add("hidden");
@@ -1226,6 +1290,83 @@ function showCutIn(iconHtml, title, sub, borderColor = "#ffc312") {
   }, 1520);
 }
 
+function spawnVoiceLineBubble(seat, roleId, kind = "skill") {
+  const line = ROLE_VOICE_LINES[roleId]?.[kind];
+  if (!line) return;
+  const layer = $("vfx-dom-layer");
+  const stage = $("table-stage");
+  if (!layer || !stage) return;
+
+  const seatKey = seat != null ? String(seat) : "stage";
+  layer.querySelectorAll(`.voice-line-bubble[data-voice-seat="${seatKey}"]`).forEach((n) => n.remove());
+
+  const sr = stage.getBoundingClientRect();
+  let x = sr.width / 2;
+  let y = Math.max(82, sr.height * 0.24);
+
+  if (seat != null && kind !== "win") {
+    const pod = document.querySelector(`[data-seat-pod="${seat}"]`);
+    const pos = getSeatStagePos(seat);
+    if (pod && pos) {
+      const pr = pod.getBoundingClientRect();
+      x = Math.max(96, Math.min(sr.width - 96, pos.x));
+      y = Math.max(54, pr.top - sr.top - 8);
+    } else if (pos) {
+      x = Math.max(96, Math.min(sr.width - 96, pos.x));
+      y = Math.max(54, pos.y - 52);
+    }
+  } else if (kind === "win") {
+    x = sr.width / 2;
+    y = Math.max(88, sr.height * 0.22);
+  }
+
+  const roleName = ROLE_META[roleId]?.name || "";
+  const el = document.createElement("div");
+  el.className = `voice-line-bubble kind-${kind}`;
+  el.dataset.voiceSeat = seatKey;
+  el.style.left = `${x}px`;
+  el.style.top = `${y}px`;
+  el.innerHTML = `
+    ${roleName ? `<span class="voice-line-role-tag">${esc(roleName)}</span>` : ""}
+    <span class="voice-line-text">「${esc(line)}」</span>
+  `;
+  layer.appendChild(el);
+  setTimeout(() => el.remove(), 2550);
+}
+
+function triggerRoleVoice(roleId, kind = "skill", seat = null) {
+  if (!roleId || !ROLE_VOICE_LINES[roleId]?.[kind]) return false;
+  spawnVoiceLineBubble(seat, roleId, kind);
+  sound.playRoleVoice(roleId, kind).catch(() => {});
+  return true;
+}
+
+function pickGameOverVoiceTarget(g, winner, isSpectator) {
+  const players = Array.isArray(g?.players) ? g.players : [];
+  if (!players.length || !winner) return null;
+  if (!isSpectator && g?.my_seat != null) {
+    const me = players.find((p) => p.seat === g.my_seat);
+    if (me && me.role && ROLE_VOICE_LINES[me.role] && (me.faction === winner || me.role === winner)) {
+      return { roleId: me.role, seat: me.seat };
+    }
+  }
+  if (winner === "mom") {
+    const mom = players.find((p) => p.role === "mom") || players.find((p) => p.faction === "mom");
+    if (mom?.role) return { roleId: mom.role, seat: mom.seat };
+  } else if (winner === "killer") {
+    const aliveKiller =
+      players.find((p) => p.faction === "killer" && p.status === "alive" && p.role) ||
+      players.find((p) => p.faction === "killer" && p.role);
+    if (aliveKiller?.role) return { roleId: aliveKiller.role, seat: aliveKiller.seat };
+  } else {
+    const solo =
+      players.find((p) => p.role === winner) ||
+      players.find((p) => p.faction === winner && p.role);
+    if (solo?.role) return { roleId: solo.role, seat: solo.seat };
+  }
+  return null;
+}
+
 function processNewEvents(events) {
   const g = state.game;
   const seatName = (s) => {
@@ -1233,12 +1374,37 @@ function processNewEvents(events) {
     return p ? `${s}号 ${p.name}` : `${s}号`;
   };
   const isSpectator = Boolean(state.you?.is_spectator || g?.is_spectator);
+  let playedDeathVoiceInBatch = false;
 
   for (const evt of events) {
     if (evt.id <= state.lastEventId) continue;
     state.lastEventId = evt.id;
     sound.playEvent(evt.type);
     if (vfx) vfx.triggerEvent(evt);
+
+    const mappedSkillVoiceRole = SKILL_EVENT_VOICE_ROLE[evt.type];
+    if (mappedSkillVoiceRole) {
+      triggerRoleVoice(mappedSkillVoiceRole, "skill", evt.source_seat ?? evt.seat ?? null);
+    } else if (evt.type === "role_revealed" && evt.role === "trickster") {
+      triggerRoleVoice("trickster", "skill", evt.seat ?? null);
+    } else if (evt.type === "game_over") {
+      const winner = evt.winner || g?.winner;
+      const target = pickGameOverVoiceTarget(g, winner, isSpectator);
+      if (target) {
+        if (state.winVoiceTimer) {
+          clearTimeout(state.winVoiceTimer);
+          state.winVoiceTimer = null;
+        }
+        if (playedDeathVoiceInBatch) {
+          state.winVoiceTimer = setTimeout(() => {
+            state.winVoiceTimer = null;
+            triggerRoleVoice(target.roleId, "win", target.seat);
+          }, 1700);
+        } else {
+          triggerRoleVoice(target.roleId, "win", target.seat);
+        }
+      }
+    }
 
     if (evt.type === "card_drawn") {
       spawnDrawAnimation(evt.seat, evt.card_type);
@@ -1419,8 +1585,29 @@ function processNewEvents(events) {
       triggerSeatJuice(evt.seat, "hit-flash");
       sound.playEvent("card_slash");
       spawnSeatDeathSlash(evt.seat);
-      if (!isSpectator && evt.seat === g?.my_seat && !seatCardImpacts.has(evt.seat)) {
-        triggerSelfDeathOverlay();
+      const isLocalSelf = !isSpectator && evt.seat === g?.my_seat;
+      const deadPlayer = g?.players?.find((p) => p.seat === evt.seat);
+      if (isLocalSelf) {
+        if (!seatCardImpacts.has(evt.seat)) {
+          triggerSelfDeathOverlay();
+        }
+        const selfRole = deadPlayer?.role || evt.role;
+        if (selfRole && selfRole !== "unknown") {
+          if (triggerRoleVoice(selfRole, "death", evt.seat)) {
+            playedDeathVoiceInBatch = true;
+          }
+        }
+      } else {
+        const isPublicOrGod = Boolean(
+          deadPlayer?.revealed || g?.god_view || g?.phase === "game_over"
+        );
+        const visibleRole =
+          deadPlayer?.role && deadPlayer.role !== "unknown" ? deadPlayer.role : null;
+        if (isPublicOrGod && visibleRole) {
+          if (triggerRoleVoice(visibleRole, "death", evt.seat)) {
+            playedDeathVoiceInBatch = true;
+          }
+        }
       }
     } else if (evt.type === "skill_guard") {
       triggerSeatJuice(evt.source_seat, "juice-bounce");
@@ -1986,6 +2173,9 @@ $("set-bgm-chk")?.addEventListener("change", () => {
 $("set-sfx-chk")?.addEventListener("change", () => {
   updateClientSettings({ sfx_enabled: $("set-sfx-chk").checked }, platformInfo);
 });
+$("set-voice-chk")?.addEventListener("change", () => {
+  updateClientSettings({ voice_enabled: $("set-voice-chk").checked }, platformInfo);
+});
 
 const bindVolSlider = (id, key, channel) => {
   const el = $(id);
@@ -1999,6 +2189,7 @@ const bindVolSlider = (id, key, channel) => {
 bindVolSlider("set-master-vol", "master_volume", "sfx");
 bindVolSlider("set-bgm-vol", "bgm_volume", "bgm");
 bindVolSlider("set-sfx-vol", "sfx_volume", "sfx");
+bindVolSlider("set-voice-vol", "voice_volume", "sfx");
 
 $("set-pc-sens")?.addEventListener("input", () => {
   updateClientSettings({ pc_sensitivity: Number($("set-pc-sens").value) }, platformInfo);
@@ -2077,7 +2268,7 @@ $("btn-create-room").addEventListener("click", () => {
     const port = parseInt($("input-host-port").value, 10) || 25678;
     const spectatorHost = Boolean($("chk-spectator-host").checked);
     try {
-      const resp = await fetch("/api/host/start", {
+      const resp = await apiFetch("/api/host/start", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ port }),
@@ -2440,8 +2631,12 @@ async function leaveRoom() {
   if (state.hosting) {
     state.hosting = false;
     try {
-      await fetch("/api/host/stop", { method: "POST" });
+      await apiFetch("/api/host/stop", { method: "POST" });
     } catch (_) {}
+  }
+  if (state.winVoiceTimer) {
+    clearTimeout(state.winVoiceTimer);
+    state.winVoiceTimer = null;
   }
   state.game = null;
   state.lobby = null;

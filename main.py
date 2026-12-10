@@ -7,13 +7,15 @@ import asyncio
 import json
 import logging
 import os
+import secrets
 import shutil
 import socket
 import subprocess
 import sys
+import threading
 import webbrowser
 from pathlib import Path
-from typing import Optional
+from typing import Any, Optional
 from urllib.parse import urlparse
 
 from aiohttp import WSMsgType, web
@@ -95,6 +97,7 @@ class DesktopControlApp:
         self.auto_exit = auto_exit
         self.hosted_room: Optional[RoomServer] = None
         self.updater = UpdateManager()
+        self.api_token: str = secrets.token_urlsafe(24)
         self.local_clients: set[web.WebSocketResponse] = set()
         self.has_ever_connected = False
         self._shutdown_event = asyncio.Event()
@@ -137,6 +140,15 @@ class DesktopControlApp:
                 parsed = urlparse(origin)
                 if parsed.hostname not in ("127.0.0.1", "localhost"):
                     return web.json_response({"ok": False, "error": "禁止跨站调用本地接口。"}, status=403)
+            header_token = str(request.headers.get("X-KM-Token") or "").strip()
+            query_token = (
+                str(request.query.get("token") or "").strip()
+                if request.path in ("/api/relay-ws", "/api/local-ws")
+                else ""
+            )
+            provided = header_token or query_token
+            if not provided or not secrets.compare_digest(provided, self.api_token):
+                return web.json_response({"ok": False, "error": "无效的本地会话令牌。"}, status=403)
         return await handler(request)
 
     async def run_until_closed(self) -> None:
@@ -160,8 +172,14 @@ class DesktopControlApp:
             await self._runner.cleanup()
             self._runner = None
 
-    async def _handle_index(self, _request: web.Request) -> web.FileResponse:
-        return web.FileResponse(self.web_dir / "index.html")
+    async def _handle_index(self, _request: web.Request) -> web.Response:
+        html = (self.web_dir / "index.html").read_text(encoding="utf-8")
+        meta = f'<meta name="km-token" content="{self.api_token}" />'
+        if "</head>" in html:
+            html = html.replace("</head>", f"  {meta}\n</head>", 1)
+        else:
+            html = f"{meta}\n{html}"
+        return web.Response(text=html, content_type="text/html", charset="utf-8")
 
     async def _handle_app_info(self, _request: web.Request) -> web.Response:
         cfg = load_user_config()
@@ -205,7 +223,10 @@ class DesktopControlApp:
         except Exception:
             body = {}
         cfg = load_user_config()
-        mirror = str(body.get("mirror_prefix", cfg.get("github_mirror_prefix", "")) or "").strip()
+        if "mirror_prefix" in body and body["mirror_prefix"] is not None:
+            mirror = str(body["mirror_prefix"]).strip()
+        else:
+            mirror = str(cfg.get("github_mirror_prefix", "") or "").strip()
         result = await self.updater.check_latest(mirror_prefix=mirror)
         return web.json_response(result)
 
@@ -219,8 +240,17 @@ class DesktopControlApp:
         if not url:
             return web.json_response({"ok": False, "error": "缺少下载地址。"}, status=400)
         cfg = load_user_config()
-        mirror = str(body.get("mirror_prefix", cfg.get("github_mirror_prefix", "")) or "").strip()
-        res = self.updater.start_download(url, filename, mirror_prefix=mirror)
+        if "mirror_prefix" in body and body["mirror_prefix"] is not None:
+            mirror = str(body["mirror_prefix"]).strip()
+        else:
+            mirror = str(cfg.get("github_mirror_prefix", "") or "").strip()
+        try:
+            expected_size = max(0, int(body.get("expected_size") or body.get("size") or 0))
+        except (TypeError, ValueError):
+            expected_size = 0
+        res = self.updater.start_download(
+            url, filename, mirror_prefix=mirror, expected_size=expected_size
+        )
         return web.json_response(res)
 
     async def _handle_update_status(self, _request: web.Request) -> web.Response:
@@ -228,7 +258,14 @@ class DesktopControlApp:
 
     async def _handle_update_apply(self, _request: web.Request) -> web.Response:
         loop = asyncio.get_running_loop()
-        res = self.updater.apply_and_restart(lambda: loop.call_later(0.35, self._shutdown_event.set))
+
+        def _schedule_shutdown() -> None:
+            loop.call_later(0.25, self._shutdown_event.set)
+            hard_exit = threading.Timer(3.0, os._exit, args=(0,))
+            hard_exit.daemon = True
+            hard_exit.start()
+
+        res = self.updater.apply_and_restart(_schedule_shutdown)
         return web.json_response(res)
 
     async def _handle_host_status(self, _request: web.Request) -> web.Response:

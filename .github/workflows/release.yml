@@ -99,9 +99,20 @@ jobs:
             gradle assembleRelease --no-daemon
             cp app/build/outputs/apk/release/app-release.apk "${{ runner.temp }}/KillMom-android.apk"
           else
+            echo "::warning::ANDROID_KEYSTORE_BASE64 secret not set; falling back to debug signing (cannot overwrite-install across builds)."
             gradle assembleDebug --no-daemon
             cp app/build/outputs/apk/debug/app-debug.apk "${{ runner.temp }}/KillMom-android.apk"
           fi
+
+      - name: Verify Android APK signature
+        run: |
+          SDK_DIR="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          APKSIGNER="$(ls -1d "$SDK_DIR"/build-tools/*/apksigner 2>/dev/null | sort -V | tail -n 1)"
+          if [ -z "$APKSIGNER" ]; then
+            echo "::error::apksigner not found in $SDK_DIR/build-tools"
+            exit 1
+          fi
+          "$APKSIGNER" verify --print-certs "${{ runner.temp }}/KillMom-android.apk"
 
       - uses: actions/upload-artifact@v4
         with:

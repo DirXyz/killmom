@@ -45,6 +45,14 @@ const EVENT_SFX_MAP = {
   skill_cactus: "damage",
   skill_madman: "draw",
   skill_demon: "duel",
+  skill_alchemist: "draw",
+  skill_bishop: "peach",
+  skill_emperor: "reveal",
+  skill_vampire: "damage",
+  skill_ghost: "dodge",
+  skill_succubus: "reveal",
+  skill_thief: "draw",
+  skill_echo: "reveal",
   mom_passive_revive: "peach",
   skill_lock_cancelled: "reveal",
   undead_immortal: "reveal",
@@ -84,9 +92,19 @@ export class SoundEngine {
     this.masterVolume = 1.0;
     this.bgmVolume = 0.45;
     this.sfxVolume = 0.85;
+    this.voiceVolume = 1.0;
     this.bgmEnabled = true;
     this.sfxEnabled = true;
+    this.voiceEnabled = true;
     this.buffers = new Map();
+    this.voiceBuffers = new Map();
+    this._voicePending = new Map();
+    this._voiceFailed = new Set();
+    this._voiceMaxCache = 48;
+    this.voiceGain = null;
+    this._activeVoiceSource = null;
+    this._activeVoiceClipGain = null;
+    this._voicePlaySeq = 0;
     this._loading = false;
     this._unlocked = false;
 
@@ -133,9 +151,12 @@ export class SoundEngine {
     this.muted = Boolean(cfg.muted);
     this.bgmEnabled = cfg.bgm_enabled !== undefined ? Boolean(cfg.bgm_enabled) : true;
     this.sfxEnabled = cfg.sfx_enabled !== undefined ? Boolean(cfg.sfx_enabled) : true;
+    this.voiceEnabled = cfg.voice_enabled !== undefined ? Boolean(cfg.voice_enabled) : true;
     this.masterVolume = Math.max(0, Math.min(1, Number(cfg.master_volume ?? 100) / 100));
     this.bgmVolume = Math.max(0, Math.min(1, Number(cfg.bgm_volume ?? 45) / 100));
     this.sfxVolume = Math.max(0, Math.min(1, Number(cfg.sfx_volume ?? 85) / 100));
+    this.voiceVolume = Math.max(0, Math.min(1, Number(cfg.voice_volume ?? 100) / 100));
+    this._syncVoiceGainNow();
     this._syncBgmState();
   }
 
@@ -153,6 +174,22 @@ export class SoundEngine {
   _effectiveSfxGain() {
     if (this.muted || !this.sfxEnabled) return 0;
     return this.masterVolume * this.sfxVolume;
+  }
+
+  _effectiveVoiceGain() {
+    if (this.muted || !this.voiceEnabled) return 0;
+    return Math.max(0, Math.min(1.25, this.masterVolume * this.sfxVolume * this.voiceVolume));
+  }
+
+  _syncVoiceGainNow() {
+    if (this.voiceGain && this.ctx) {
+      const target = this._effectiveVoiceGain();
+      try {
+        this.voiceGain.gain.setTargetAtTime(target, this.ctx.currentTime, 0.02);
+      } catch (_) {
+        this.voiceGain.gain.value = target;
+      }
+    }
   }
 
   _effectiveBgmGain() {
@@ -321,7 +358,12 @@ export class SoundEngine {
   _ensureCtx() {
     if (!this.ctx) {
       const AC = window.AudioContext || window.webkitAudioContext;
-      if (AC) this.ctx = new AC();
+      if (AC) {
+        this.ctx = new AC();
+        this.voiceGain = this.ctx.createGain();
+        this.voiceGain.gain.value = this._effectiveVoiceGain();
+        this.voiceGain.connect(this.ctx.destination);
+      }
     }
     if (this.ctx && this.ctx.state === "suspended") {
       this.ctx.resume().catch(() => {});
@@ -331,6 +373,121 @@ export class SoundEngine {
       this._preloadAll();
     }
     return this.ctx;
+  }
+
+  _stopActiveVoice(fadeSec = 0.045) {
+    const prevSrc = this._activeVoiceSource;
+    const prevGain = this._activeVoiceClipGain;
+    this._activeVoiceSource = null;
+    this._activeVoiceClipGain = null;
+    if (!prevSrc) return;
+    try {
+      const ctx = this.ctx;
+      if (ctx && prevGain && fadeSec > 0) {
+        const now = ctx.currentTime;
+        prevGain.gain.cancelScheduledValues(now);
+        prevGain.gain.setValueAtTime(Math.max(0.0001, prevGain.gain.value), now);
+        prevGain.gain.linearRampToValueAtTime(0.0001, now + fadeSec);
+        prevSrc.stop(now + fadeSec + 0.01);
+      } else {
+        prevSrc.stop();
+      }
+    } catch (_) {}
+  }
+
+  async _loadRoleVoiceBuffer(key, url) {
+    if (this.voiceBuffers.has(key)) {
+      const cached = this.voiceBuffers.get(key);
+      // Refresh LRU position
+      this.voiceBuffers.delete(key);
+      this.voiceBuffers.set(key, cached);
+      return cached;
+    }
+    if (this._voiceFailed.has(key)) return null;
+    if (this._voicePending.has(key)) return this._voicePending.get(key);
+
+    const ctx = this._ensureCtx();
+    if (!ctx) return null;
+
+    const task = (async () => {
+      try {
+        const resp = await fetch(url);
+        if (!resp.ok) {
+          this._voiceFailed.add(key);
+          return null;
+        }
+        const arr = await resp.arrayBuffer();
+        const buf = await ctx.decodeAudioData(arr);
+        if (this.voiceBuffers.size >= this._voiceMaxCache) {
+          const oldestKey = this.voiceBuffers.keys().next().value;
+          if (oldestKey !== undefined) this.voiceBuffers.delete(oldestKey);
+        }
+        this.voiceBuffers.set(key, buf);
+        return buf;
+      } catch (_) {
+        this._voiceFailed.add(key);
+        return null;
+      } finally {
+        this._voicePending.delete(key);
+      }
+    })();
+
+    this._voicePending.set(key, task);
+    return task;
+  }
+
+  async playRoleVoice(roleId, kind = "skill") {
+    if (!roleId || !["skill", "death", "win"].includes(kind)) return false;
+    if (this._suspended || this._effectiveVoiceGain() <= 0.001) return false;
+    const ctx = this._ensureCtx();
+    if (!ctx) return false;
+
+    const seq = ++this._voicePlaySeq;
+    const key = `${roleId}_${kind}`;
+    const url = `/static/assets/voice/${roleId}_${kind}.ogg`;
+
+    // Fade out any ongoing voice immediately so rapid triggers never stack
+    this._stopActiveVoice(0.045);
+
+    const buf = await this._loadRoleVoiceBuffer(key, url);
+    if (!buf || seq !== this._voicePlaySeq || this._suspended || this._effectiveVoiceGain() <= 0.001) {
+      return false;
+    }
+
+    try {
+      if (ctx.state === "suspended") {
+        ctx.resume().catch(() => {});
+      }
+      if (!this.voiceGain) {
+        this.voiceGain = ctx.createGain();
+        this.voiceGain.gain.value = this._effectiveVoiceGain();
+        this.voiceGain.connect(ctx.destination);
+      } else {
+        this._syncVoiceGainNow();
+      }
+
+      const src = ctx.createBufferSource();
+      src.buffer = buf;
+      const clipGain = ctx.createGain();
+      const now = ctx.currentTime;
+      clipGain.gain.setValueAtTime(0.001, now);
+      clipGain.gain.linearRampToValueAtTime(1.0, now + 0.01);
+      src.connect(clipGain);
+      clipGain.connect(this.voiceGain);
+
+      this._activeVoiceSource = src;
+      this._activeVoiceClipGain = clipGain;
+      src.onended = () => {
+        if (this._activeVoiceSource === src) {
+          this._activeVoiceSource = null;
+          this._activeVoiceClipGain = null;
+        }
+      };
+      src.start(now);
+      return true;
+    } catch (_) {
+      return false;
+    }
   }
 
   async _preloadAll() {
@@ -370,6 +527,7 @@ export class SoundEngine {
 
   suspend() {
     this._suspended = true;
+    this._stopActiveVoice(0.02);
     if (this._bgmFadeRaf) {
       cancelAnimationFrame(this._bgmFadeRaf);
       this._bgmFadeRaf = null;

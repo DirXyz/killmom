@@ -1,9 +1,23 @@
 // Cross-platform bridge abstracting PC desktop server vs Android WebView native shell
 
-export const CLIENT_APP_VERSION = "1.5.3";
+export const CLIENT_APP_VERSION = "1.5.4";
 export const CLIENT_PROTOCOL_VERSION = 2;
 
 const native = typeof window !== "undefined" ? window.KillMomNative || null : null;
+
+export function getKmToken() {
+  if (typeof document === "undefined") return "";
+  return document.querySelector('meta[name="km-token"]')?.getAttribute("content") || "";
+}
+
+export function apiFetch(url, options = {}) {
+  const token = getKmToken();
+  const headers = new Headers(options.headers || {});
+  if (token) {
+    headers.set("X-KM-Token", token);
+  }
+  return fetch(url, { ...options, headers });
+}
 
 export const platformInfo = {
   isAndroid: Boolean(native),
@@ -104,7 +118,7 @@ export async function initPlatformInfo() {
   }
 
   try {
-    const resp = await fetch("/api/app/info");
+    const resp = await apiFetch("/api/app/info");
     if (resp.ok) {
       const info = await resp.json();
       platformInfo.appVersion = info.app_version || CLIENT_APP_VERSION;
@@ -249,8 +263,10 @@ export function createRoomTransport(rawAddr, callbacks) {
     return new NativeTcpRoomTransport(parsed.host, parsed.port, callbacks);
   }
   const isLocalDesktop = location.hostname === "127.0.0.1" || location.hostname === "localhost";
+  const token = getKmToken();
+  const tokenParam = token ? `&token=${encodeURIComponent(token)}` : "";
   const endpoint = isLocalDesktop
-    ? `${location.protocol === "https:" ? "wss:" : "ws:"}//${location.host}/api/relay-ws?url=${encodeURIComponent(parsed.wsUrl)}`
+    ? `${location.protocol === "https:" ? "wss:" : "ws:"}//${location.host}/api/relay-ws?url=${encodeURIComponent(parsed.wsUrl)}${tokenParam}`
     : parsed.wsUrl;
   return new WebSocketRoomTransport(endpoint, callbacks);
 }
@@ -281,7 +297,7 @@ export async function probeRoom(rawAddr) {
     });
   }
 
-  const resp = await fetch("/api/net/probe", {
+  const resp = await apiFetch("/api/net/probe", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ addr: rawAddr }),
@@ -296,7 +312,7 @@ export async function saveMirrorPrefix(prefix) {
     native.setMirrorPrefix(clean);
     return { ok: true, mirror_prefix: clean };
   }
-  const resp = await fetch("/api/settings/mirror", {
+  const resp = await apiFetch("/api/settings/mirror", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ mirror_prefix: clean }),
@@ -304,7 +320,9 @@ export async function saveMirrorPrefix(prefix) {
   return await resp.json();
 }
 
-export async function checkForUpdates(mirrorPrefix = platformInfo.mirrorPrefix) {
+export async function checkForUpdates(mirrorPrefix = undefined) {
+  const hasExplicit = mirrorPrefix !== undefined && mirrorPrefix !== null;
+  const resolved = hasExplicit ? String(mirrorPrefix).trim() : null;
   if (native && typeof native.checkUpdates === "function") {
     return new Promise((resolve) => {
       const reqId = `upd_${Date.now()}_${Math.random().toString(16).slice(2, 6)}`;
@@ -322,31 +340,51 @@ export async function checkForUpdates(mirrorPrefix = platformInfo.mirrorPrefix) 
           }
         };
       }
-      native.checkUpdates(reqId, String(mirrorPrefix || ""));
+      native.checkUpdates(reqId, resolved);
     });
   }
 
-  const resp = await fetch("/api/update/check", {
+  const body = hasExplicit ? { mirror_prefix: resolved } : {};
+  const resp = await apiFetch("/api/update/check", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ mirror_prefix: String(mirrorPrefix || "") }),
+    body: JSON.stringify(body),
   });
   return await resp.json();
 }
 
-export async function startUpdateDownload(downloadUrl, filename, mirrorPrefix = platformInfo.mirrorPrefix) {
+export async function startUpdateDownload(
+  downloadUrl,
+  filename,
+  mirrorPrefix = undefined,
+  expectedSize = 0
+) {
+  const hasExplicit = mirrorPrefix !== undefined && mirrorPrefix !== null;
+  const resolved = hasExplicit ? String(mirrorPrefix).trim() : null;
+  const expSize = Math.max(0, Number(expectedSize || 0) || 0);
   if (native && typeof native.downloadUpdate === "function") {
-    native.downloadUpdate(downloadUrl, filename, String(mirrorPrefix || ""));
-    return { ok: true, status: "downloading" };
+    try {
+      const raw = native.downloadUpdate(downloadUrl, filename, resolved, expSize);
+      if (typeof raw === "string" && raw.trim()) {
+        return JSON.parse(raw);
+      }
+      return { ok: true, status: "downloading" };
+    } catch (err) {
+      return { ok: false, error: err?.message || "启动下载失败。" };
+    }
   }
-  const resp = await fetch("/api/update/download", {
+  const payload = {
+    download_url: downloadUrl,
+    filename,
+    expected_size: expSize,
+  };
+  if (hasExplicit) {
+    payload.mirror_prefix = resolved;
+  }
+  const resp = await apiFetch("/api/update/download", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      download_url: downloadUrl,
-      filename,
-      mirror_prefix: String(mirrorPrefix || ""),
-    }),
+    body: JSON.stringify(payload),
   });
   return await resp.json();
 }
@@ -359,7 +397,7 @@ export async function getUpdateDownloadStatus() {
       return { status: "idle", percent: 0 };
     }
   }
-  const resp = await fetch("/api/update/status");
+  const resp = await apiFetch("/api/update/status");
   return await resp.json();
 }
 
@@ -371,7 +409,7 @@ export async function applyDownloadedUpdate() {
       return { ok: false, error: "无法调用系统安装器。" };
     }
   }
-  const resp = await fetch("/api/update/apply", { method: "POST" });
+  const resp = await apiFetch("/api/update/apply", { method: "POST" });
   return await resp.json();
 }
 

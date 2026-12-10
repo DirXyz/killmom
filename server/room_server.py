@@ -3,13 +3,17 @@
 from __future__ import annotations
 
 import asyncio
+import collections
 import json
+import logging
 import socket
 import time
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Protocol, Tuple, Union
+from typing import Any, Deque, Dict, List, Optional, Protocol, Tuple, Union
+
+logger = logging.getLogger(__name__)
 
 from aiohttp import WSMsgType, web
 
@@ -167,7 +171,11 @@ class RoomServer:
     """Runs the entire 6-player lobby, spectators, game engine, static web UI, raw TCP, and voice relay on ONE port."""
 
     VOICE_FRAME_MAGIC = 0x01
+    VOICE_MAX_FRAMES_PER_SEC = 40
     PROMPT_TIMEOUT_SEC = 20.0
+    TCP_READ_TIMEOUT_SEC = 45.0
+    HTTP_PROXY_IDLE_TIMEOUT_SEC = 60.0
+    HTTP_PROXY_MAX_CONCURRENT = 64
 
     def __init__(self, web_dir: Path, port: int = 25678, host: str = "0.0.0.0") -> None:
         self.web_dir = web_dir
@@ -180,6 +188,8 @@ class RoomServer:
         self.engine: Optional[GameEngine] = None
 
         self._conn_to_player: Dict[ClientConn, str] = {}
+        self._voice_frame_times: Dict[ClientConn, Deque[float]] = {}
+        self._http_proxy_sem = asyncio.Semaphore(self.HTTP_PROXY_MAX_CONCURRENT)
         self.chat_history: List[Dict[str, Any]] = []
         self._next_chat_id: int = 1
         self._prompt_id: Optional[str] = None
@@ -352,8 +362,15 @@ class RoomServer:
 
             while self._running:
                 try:
-                    ftype, payload = await read_frame(reader)
-                except (asyncio.IncompleteReadError, ConnectionResetError, BrokenPipeError):
+                    ftype, payload = await asyncio.wait_for(
+                        read_frame(reader), timeout=self.TCP_READ_TIMEOUT_SEC
+                    )
+                except (
+                    asyncio.TimeoutError,
+                    asyncio.IncompleteReadError,
+                    ConnectionResetError,
+                    BrokenPipeError,
+                ):
                     break
                 if ftype == FRAME_PROBE_REQ:
                     resp_bytes = json.dumps(
@@ -389,6 +406,7 @@ class RoomServer:
         except Exception:
             pass
         finally:
+            self._voice_frame_times.pop(conn, None)
             if player_id is not None:
                 await self._handle_disconnect(conn, player_id)
             await conn.close()
@@ -399,22 +417,28 @@ class RoomServer:
         ext_reader: asyncio.StreamReader,
         ext_writer: asyncio.StreamWriter,
     ) -> None:
+        acquired = False
         in_writer: Optional[asyncio.StreamWriter] = None
         try:
-            in_reader, in_writer = await asyncio.open_connection(
-                "127.0.0.1", self._internal_http_port
+            await asyncio.wait_for(self._http_proxy_sem.acquire(), timeout=2.0)
+            acquired = True
+            in_reader, in_writer = await asyncio.wait_for(
+                asyncio.open_connection("127.0.0.1", self._internal_http_port),
+                timeout=5.0,
             )
             in_writer.write(initial_bytes)
-            await in_writer.drain()
+            await asyncio.wait_for(in_writer.drain(), timeout=15.0)
 
             async def pipe(src: asyncio.StreamReader, dst: asyncio.StreamWriter) -> None:
                 try:
                     while True:
-                        chunk = await src.read(65536)
+                        chunk = await asyncio.wait_for(
+                            src.read(65536), timeout=self.HTTP_PROXY_IDLE_TIMEOUT_SEC
+                        )
                         if not chunk:
                             break
                         dst.write(chunk)
-                        await dst.drain()
+                        await asyncio.wait_for(dst.drain(), timeout=15.0)
                 except Exception:
                     pass
                 finally:
@@ -438,6 +462,8 @@ class RoomServer:
                         w.close()
                     except Exception:
                         pass
+            if acquired:
+                self._http_proxy_sem.release()
 
     # ------------------------------------------------------------------
     # WebSocket lifecycle & message routing
@@ -1057,15 +1083,34 @@ class RoomServer:
             if voice_slot < 0:
                 return
 
-        member.last_voice_ts = time.monotonic()
+        now = time.monotonic()
+        dq = self._voice_frame_times.get(sender_conn)
+        if dq is None:
+            dq = collections.deque()
+            self._voice_frame_times[sender_conn] = dq
+        cutoff = now - 1.0
+        while dq and dq[0] < cutoff:
+            dq.popleft()
+        if len(dq) >= self.VOICE_MAX_FRAMES_PER_SEC:
+            return
+        dq.append(now)
+
+        member.last_voice_ts = now
         frame = bytes([self.VOICE_FRAME_MAGIC, voice_slot]) + payload[1:]
 
-        for recipient in (*self.slots, *self.spectators):
-            if recipient.conn and recipient.conn is not sender_conn and not recipient.conn.closed:
+        recipients = [
+            recipient.conn
+            for recipient in (*self.slots, *self.spectators)
+            if recipient.conn and recipient.conn is not sender_conn and not recipient.conn.closed
+        ]
+        if recipients:
+            async def _send_voice(c: ClientConn) -> None:
                 try:
-                    await recipient.conn.send_bytes(frame)
+                    await asyncio.wait_for(c.send_bytes(frame), timeout=0.25)
                 except Exception:
                     pass
+
+            await asyncio.gather(*(_send_voice(c) for c in recipients), return_exceptions=True)
 
     # ------------------------------------------------------------------
     # Background AI & prompt timeout loop
@@ -1091,8 +1136,8 @@ class RoomServer:
                             self._sync_prompt_timer()
                             await self._broadcast_state()
                             continue
-                        except GameError:
-                            pass
+                        except GameError as exc:
+                            logger.warning("Bot action failed in background loop: %s", exc)
 
                 if self.engine.active_prompt and self._prompt_started_at > 0:
                     if time.monotonic() - self._prompt_started_at > self.PROMPT_TIMEOUT_SEC:
@@ -1102,8 +1147,8 @@ class RoomServer:
 
             except asyncio.CancelledError:
                 raise
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.warning("Background loop encountered unexpected error: %s", exc, exc_info=True)
 
     def _sync_prompt_timer(self) -> None:
         if not self.engine or not self.engine.active_prompt:
@@ -1178,8 +1223,18 @@ class RoomServer:
                         existing.append(pick)
                         pl = self.engine._player_by_seat(seat)
                         self.engine.perform_action(pl.player_id, {"type": "respond_duel", "choice": pick})
-        except GameError:
-            pass
+        except Exception as exc:
+            logger.warning(
+                "Auto-resolve timed out prompt (%s) failed: %s", ptype, exc, exc_info=True
+            )
+            if self.engine and self.engine.active_prompt is p:
+                self.engine.active_prompt = None
+                try:
+                    self.engine._check_win_conditions()
+                except Exception:
+                    pass
+            self._prompt_id = None
+            self._prompt_started_at = 0.0
 
     # ------------------------------------------------------------------
     # Helpers & broadcasting

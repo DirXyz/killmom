@@ -2,6 +2,7 @@ package com.dirxyz.killmom
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Bundle
 import android.webkit.*
@@ -26,6 +27,10 @@ class MainActivity : AppCompatActivity() {
     private val offlineExecutor = Executors.newSingleThreadExecutor()
     private var offlineGame: PyObject? = null
     private var pendingPermissionReq: PermissionRequest? = null
+    @Volatile
+    private var isActivityPaused: Boolean = false
+    private val pendingJsQueue = ArrayDeque<String>()
+    private val pendingJsLock = Any()
 
     private val audioPermLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -141,13 +146,13 @@ class MainActivity : AppCompatActivity() {
         }
 
         @JavascriptInterface
-        fun checkUpdates(reqId: String, mirrorPrefix: String) {
+        fun checkUpdates(reqId: String, mirrorPrefix: String?) {
             apkUpdater.checkLatest(reqId, mirrorPrefix)
         }
 
         @JavascriptInterface
-        fun downloadUpdate(downloadUrl: String, filename: String, mirrorPrefix: String) {
-            apkUpdater.startDownload(downloadUrl, filename, mirrorPrefix)
+        fun downloadUpdate(downloadUrl: String, filename: String, mirrorPrefix: String?, expectedSize: Long): String {
+            return apkUpdater.startDownload(downloadUrl, filename, mirrorPrefix, expectedSize)
         }
 
         @JavascriptInterface
@@ -175,8 +180,21 @@ class MainActivity : AppCompatActivity() {
         setContentView(webView)
 
         val dispatchJs: (String) -> Unit = { jsCode ->
-            runOnUiThread {
-                webView.evaluateJavascript(jsCode, null)
+            if (isActivityPaused) {
+                if (!jsCode.startsWith("window.__kmOnTcpBinary")) {
+                    synchronized(pendingJsLock) {
+                        if (pendingJsQueue.size >= 64) {
+                            pendingJsQueue.removeFirst()
+                        }
+                        pendingJsQueue.addLast(jsCode)
+                    }
+                }
+            } else {
+                runOnUiThread {
+                    if (!isDestroyed) {
+                        webView.evaluateJavascript(jsCode, null)
+                    }
+                }
             }
         }
 
@@ -203,6 +221,25 @@ class MainActivity : AppCompatActivity() {
                 request: WebResourceRequest
             ): WebResourceResponse? {
                 return assetLoader.shouldInterceptRequest(request.url)
+            }
+
+            override fun shouldOverrideUrlLoading(
+                view: WebView,
+                request: WebResourceRequest
+            ): Boolean {
+                val uri = request.url ?: return true
+                val scheme = uri.scheme?.lowercase() ?: ""
+                val host = uri.host?.lowercase() ?: ""
+                if (scheme == "https" && host == "appassets.androidplatform.net") {
+                    return false
+                }
+                if (scheme == "http" || scheme == "https") {
+                    try {
+                        startActivity(Intent(Intent.ACTION_VIEW, uri))
+                    } catch (_: Exception) {
+                    }
+                }
+                return true
             }
         }
 
@@ -234,14 +271,30 @@ class MainActivity : AppCompatActivity() {
 
     override fun onPause() {
         super.onPause()
+        isActivityPaused = true
         webView.evaluateJavascript("window.__kmOnLifecycle && window.__kmOnLifecycle('pause');", null)
         webView.onPause()
     }
 
     override fun onResume() {
         super.onResume()
+        isActivityPaused = false
         webView.onResume()
         webView.evaluateJavascript("window.__kmOnLifecycle && window.__kmOnLifecycle('resume');", null)
+        val flushed = synchronized(pendingJsLock) {
+            if (pendingJsQueue.isEmpty()) {
+                emptyList()
+            } else {
+                val list = pendingJsQueue.toList()
+                pendingJsQueue.clear()
+                list
+            }
+        }
+        for (jsCode in flushed) {
+            if (!isDestroyed) {
+                webView.evaluateJavascript(jsCode, null)
+            }
+        }
     }
 
     override fun onDestroy() {

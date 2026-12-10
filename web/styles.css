@@ -3553,3 +3553,84 @@ body.quality-low .deadeye-overlay,
 body.quality-low .seat-dizzy-stars {
   animation: none !important;
 }
+
+/* ==========================================================================
+   Character Voice Dialogue Bubbles (2.5s auto-fade, mute-safe subtitles)
+   ========================================================================== */
+.voice-line-bubble {
+  position: absolute;
+  z-index: 64;
+  transform: translate(-50%, -100%);
+  max-width: min(260px, 78vw);
+  padding: 6px 12px;
+  border-radius: 16px;
+  border: 2.5px solid var(--outline);
+  background: rgba(255, 252, 240, 0.96);
+  color: var(--ink-text);
+  box-shadow: 0 4px 0 var(--outline), 0 10px 22px rgba(18, 28, 56, 0.28);
+  pointer-events: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 900;
+  line-height: 1.3;
+  white-space: nowrap;
+  animation: voiceBubblePop 2.5s ease-out forwards;
+}
+.voice-line-bubble.kind-skill {
+  border-color: #1e2540;
+  background: linear-gradient(180deg, #fffdf2 0%, #fef3c7 100%);
+}
+.voice-line-bubble.kind-death {
+  border-color: #7f1d1d;
+  background: linear-gradient(180deg, #2b1822 0%, #1c1018 100%);
+  color: #ffe4e6;
+  box-shadow: 0 4px 0 #450a0a, 0 10px 24px rgba(0, 0, 0, 0.45);
+}
+.voice-line-bubble.kind-win {
+  border-color: #1e2540;
+  background: linear-gradient(180deg, #fef9c3 0%, #fde047 100%);
+  color: #422006;
+  font-size: 14px;
+  padding: 8px 16px;
+}
+.voice-line-role-tag {
+  font-size: 11px;
+  font-weight: 900;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(30, 37, 64, 0.12);
+  color: inherit;
+  flex-shrink: 0;
+}
+.voice-line-bubble.kind-death .voice-line-role-tag {
+  background: rgba(255, 228, 230, 0.18);
+  color: #fda4af;
+}
+.voice-line-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+@keyframes voiceBubblePop {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, -82%) scale(0.82);
+  }
+  12% {
+    opacity: 1;
+    transform: translate(-50%, -102%) scale(1.03);
+  }
+  20% {
+    opacity: 1;
+    transform: translate(-50%, -100%) scale(1);
+  }
+  82% {
+    opacity: 1;
+    transform: translate(-50%, -104%) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -118%) scale(0.96);
+  }
+}

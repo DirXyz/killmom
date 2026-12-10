@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from typing import Any, Tuple
 
-APP_VERSION = "1.5.3"
+APP_VERSION = "1.5.4"
 PROTOCOL_VERSION = 2
 GITHUB_REPO = "DirXyz/killmom"
 GITHUB_RELEASES_API = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"

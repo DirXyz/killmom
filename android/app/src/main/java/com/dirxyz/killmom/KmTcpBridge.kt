@@ -2,6 +2,7 @@ package com.dirxyz.killmom
 
 import android.util.Base64
 import kotlinx.coroutines.*
+import kotlinx.coroutines.channels.Channel
 import org.json.JSONObject
 import java.io.DataInputStream
 import java.io.DataOutputStream
@@ -39,9 +40,10 @@ class KmTcpBridge(
         val socket: Socket,
         val input: DataInputStream,
         val output: DataOutputStream,
-        val writeLock: Any = Any(),
+        val sendChannel: Channel<Pair<Byte, ByteArray>> = Channel(Channel.UNLIMITED),
         @Volatile var closed: Boolean = false,
         var job: Job? = null,
+        var writeJob: Job? = null,
         var pingJob: Job? = null
     )
 
@@ -71,14 +73,25 @@ class KmTcpBridge(
 
                 val session = TcpSession(connId, socket, input, output)
                 sessions[connId] = session
+                session.writeJob = scope.launch {
+                    try {
+                        for ((ftype, payload) in session.sendChannel) {
+                            if (session.closed) break
+                            writeFrameSync(session, ftype, payload)
+                        }
+                    } catch (e: Exception) {
+                        if (!session.closed) {
+                            emitError(connId, "发送失败：${e.message ?: "网络异常"}")
+                            close(connId)
+                        }
+                    }
+                }
                 emitOpen(connId)
 
                 session.pingJob = scope.launch {
                     while (isActive && !session.closed) {
                         delay(15000L)
-                        try {
-                            sendFrame(session, FRAME_PING, ByteArray(0))
-                        } catch (_: Exception) {
+                        if (session.sendChannel.trySend(FRAME_PING to ByteArray(0)).isFailure) {
                             break
                         }
                     }
@@ -98,7 +111,7 @@ class KmTcpBridge(
                     when (ftype) {
                         FRAME_TEXT -> emitText(connId, String(payload, Charsets.UTF_8))
                         FRAME_BINARY -> emitBinary(connId, Base64.encodeToString(payload, Base64.NO_WRAP))
-                        FRAME_PING -> sendFrame(session, FRAME_PONG, ByteArray(0))
+                        FRAME_PING -> session.sendChannel.trySend(FRAME_PONG to ByteArray(0))
                     }
                 }
             } catch (e: Exception) {
@@ -115,25 +128,23 @@ class KmTcpBridge(
 
     fun sendText(connId: String, text: String) {
         val session = sessions[connId] ?: return
-        scope.launch {
-            try {
-                sendFrame(session, FRAME_TEXT, text.toByteArray(Charsets.UTF_8))
-            } catch (e: Exception) {
-                emitError(connId, "发送失败：${e.message}")
-                close(connId)
-            }
+        if (session.closed) return
+        val bytes = text.toByteArray(Charsets.UTF_8)
+        if (session.sendChannel.trySend(FRAME_TEXT to bytes).isFailure) {
+            close(connId)
         }
     }
 
     fun sendBinaryBase64(connId: String, b64: String) {
         val session = sessions[connId] ?: return
-        scope.launch {
-            try {
-                val bytes = Base64.decode(b64, Base64.DEFAULT)
-                sendFrame(session, FRAME_BINARY, bytes)
-            } catch (_: Exception) {
+        if (session.closed) return
+        try {
+            val bytes = Base64.decode(b64, Base64.DEFAULT)
+            if (session.sendChannel.trySend(FRAME_BINARY to bytes).isFailure) {
                 close(connId)
             }
+        } catch (_: Exception) {
+            close(connId)
         }
     }
 
@@ -180,15 +191,20 @@ class KmTcpBridge(
                 if (respLen > 0) input.readFully(payload)
                 val data = JSONObject(String(payload, Charsets.UTF_8))
 
-                val hostVer = data.optString("app_version", "未知")
+                val hostVer = data.optString("app_version", "未知").trim()
+                val hostProto = data.optInt("protocol_version", -1)
                 val players = data.optInt("players", 0)
+                val maxPlayers = data.optInt("max_players", 6)
                 val specs = data.optInt("spectators", 0)
-                val verMatch = hostVer == BuildConfig.VERSION_NAME
+                val normHostVer = hostVer.trimStart('v', 'V')
+                val normLocalVer = BuildConfig.VERSION_NAME.trim().trimStart('v', 'V')
+                val verMatch = normHostVer == normLocalVer && hostProto == BuildConfig.PROTOCOL_VERSION
                 result.put("ok", true)
                 result.put("host_version", hostVer)
+                result.put("version_matched", verMatch)
                 result.put(
                     "detail",
-                    "TCP 协议直连成功！房主版本 v$hostVer（${if (verMatch) "版本一致" else "注意：与本机 v${BuildConfig.VERSION_NAME} 不一致"}），参赛 $players/6 · 旁观 $specs。"
+                    "TCP 协议直连成功！房主版本 v$normHostVer（${if (verMatch) "版本一致" else "注意：与本机 v$normLocalVer 或协议不一致"}），参赛 $players/$maxPlayers · 旁观 $specs。"
                 )
             } catch (e: Exception) {
                 result.put("ok", false)
@@ -210,24 +226,24 @@ class KmTcpBridge(
         scope.cancel()
     }
 
-    private fun sendFrame(session: TcpSession, frameType: Byte, payload: ByteArray) {
+    private fun writeFrameSync(session: TcpSession, frameType: Byte, payload: ByteArray) {
         if (session.closed) return
         val frame = ByteBuffer.allocate(5 + payload.size).order(ByteOrder.BIG_ENDIAN)
             .put(frameType)
             .putInt(payload.size)
             .put(payload)
             .array()
-        synchronized(session.writeLock) {
-            if (!session.closed) {
-                session.output.write(frame)
-                session.output.flush()
-            }
+        if (!session.closed) {
+            session.output.write(frame)
+            session.output.flush()
         }
     }
 
     private fun closeSessionQuietly(session: TcpSession) {
         session.closed = true
+        session.sendChannel.close()
         session.pingJob?.cancel()
+        session.writeJob?.cancel()
         session.job?.cancel()
         try {
             session.socket.close()
