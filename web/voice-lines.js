@@ -1,38 +1,144 @@
-// Finalized voice lines and event-to-voice mappings for all 25 roles (offline static assets)
+// Offline character voice line text map for all 25 roles (Three-Kingdoms dramatic style)
+// Synced with tools/generate_voices.py and static OGG assets under /static/assets/voice/{role}_{kind}.ogg
 
 export const ROLE_VOICE_LINES = {
-  mom: { skill: "别怕，妈还在！", death: "晚安……孩子们……", win: "都平安无事了。" },
-  guard: { skill: "我的血，分你！", death: "替你挡下了……", win: "防线，寸步不让。" },
-  loyalist: { skill: "一起陪葬吧！", death: "忠魂不灭……", win: "此身无悔！" },
-  cowboy: { skill: "午时已到——砰！", death: "枪……慢了一步……", win: "悬赏，我收下了。" },
-  knight: { skill: "堂堂正正一战！", death: "荣耀……永不倒……", win: "胜利属于骑士道！" },
-  doctor: { skill: "给我醒过来！", death: "救人者……难自救……", win: "全员平安，收工。" },
-  detective: { skill: "真相只有一个！", death: "线索……就差一步……", win: "案子，结了。" },
-  alchemist: { skill: "废牌，点石成金！", death: "配方……算错了……", win: "完美的等价交换。" },
-  bishop: { skill: "圣光，赐福于你！", death: "愿主……宽恕你们……", win: "圣光终将照耀。" },
-  emperor: { skill: "朕，御驾亲征！", death: "护驾……何在……", win: "天下，尽归朕手！" },
-  killer: { skill: "斩草，除根！", death: "下次……换我先手……", win: "清理完毕。" },
-  assassin: { skill: "看穿了——受死！", death: "失手了……", win: "一击致命，干净利落。" },
-  lord: { skill: "领域之内，禁声！", death: "领域……碎了……", win: "统统跪下。" },
-  undead: { skill: "死亡，只是开始！", death: "终究……归于尘土……", win: "亡者，永生不灭！" },
-  reaper: { skill: "残血？收割！", death: "镰刀……卷刃了……", win: "灵魂，全部收齐。" },
-  cactus: { skill: "扎手吗？活该！", death: "刺……断光了……", win: "碰我的人，都倒了。" },
-  madman: { skill: "扣血摸牌，哈哈！", death: "哈哈……真痛快……", win: "疯到最后才是赢家！" },
-  vampire: { skill: "猩红，献给我！", death: "天……亮了……", win: "美味的盛宴。" },
-  ghost: { skill: "遁入虚空，拜拜～", death: "魂飞……魄散……", win: "抓不到我吧？" },
-  succubus: { skill: "乖，过来帮我～", death: "讨厌……真狠心……", win: "你现在归我了哦。" },
-  thief: { skill: "牌不错，我拿了！", death: "栽了……全还你……", win: "满载而归，谢啦！" },
-  demon: { skill: "猜拳，定生死！", death: "居然……输给运气……", win: "赌命，我从没输过！" },
-  bounty: { skill: "雇主？现在都是猎物！", death: "猎人……反成猎物……", win: "生意兴隆，诸位。" },
-  trickster: { skill: "你猜，我是谁？", death: "演砸了……", win: "骗过全场，完美谢幕！" },
-  echo: { skill: "你的绝活，借我！", death: "声音……散了……", win: "听见我的回声了吗？" },
+  // Mom Faction (10)
+  mom: {
+    skill: "别怕，有妈在，谁也伤不了你们！",
+    death: "孩子们……往后的路……要照顾好自己……",
+    win: "风波散尽，大家都平安无事了。",
+  },
+  guard: {
+    skill: "此身虽残，亦当以命相护！",
+    death: "防线……我守到最后了……",
+    win: "固若金汤，何惧宵小来犯！",
+  },
+  loyalist: {
+    skill: "宁为玉碎，与尔等共赴黄泉！",
+    death: "忠魂不灭，来世再护吾主……",
+    win: "肝胆照日月，此身死而无悔！",
+  },
+  cowboy: {
+    skill: "午时已到，阁下可敢接我这一枪？",
+    death: "呵……终究是慢了半拍……",
+    win: "一枪定乾坤，这笔悬赏我收下了。",
+  },
+  knight: {
+    skill: "既披重甲，便当堂堂正正一战！",
+    death: "剑虽折……骑士之魂永不倒……",
+    win: "长枪所指，荣耀尽归正道！",
+  },
+  doctor: {
+    skill: "阎王要你三更死，我偏留你到五更！",
+    death: "医者……终究不能自医啊……",
+    win: "枯木逢春，诸位皆已无恙。",
+  },
+  detective: {
+    skill: "破绽百出，你的伪装到此为止！",
+    death: "只差最后一步……实在不甘……",
+    win: "迷雾尽散，真相早已水落石出。",
+  },
+  alchemist: {
+    skill: "化腐朽为神奇，看我点石成金！",
+    death: "配方……怎么会算错呢……",
+    win: "妙哉！这才是完美的等价交换！",
+  },
+  bishop: {
+    skill: "圣光所至，愿佑此身百邪不侵！",
+    death: "世间苦厄……愿圣光宽恕众生……",
+    win: "光明终破长夜，善念必有回响。",
+  },
+  emperor: {
+    skill: "普天之下，皆为王土，朕御驾亲征！",
+    death: "霸业未成……护驾……何在……",
+    win: "四海升平，天下尽归朕手！",
+  },
+  // Killer Faction (11)
+  killer: {
+    skill: "斩草不除根，春风吹又生！",
+    death: "技不如人……下次换我先手……",
+    win: "猎物已清，干净利落。",
+  },
+  assassin: {
+    skill: "你的底牌，我早已看穿——受死吧！",
+    death: "竟然……失手了……",
+    win: "一击封喉，不留半分痕迹。",
+  },
+  lord: {
+    skill: "吾之领域，尔等皆当俯首禁声！",
+    death: "不可能……我的领域怎会崩塌……",
+    win: "凡夫俗子，统统跪下臣服吧！",
+  },
+  undead: {
+    skill: "区区生死，岂能困住不灭之魂！",
+    death: "终究……还是归于尘土了吗……",
+    win: "生者皆朽，唯有亡魂永存！",
+  },
+  reaper: {
+    skill: "残灯将熄，你的性命我收下了！",
+    death: "死神的镰刀……竟也会卷刃……",
+    win: "生息断绝，灵魂尽数入册。",
+  },
+  cactus: {
+    skill: "哼，敢碰我？那就尝尝扎手的滋味！",
+    death: "可恶……刺都断光了……",
+    win: "招惹我的人，可都没什么好下场！",
+  },
+  madman: {
+    skill: "以血换牌，痛快！哈哈哈，再来！",
+    death: "哈哈哈哈……死得……真痛快……",
+    win: "世人笑我太疯癫，笑到最后才是赢家！",
+  },
+  vampire: {
+    skill: "鲜红的琼浆，乖乖献给我吧。",
+    death: "天亮了……好刺眼的阳光……",
+    win: "永夜降临，盛宴才刚刚开始。",
+  },
+  ghost: {
+    skill: "来无影，去无踪，你抓不住我哟……",
+    death: "这一缕残魂……终究散了……",
+    win: "生人退散，黑夜归我所有。",
+  },
+  succubus: {
+    skill: "何必苦苦挣扎？乖乖归顺奴家吧~",
+    death: "好狠的心……真不懂怜香惜玉……",
+    win: "嘻嘻，谁能逃出奴家的掌心呢？",
+  },
+  thief: {
+    skill: "手里的好牌，我就笑纳啦！",
+    death: "失策……今天栽了跟头……",
+    win: "满载而归，多谢诸位慷慨相赠！",
+  },
+  // Independent Factions (4)
+  demon: {
+    skill: "生死由命，敢不敢与我赌这一局！",
+    death: "哼，这一局……算你走运……",
+    win: "神挡杀神，这天下唯我独尊！",
+  },
+  bounty: {
+    skill: "契约已破，从现在起，我只为自己而战！",
+    death: "这笔买卖……亏大发了……",
+    win: "独活到最后，所有赏金尽归我手！",
+  },
+  trickster: {
+    skill: "真真假假，你猜哪个才是真正的我？",
+    death: "戏演砸了……哈哈，甘拜下风……",
+    win: "兵不厌诈，诸位都被我耍得团团转呢！",
+  },
+  echo: {
+    skill: "你的招式，现在归我了。",
+    death: "回声散尽……一切归于沉寂……",
+    win: "千面百相，皆为我用！",
+  },
 };
 
+// Public skill event type -> roleId mapping for voice playback.
+// NOTE: Echo's secret copied skill event is intentionally omitted so copied roles never leak.
 export const SKILL_EVENT_VOICE_ROLE = {
-  mom_passive_revive: "mom",
+  skill_mom: "mom",
   skill_guard: "guard",
   skill_loyalist: "loyalist",
-  skill_cowboy_lock: "cowboy",
+  skill_cowboy: "cowboy",
   skill_cowboy_fire: "cowboy",
   skill_knight: "knight",
   skill_doctor: "doctor",
@@ -41,10 +147,9 @@ export const SKILL_EVENT_VOICE_ROLE = {
   skill_bishop: "bishop",
   skill_emperor: "emperor",
   skill_killer: "killer",
-  skill_assassin_hit: "assassin",
-  skill_assassin_miss: "assassin",
+  skill_assassin: "assassin",
   skill_lord: "lord",
-  undead_immortal: "undead",
+  skill_undead: "undead",
   skill_reaper: "reaper",
   skill_cactus: "cactus",
   skill_madman: "madman",
@@ -53,6 +158,7 @@ export const SKILL_EVENT_VOICE_ROLE = {
   skill_succubus: "succubus",
   skill_thief: "thief",
   skill_demon: "demon",
-  bounty_rogue: "bounty",
+  skill_bounty: "bounty",
+  skill_trickster: "trickster",
   skill_echo: "echo",
 };

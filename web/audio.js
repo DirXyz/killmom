@@ -104,6 +104,11 @@ export class SoundEngine {
     this.voiceGain = null;
     this._activeVoiceSource = null;
     this._activeVoiceClipGain = null;
+    this._activeVoiceKey = null;
+    this._voiceQueue = [];
+    this._voiceMaxQueue = 3;
+    this._voiceDraining = false;
+    this._voiceGapTimer = null;
     this._voicePlaySeq = 0;
     this._loading = false;
     this._unlocked = false;
@@ -157,6 +162,9 @@ export class SoundEngine {
     this.sfxVolume = Math.max(0, Math.min(1, Number(cfg.sfx_volume ?? 85) / 100));
     this.voiceVolume = Math.max(0, Math.min(1, Number(cfg.voice_volume ?? 100) / 100));
     this._syncVoiceGainNow();
+    if (this.muted || !this.voiceEnabled) {
+      this.clearVoiceQueue(true);
+    }
     this._syncBgmState();
   }
 
@@ -380,8 +388,14 @@ export class SoundEngine {
     const prevGain = this._activeVoiceClipGain;
     this._activeVoiceSource = null;
     this._activeVoiceClipGain = null;
+    this._activeVoiceKey = null;
+    if (this._voiceGapTimer) {
+      clearTimeout(this._voiceGapTimer);
+      this._voiceGapTimer = null;
+    }
     if (!prevSrc) return;
     try {
+      prevSrc.onended = null;
       const ctx = this.ctx;
       if (ctx && prevGain && fadeSec > 0) {
         const now = ctx.currentTime;
@@ -393,6 +407,15 @@ export class SoundEngine {
         prevSrc.stop();
       }
     } catch (_) {}
+  }
+
+  clearVoiceQueue(stopActive = true) {
+    this._voiceQueue = [];
+    this._voicePlaySeq += 1;
+    this._voiceDraining = false;
+    if (stopActive) {
+      this._stopActiveVoice(0.045);
+    }
   }
 
   async _loadRoleVoiceBuffer(key, url) {
@@ -442,52 +465,128 @@ export class SoundEngine {
     const ctx = this._ensureCtx();
     if (!ctx) return false;
 
-    const seq = ++this._voicePlaySeq;
     const key = `${roleId}_${kind}`;
     const url = `/static/assets/voice/${roleId}_${kind}.ogg`;
 
-    // Fade out any ongoing voice immediately so rapid triggers never stack
-    this._stopActiveVoice(0.045);
+    // Preload immediately so queued items play with zero fetch gap
+    const loadPromise = this._loadRoleVoiceBuffer(key, url);
 
-    const buf = await this._loadRoleVoiceBuffer(key, url);
-    if (!buf || seq !== this._voicePlaySeq || this._suspended || this._effectiveVoiceGain() <= 0.001) {
-      return false;
-    }
-
-    try {
-      if (ctx.state === "suspended") {
-        ctx.resume().catch(() => {});
-      }
-      if (!this.voiceGain) {
-        this.voiceGain = ctx.createGain();
-        this.voiceGain.gain.value = this._effectiveVoiceGain();
-        this.voiceGain.connect(ctx.destination);
-      } else {
-        this._syncVoiceGainNow();
-      }
-
-      const src = ctx.createBufferSource();
-      src.buffer = buf;
-      const clipGain = ctx.createGain();
-      const now = ctx.currentTime;
-      clipGain.gain.setValueAtTime(0.001, now);
-      clipGain.gain.linearRampToValueAtTime(1.0, now + 0.01);
-      src.connect(clipGain);
-      clipGain.connect(this.voiceGain);
-
-      this._activeVoiceSource = src;
-      this._activeVoiceClipGain = clipGain;
-      src.onended = () => {
-        if (this._activeVoiceSource === src) {
-          this._activeVoiceSource = null;
-          this._activeVoiceClipGain = null;
-        }
-      };
-      src.start(now);
+    // Avoid duplicate back-to-back enqueue of the exact same clip
+    const lastQueued = this._voiceQueue.length > 0 ? this._voiceQueue[this._voiceQueue.length - 1] : null;
+    if (lastQueued && lastQueued.key === key) {
       return true;
-    } catch (_) {
-      return false;
     }
+    if (!lastQueued && this._activeVoiceSource && this._activeVoiceKey === key) {
+      return true;
+    }
+
+    const item = { key, kind, loadPromise };
+    if (kind === "win") {
+      // Let any currently playing clip finish naturally, drop stale queued skills, and play win next
+      this._voiceQueue = this._voiceQueue.filter((q) => q.kind === "death").slice(-1);
+      this._voiceQueue.push(item);
+    } else {
+      if (this._voiceQueue.length >= this._voiceMaxQueue) {
+        const dropIdx = this._voiceQueue.findIndex((q) => q.kind === "skill");
+        if (dropIdx >= 0) {
+          this._voiceQueue.splice(dropIdx, 1);
+        } else {
+          this._voiceQueue.shift();
+        }
+      }
+      this._voiceQueue.push(item);
+    }
+
+    if (!this._voiceDraining) {
+      this._drainVoiceQueue();
+    }
+    return true;
+  }
+
+  async _drainVoiceQueue() {
+    if (this._voiceDraining) return;
+    this._voiceDraining = true;
+    const seq = this._voicePlaySeq;
+    try {
+      while (this._voiceQueue.length > 0) {
+        if (seq !== this._voicePlaySeq || this._suspended || this._effectiveVoiceGain() <= 0.001) {
+          break;
+        }
+        const item = this._voiceQueue.shift();
+        const buf = await item.loadPromise;
+        if (!buf || seq !== this._voicePlaySeq || this._suspended || this._effectiveVoiceGain() <= 0.001) {
+          continue;
+        }
+        const ctx = this._ensureCtx();
+        if (!ctx) break;
+        await this._playVoiceBufferOnce(ctx, item.key, buf, seq);
+        if (this._voiceQueue.length > 0 && seq === this._voicePlaySeq && !this._suspended) {
+          await new Promise((resolve) => {
+            this._voiceGapTimer = setTimeout(() => {
+              this._voiceGapTimer = null;
+              resolve();
+            }, 90);
+          });
+        }
+      }
+    } finally {
+      if (seq === this._voicePlaySeq) {
+        this._voiceDraining = false;
+      }
+    }
+  }
+
+  _playVoiceBufferOnce(ctx, key, buf, seq) {
+    return new Promise((resolve) => {
+      if (seq !== this._voicePlaySeq || this._suspended || this._effectiveVoiceGain() <= 0.001) {
+        resolve(false);
+        return;
+      }
+      try {
+        if (ctx.state === "suspended") {
+          ctx.resume().catch(() => {});
+        }
+        if (!this.voiceGain) {
+          this.voiceGain = ctx.createGain();
+          this.voiceGain.gain.value = this._effectiveVoiceGain();
+          this.voiceGain.connect(ctx.destination);
+        } else {
+          this._syncVoiceGainNow();
+        }
+
+        const src = ctx.createBufferSource();
+        src.buffer = buf;
+        const clipGain = ctx.createGain();
+        const now = ctx.currentTime;
+        clipGain.gain.setValueAtTime(0.001, now);
+        clipGain.gain.linearRampToValueAtTime(1.0, now + 0.012);
+        src.connect(clipGain);
+        clipGain.connect(this.voiceGain);
+
+        this._activeVoiceSource = src;
+        this._activeVoiceClipGain = clipGain;
+        this._activeVoiceKey = key;
+
+        let settled = false;
+        const finish = () => {
+          if (settled) return;
+          settled = true;
+          if (this._activeVoiceSource === src) {
+            this._activeVoiceSource = null;
+            this._activeVoiceClipGain = null;
+            this._activeVoiceKey = null;
+          }
+          resolve(true);
+        };
+        src.onended = finish;
+        // Fallback safety timeout in case onended never fires on suspended audio context
+        const guardMs = Math.max(400, Math.ceil((buf.duration || 3.0) * 1000) + 350);
+        setTimeout(finish, guardMs);
+        src.start(now);
+      } catch (_) {
+        resolve(false);
+      }
+    });
   }
 
   async _preloadAll() {
