@@ -20,6 +20,7 @@ from urllib.parse import urlparse
 
 from aiohttp import WSMsgType, web
 
+from game.offline import OfflineGame
 from platform_env import (
     get_logs_dir,
     get_user_data_dir,
@@ -96,6 +97,7 @@ class DesktopControlApp:
         self.web_dir = web_dir
         self.auto_exit = auto_exit
         self.hosted_room: Optional[RoomServer] = None
+        self.offline = OfflineGame()
         self.updater = UpdateManager()
         self.api_token: str = secrets.token_urlsafe(24)
         self.local_clients: set[web.WebSocketResponse] = set()
@@ -109,6 +111,7 @@ class DesktopControlApp:
         app.router.add_get("/", self._handle_index)
         app.router.add_static("/static", self.web_dir, show_index=False)
         app.router.add_get("/api/app/info", self._handle_app_info)
+        app.router.add_post("/api/offline", self._handle_offline)
         app.router.add_get("/api/settings/config", self._handle_get_config)
         app.router.add_post("/api/settings/config", self._handle_save_config)
         app.router.add_post("/api/settings/mirror", self._handle_save_mirror)
@@ -189,6 +192,7 @@ class DesktopControlApp:
                 "app_version": APP_VERSION,
                 "protocol_version": PROTOCOL_VERSION,
                 "platform": "pc",
+                "offline": True,
                 "frozen": is_frozen(),
                 "repo": GITHUB_REPO,
                 "mirror_prefix": cfg.get("github_mirror_prefix", ""),
@@ -196,6 +200,11 @@ class DesktopControlApp:
                 "data_dir": str(get_user_data_dir()),
             }
         )
+
+    async def _handle_offline(self, request: web.Request) -> web.Response:
+        # Share the mobile rules and bot driver without opening a LAN room.
+        payload = await request.text()
+        return web.Response(text=self.offline.request(payload), content_type="application/json")
 
     async def _handle_get_config(self, _request: web.Request) -> web.Response:
         return web.json_response({"ok": True, "config": load_user_config()})

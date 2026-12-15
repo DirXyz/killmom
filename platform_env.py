@@ -22,6 +22,7 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     "bgm_enabled": True,
     "sfx_enabled": True,
     "voice_enabled": True,
+    "voice_subtitles": True,
     "pc_sensitivity": 100,
     "key_ptt": "v",
     "key_confirm": "Enter",
@@ -128,7 +129,7 @@ def _sanitize_config(cfg: Dict[str, Any]) -> Dict[str, Any]:
             out[pct_key] = max(lo, min(hi, int(out.get(pct_key, default_v))))
         except (TypeError, ValueError):
             out[pct_key] = default_v
-    for bool_key in ("muted", "bgm_enabled", "sfx_enabled", "voice_enabled", "haptic_enabled"):
+    for bool_key in ("muted", "bgm_enabled", "sfx_enabled", "voice_enabled", "voice_subtitles", "haptic_enabled"):
         out[bool_key] = bool(out.get(bool_key, DEFAULT_CONFIG[bool_key]))
     if out.get("joystick_mode") not in ("auto", "fixed", "floating", "off"):
         out["joystick_mode"] = "auto"

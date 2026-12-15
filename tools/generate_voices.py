@@ -1,18 +1,17 @@
-"""Offline batch voice generator for all 25 KillMom characters (75 OGG clips).
+"""Offline batch voice generator for all 25 KillMom characters.
 
 Two-stage local Qwen3-TTS pipeline (zero cloud/runtime model calls):
   Stage 1 (Voice Anchor): Generate 1 expressive character anchor WAV per role
-      using local Qwen3-TTS VoiceDesign (voice-q8.gguf) with Three-Kingdoms-style
+      using local Qwen3-TTS VoiceDesign (voice-q8.gguf) with distinct
       voice acting direction.
   Stage 2 (Consistent Clone): Synthesize skill / death / win lines using local
       Qwen3-TTS Base (base.gguf) in ICL clone mode (--voice-ref + --reference-text)
-      so all 3 lines of each character share 100% consistent timbre and natural
-      theatrical prosody.
-  Post-process: Clean studio voice chain (highpass 70Hz, gentle -48dB trim,
-      two-pass linear loudnorm to -16 LUFS, zero cheap echo/bitcrush/pitch-shift
-      artifacts, 44.1kHz mono 64kbps OGG Vorbis).
+      to retain each role’s timbre across scenes and alternate takes.
+  Post-process: trim room tone, shape character presence and space, then
+      two-pass loudness matching to -17 LUFS. 44.1kHz mono OGG Vorbis.
 
 Usage:
+    python tools/generate_voices.py --sync-lines
     python tools/generate_voices.py --force --workers 3 --threads 8
     python tools/generate_voices.py --roles mom,cowboy,reaper --force --force-anchors
 """
@@ -41,8 +40,8 @@ OUTPUT_DIR = REPO_ROOT / "web" / "assets" / "voice"
 
 DEFAULT_AUDIOCPP_BUNDLE = Path(r"D:\fei\qq-agent\runtime\audio-q8")
 
-# All 25 roles: Three-Kingdoms dramatic lines + VoiceDesign anchor script & direction
-# Keep `lines` strictly synced with web/voice-lines.js!
+# All 25 roles: in-game dialogue + VoiceDesign anchor script & direction
+# Run with --sync-lines after editing dialogue to regenerate the client subtitles.
 ROLE_SPECS: Dict[str, Dict[str, Any]] = {
     # --- Mom Faction (10) ---
     "mom": {
@@ -50,9 +49,9 @@ ROLE_SPECS: Dict[str, Dict[str, Any]] = {
         "anchor_text": "外面风大雨大，别怕，有妈在这里守着，谁也别想伤你们分毫。",
         "anchor_instruct": "温婉坚毅的古风熟女配音演员，38岁，普通话标准，声音温暖柔和却暗含力量，情绪真挚自然，如三国杀步练师般端庄慈爱，绝不播音腔。",
         "lines": {
-            "skill": "别怕，有妈在，谁也伤不了你们！",
-            "death": "孩子们……往后的路……要照顾好自己……",
-            "win": "风波散尽，大家都平安无事了。",
+            "skill": "别哭，妈这不起来了吗？",
+            "death": "锅里有饭，记得吃啊……",
+            "win": "来，都把碗拿过来。开饭了！",
         },
         "seeds": [101, 201, 301],
     },
@@ -61,20 +60,22 @@ ROLE_SPECS: Dict[str, Dict[str, Any]] = {
         "anchor_text": "只要我还站在这里，这座防线就休想被任何人踏破一步！",
         "anchor_instruct": "沉稳忠厚的壮汉男配音演员，36岁，低沉浑厚，胸腔共鸣扎实有力，字字铿锵，如三国杀典韦、周泰般铁骨铮铮，充满守护的气魄。",
         "lines": {
-            "skill": "此身虽残，亦当以命相护！",
-            "death": "防线……我守到最后了……",
-            "win": "固若金汤，何惧宵小来犯！",
+            "skill": "拿去，我还站得住！",
+            "death": "换个人吧……我得坐会儿。",
+            "win": "门闩上了，踏实睡吧。",
+            "alt": "别推辞，咱俩分着用。",
         },
         "seeds": [102, 202, 302],
     },
     "loyalist": {
+        "seed_offsets": {"death": 97},
         "name": "忠臣",
         "anchor_text": "宁可战死沙场，绝不苟且偷生！今日便以我一腔热血，护我阵营周全！",
         "anchor_instruct": "刚烈激昂的青年男配音演员，27岁，声线铿锵热血，悲壮决绝，如三国杀北地王刘谌般满腔赤诚与爆发力，情绪饱满不破音。",
         "lines": {
-            "skill": "宁为玉碎，与尔等共赴黄泉！",
-            "death": "忠魂不灭，来世再护吾主……",
-            "win": "肝胆照日月，此身死而无悔！",
+            "skill": "诸位退后！我来断后！",
+            "death": "别回头……快走！",
+            "win": "那一声托付，我没忘。",
         },
         "seeds": [103, 203, 303],
     },
@@ -83,9 +84,10 @@ ROLE_SPECS: Dict[str, Dict[str, Any]] = {
         "anchor_text": "哼，这乱世里靠的可不是嘴皮子。谁的枪快，谁就能活到天亮。",
         "anchor_instruct": "磁性沙哑的成年男性配音演员，35岁，声线低沉有质感，带一丝慵懒痞气与老练自信，自然口语化演出，绝不播音腔。",
         "lines": {
-            "skill": "午时已到，阁下可敢接我这一枪？",
-            "death": "呵……终究是慢了半拍……",
-            "win": "一枪定乾坤，这笔悬赏我收下了。",
+            "skill": "别眨眼，等钟响。",
+            "death": "嘿……这回，钟快了。",
+            "win": "账记我头上，今儿我请。",
+            "alt": "听见了吗？正午了。",
         },
         "seeds": [77, 204, 304],
     },
@@ -94,9 +96,9 @@ ROLE_SPECS: Dict[str, Dict[str, Any]] = {
         "anchor_text": "吾乃正道骑士！既已披甲执枪，便当与敌阵堂堂正正一决高下！",
         "anchor_instruct": "清亮正气的英武青年男配音演员，25岁，声线挺拔洪亮，凛然骄傲，如三国杀赵云、马超般意气风发、充满荣誉感。",
         "lines": {
-            "skill": "既披重甲，便当堂堂正正一战！",
-            "death": "剑虽折……骑士之魂永不倒……",
-            "win": "长枪所指，荣耀尽归正道！",
+            "skill": "报上名来！我与你决斗。",
+            "death": "扶我一把……我要站着。",
+            "win": "胜负已分，容我致礼。",
         },
         "seeds": [105, 205, 305],
     },
@@ -105,9 +107,9 @@ ROLE_SPECS: Dict[str, Dict[str, Any]] = {
         "anchor_text": "别乱动，这口气我还能给你吊回来。悬壶济世，岂能见死不救？",
         "anchor_instruct": "知性沉静的成年女配音演员，31岁，咬字清晰柔和，从容专业中透着悲天悯人的仁心与果断，自然演戏感。",
         "lines": {
-            "skill": "阎王要你三更死，我偏留你到五更！",
-            "death": "医者……终究不能自医啊……",
-            "win": "枯木逢春，诸位皆已无恙。",
+            "skill": "看着我，慢慢吸气。对。",
+            "death": "我的脉……你来数吧。",
+            "win": "今夜，终于能睡个整觉了。",
         },
         "seeds": [106, 206, 306],
     },
@@ -116,20 +118,22 @@ ROLE_SPECS: Dict[str, Dict[str, Any]] = {
         "anchor_text": "细微之处最见人心，你以为天衣无缝的谎言，早就被我一眼看穿了。",
         "anchor_instruct": "敏锐儒雅的青年男谋士配音演员，28岁，清朗利落，语速紧凑笃定，如三国杀郭嘉、诸葛亮般运筹帷幄、自信从容。",
         "lines": {
-            "skill": "破绽百出，你的伪装到此为止！",
-            "death": "只差最后一步……实在不甘……",
-            "win": "迷雾尽散，真相早已水落石出。",
+            "skill": "我没说丢了什么，你怎么知道？",
+            "death": "笔记最后一页……别撕。",
+            "win": "从第一句起，你就说漏了嘴。",
         },
         "seeds": [107, 207, 307],
     },
     "alchemist": {
+        "seed_offsets": {"alt": 97},
         "name": "炼金术师",
         "anchor_text": "嘿嘿，别小看这些不起眼的材料，只要火候到了，立刻就能变废为宝！",
         "anchor_instruct": "机灵跳脱的少年青年男配音演员，21岁，语调生动轻快，带着发明家的兴奋与狡黠奇思，极具表现力。",
         "lines": {
-            "skill": "化腐朽为神奇，看我点石成金！",
-            "death": "配方……怎么会算错呢……",
-            "win": "妙哉！这才是完美的等价交换！",
+            "skill": "别捂眼睛，这次有把握！",
+            "death": "原来……得先放水。",
+            "win": "快记下来！刚才放了什么？",
+            "alt": "废牌？那可是宝贝！",
         },
         "seeds": [108, 208, 308],
     },
@@ -138,9 +142,9 @@ ROLE_SPECS: Dict[str, Dict[str, Any]] = {
         "anchor_text": "尘世纷扰，人心多苦。愿圣光常伴尔等左右，赐予安宁与庇佑。",
         "anchor_instruct": "庄严慈悲的长者男配音演员，55岁，声线苍老醇厚、温润悠长，如三国杀水镜先生般自带神圣厚重感，语速从容。",
         "lines": {
-            "skill": "圣光所至，愿佑此身百邪不侵！",
-            "death": "世间苦厄……愿圣光宽恕众生……",
-            "win": "光明终破长夜，善念必有回响。",
+            "skill": "路还长，带上这盏灯。",
+            "death": "灯留给……后来的人。",
+            "win": "你听，晨钟响了。",
         },
         "seeds": [109, 209, 309],
     },
@@ -149,9 +153,9 @@ ROLE_SPECS: Dict[str, Dict[str, Any]] = {
         "anchor_text": "天下大势，合久必分。既敢犯朕威严，便让尔等见识何为君临天下！",
         "anchor_instruct": "威严霸气的帝王男配音演员，45岁，声线浑厚宏亮，不怒自威，如三国杀曹操、孙权般充满枭雄霸气与掌控感。",
         "lines": {
-            "skill": "普天之下，皆为王土，朕御驾亲征！",
-            "death": "霸业未成……护驾……何在……",
-            "win": "四海升平，天下尽归朕手！",
+            "skill": "撤下仪仗，朕亲自去！",
+            "death": "朕的名字……也会写错吗？",
+            "win": "今日免朝，诸卿回家吧。",
         },
         "seeds": [110, 210, 310],
     },
@@ -161,20 +165,23 @@ ROLE_SPECS: Dict[str, Dict[str, Any]] = {
         "anchor_text": "对敌人仁慈，就是对自己残忍。既然接了这单买卖，就绝不留活口。",
         "anchor_instruct": "冷血低沉的成年男配音演员，32岁，声音冰冷克制，暗藏锋芒与杀意，咬字干脆狠绝，如三国杀冷酷猛将。",
         "lines": {
-            "skill": "斩草不除根，春风吹又生！",
-            "death": "技不如人……下次换我先手……",
-            "win": "猎物已清，干净利落。",
+            "skill": "欠我的，先收一笔。",
+            "death": "谁……替你付的钱？",
+            "win": "账清了，收工。",
+            "alt": "这笔账，记你名下。",
         },
         "seeds": [111, 211, 311],
     },
     "assassin": {
+        "seed_offsets": {"alt": 97},
         "name": "刺客",
         "anchor_text": "暗影之中，胜负只在瞬息之间。你听见风声了吗？那就是你的死期。",
         "anchor_instruct": "清冷凌厉的御姐女配音演员，26岁，声线冷艳锋利，略带轻蔑气声，语速干脆果断，充满致命压迫感。",
         "lines": {
-            "skill": "你的底牌，我早已看穿——受死吧！",
-            "death": "竟然……失手了……",
-            "win": "一击封喉，不留半分痕迹。",
+            "skill": "叫你真名，果然回头了。",
+            "death": "原来……还有一个人。",
+            "win": "风停了。没人见过我。",
+            "alt": "认错人了。别笑。",
         },
         "seeds": [112, 212, 312],
     },
@@ -183,9 +190,9 @@ ROLE_SPECS: Dict[str, Dict[str, Any]] = {
         "anchor_text": "区区蝼蚁，也敢在我面前放肆？在这片领域之内，我的话便是天命！",
         "anchor_instruct": "傲慢低沉的贵族男配音演员，38岁，磁性厚重，语调居高临下，如三国杀司马懿、袁绍般狂妄霸道、压迫感十足。",
         "lines": {
-            "skill": "吾之领域，尔等皆当俯首禁声！",
-            "death": "不可能……我的领域怎会崩塌……",
-            "win": "凡夫俗子，统统跪下臣服吧！",
+            "skill": "在我的领地，轮不到你开口。",
+            "death": "谁准你们……散了的？",
+            "win": "很好，终于安静了。",
         },
         "seeds": [113, 213, 313],
     },
@@ -194,9 +201,9 @@ ROLE_SPECS: Dict[str, Dict[str, Any]] = {
         "anchor_text": "死亡不过是漫长黑夜的起点，只要执念未消，我便会一次次从灰烬中归来。",
         "anchor_instruct": "低沉沙哑、略显阴森沧桑的男配音演员，42岁，嗓音干哑带怨念与宿命感，语速偏慢沉稳，自然演戏而非机械变声。",
         "lines": {
-            "skill": "区区生死，岂能困住不灭之魂！",
-            "death": "终究……还是归于尘土了吗……",
-            "win": "生者皆朽，唯有亡魂永存！",
+            "skill": "土还没填平，我又回来了。",
+            "death": "这回……埋深些吧。",
+            "win": "等了这么久，总算有人作伴。",
         },
         "seeds": [114, 214, 314],
     },
@@ -205,9 +212,10 @@ ROLE_SPECS: Dict[str, Dict[str, Any]] = {
         "anchor_text": "生死簿上早已写好你的名字。时候到了，不必挣扎，随我走吧。",
         "anchor_instruct": "极低沉冰冷的男低音配音演员，40岁，声线厚重肃杀、毫无情绪波动，极具死亡宣判的庄严与寒意。",
         "lines": {
-            "skill": "残灯将熄，你的性命我收下了！",
-            "death": "死神的镰刀……竟也会卷刃……",
-            "win": "生息断绝，灵魂尽数入册。",
+            "skill": "时辰到了。来，点个卯。",
+            "death": "下一位……是我？",
+            "win": "名册合上，今日事毕。",
+            "alt": "奇怪，你的名字还在。",
         },
         "seeds": [115, 215, 315],
     },
@@ -216,9 +224,10 @@ ROLE_SPECS: Dict[str, Dict[str, Any]] = {
         "anchor_text": "哼，离我远点！谁要是敢动我一根手指头，我就让他知道什么叫自讨苦吃！",
         "anchor_instruct": "清脆傲娇的少女配音演员，19岁，声线娇俏带刺，有点小毒舌和得意，灵动鲜活，如三国杀傲娇女将。",
         "lines": {
-            "skill": "哼，敢碰我？那就尝尝扎手的滋味！",
-            "death": "可恶……刺都断光了……",
-            "win": "招惹我的人，可都没什么好下场！",
+            "skill": "说了别碰，扎着了吧？",
+            "death": "最后一根刺……也软了。",
+            "win": "都说我扎手，怎么还送花呀？",
+            "alt": "疼吗？我也疼啊！",
         },
         "seeds": [116, 216, 316],
     },
@@ -227,9 +236,10 @@ ROLE_SPECS: Dict[str, Dict[str, Any]] = {
         "anchor_text": "哈哈哈，规矩是给胆小鬼定的！不拼命、不赌血，这牌局还有什么意思？",
         "anchor_instruct": "狂放不羁、带点疯批笑意的青年男配音演员，25岁，语调张扬戏谑，如三国杀许攸、疯批谋士般狂妄有趣，声音饱满不刺耳破音。",
         "lines": {
-            "skill": "以血换牌，痛快！哈哈哈，再来！",
-            "death": "哈哈哈哈……死得……真痛快……",
-            "win": "世人笑我太疯癫，笑到最后才是赢家！",
+            "skill": "一滴血，换两张！值！",
+            "death": "等等……我还没看牌呢。",
+            "win": "哈哈，我就说这把能翻吧！",
+            "alt": "再发两张！我付得起！",
         },
         "seeds": [117, 217, 317],
     },
@@ -238,9 +248,9 @@ ROLE_SPECS: Dict[str, Dict[str, Any]] = {
         "anchor_text": "夜色如此迷人，你的脉搏跳得真快啊……别害怕，只是一点微不足道的代价。",
         "anchor_instruct": "优雅慵懒、华丽磁性的青年男贵族配音演员，29岁，声线如丝绒般低缓魅惑，带一丝危险的贵族笑意。",
         "lines": {
-            "skill": "鲜红的琼浆，乖乖献给我吧。",
-            "death": "天亮了……好刺眼的阳光……",
-            "win": "永夜降临，盛宴才刚刚开始。",
+            "skill": "别急，这一杯得慢慢品。",
+            "death": "把窗帘……拉上。",
+            "win": "敬长夜，也敬诸位。",
         },
         "seeds": [118, 218, 318],
     },
@@ -249,9 +259,9 @@ ROLE_SPECS: Dict[str, Dict[str, Any]] = {
         "anchor_text": "嘘……你听见背后的脚步声了吗？别回头，我就在你眼前呀……",
         "anchor_instruct": "空灵轻柔、带点诡魅飘忽感的少女配音演员，20岁，气声细腻，语速轻缓似耳语，如暗夜魅影般捉摸不透。",
         "lines": {
-            "skill": "来无影，去无踪，你抓不住我哟……",
-            "death": "这一缕残魂……终究散了……",
-            "win": "生人退散，黑夜归我所有。",
+            "skill": "嘘，你碰到的是影子。",
+            "death": "这次……真没人看见我了。",
+            "win": "我一直都在你旁边呀。",
         },
         "seeds": [119, 219, 319],
     },
@@ -260,9 +270,10 @@ ROLE_SPECS: Dict[str, Dict[str, Any]] = {
         "anchor_text": "哎呀，看你孤零零的多可怜呀。何必再为他们卖命？来奴家这边不好吗？",
         "anchor_instruct": "妩媚娇嗔、风情万种的御姐女配音演员，25岁，如三国杀貂蝉般声线娇柔撩人、尾音婉转带笑意，暗藏蛊惑之力。",
         "lines": {
-            "skill": "何必苦苦挣扎？乖乖归顺奴家吧~",
-            "death": "好狠的心……真不懂怜香惜玉……",
-            "win": "嘻嘻，谁能逃出奴家的掌心呢？",
+            "skill": "他们丢下你了。跟我走吧。",
+            "death": "你也要……松手吗？",
+            "win": "瞧，你还是舍不得走。",
+            "alt": "哎呀，原来是妈妈。",
         },
         "seeds": [120, 220, 320],
     },
@@ -271,9 +282,10 @@ ROLE_SPECS: Dict[str, Dict[str, Any]] = {
         "anchor_text": "哟，诸位兜里揣着这么多好宝贝，放着多浪费呀，不如交给我替你们保管吧！",
         "anchor_instruct": "狡黠轻狂的青年男配音演员，23岁，语调油滑灵动、带点江湖气和得意坏笑，节奏轻快利落。",
         "lines": {
-            "skill": "手里的好牌，我就笑纳啦！",
-            "death": "失策……今天栽了跟头……",
-            "win": "满载而归，多谢诸位慷慨相赠！",
+            "skill": "劳驾，袖子抬一抬。",
+            "death": "谁把我的口袋……缝上了？",
+            "win": "各位慢走，东西就别找了。",
+            "alt": "咦？这不都是我的牌吗？",
         },
         "seeds": [121, 221, 321],
     },
@@ -283,9 +295,10 @@ ROLE_SPECS: Dict[str, Dict[str, Any]] = {
         "anchor_text": "哼，什么阵营、什么道义，统统都是废话！强者生，弱者死，敢不敢跟我赌命！",
         "anchor_instruct": "狂傲暴烈、唯我独尊的青年男配音演员，26岁，声线铿锵霸道，如三国杀吕布般桀骜不驯、目空一切。",
         "lines": {
-            "skill": "生死由命，敢不敢与我赌这一局！",
-            "death": "哼，这一局……算你走运……",
-            "win": "神挡杀神，这天下唯我独尊！",
+            "skill": "一局定生死。出什么？",
+            "death": "早知道……就出布了。",
+            "win": "还敢跟我猜拳吗？",
+            "alt": "手藏好了，一起出！",
         },
         "seeds": [122, 222, 322],
     },
@@ -294,9 +307,9 @@ ROLE_SPECS: Dict[str, Dict[str, Any]] = {
         "anchor_text": "拿钱办事是规矩，但要是有人想拿我当垫背的，那这笔账就得重新算算了。",
         "anchor_instruct": "冷峻沧桑的成年男配音演员，34岁，声线干练低沉，带独狼式的疏离、精明与狠劲，吐字沉稳。",
         "lines": {
-            "skill": "契约已破，从现在起，我只为自己而战！",
-            "death": "这笔买卖……亏大发了……",
-            "win": "独活到最后，所有赏金尽归我手！",
+            "skill": "这条命，我自己赎了。",
+            "death": "定金……恕不奉还。",
+            "win": "钱货两清，后会无期。",
         },
         "seeds": [123, 223, 323],
     },
@@ -305,9 +318,10 @@ ROLE_SPECS: Dict[str, Dict[str, Any]] = {
         "anchor_text": "别急着下结论嘛，你眼见的不一定是真，耳听的也未必是实，好好猜猜看咯。",
         "anchor_instruct": "笑面藏刀、玩世不恭的青年男配音演员，27岁，声线清润戏谑，如三国杀贾诩、戏志才般捉摸不定、从容戏弄众人。",
         "lines": {
-            "skill": "真真假假，你猜哪个才是真正的我？",
-            "death": "戏演砸了……哈哈，甘拜下风……",
-            "win": "兵不厌诈，诸位都被我耍得团团转呢！",
+            "skill": "好眼力，赏我两张如何？",
+            "death": "散场了……还不肯鼓掌？",
+            "win": "我说过吧，我跟你一伙的。",
+            "alt": "这张脸，你也信？",
         },
         "seeds": [124, 224, 324],
     },
@@ -316,13 +330,26 @@ ROLE_SPECS: Dict[str, Dict[str, Any]] = {
         "anchor_text": "镜中观花，水中望月。你所倚仗的一切本领，转瞬之间便会成为我的倒影。",
         "anchor_instruct": "清冷神秘、中性偏清澈的配音演员，24岁，声线干净通透，语调平静悠远，如三国杀左慈般超然莫测。",
         "lines": {
-            "skill": "你的招式，现在归我了。",
-            "death": "回声散尽……一切归于沉寂……",
-            "win": "千面百相，皆为我用！",
+            "skill": "借你一句话，听好。",
+            "death": "还有谁……会记得我的声音？",
+            "win": "这一次，是我自己的声音。",
+            "alt": "你刚才，是这么说的。",
         },
         "seeds": [125, 225, 325],
     },
 }
+
+
+def render_voice_lines() -> str:
+    """Generate the JS module from the exact scripts used for synthesis."""
+    rows = ["// Generated by tools/generate_voices.py --sync-lines. Edit ROLE_SPECS there.",
+            "export const ROLE_VOICE_LINES = {"]
+    for role, spec in ROLE_SPECS.items():
+        rows.append(f"  {role}: {{")
+        for kind, line in spec["lines"].items():
+            rows.append(f"    {kind}: {json.dumps(line, ensure_ascii=False)},")
+        rows.append("  },")
+    return "\n".join(rows + ["};", ""])
 
 
 def detect_audiocpp() -> Optional[Tuple[Path, Path, Optional[Path], Path]]:
@@ -472,8 +499,8 @@ def synth_with_sapi_fallback(text: str, out_wav: Path) -> None:
 
 
 def _measure_loudnorm(ffmpeg_bin: str, src_wav: Path, pre_af: str) -> Optional[Dict[str, str]]:
-    """Pass 1 of two-pass linear loudnorm so short clips have zero pumping."""
-    af = f"{pre_af},loudnorm=I=-16:TP=-1.5:LRA=11:print_format=json"
+    """Measure integrated loudness before applying a fixed gain."""
+    af = f"{pre_af},loudnorm=I=-17:TP=-2:LRA=11:print_format=json"
     cmd = [
         ffmpeg_bin,
         "-hide_banner",
@@ -500,28 +527,34 @@ def _measure_loudnorm(ffmpeg_bin: str, src_wav: Path, pre_af: str) -> Optional[D
 
 
 def postprocess_to_ogg(ffmpeg_bin: str, src_wav: Path, dst_ogg: Path) -> None:
-    """Clean studio voice mastering: gentle trim, two-pass linear -16 LUFS, 44.1kHz 64kbps OGG Vorbis."""
+    """Keep the original pitch and breaths. Only spectral roles get audible reflections."""
+    role, kind = dst_ogg.stem.rsplit("_", 1)
+    trim = "silenceremove=start_periods=1:start_duration=0.01:start_silence=0.045:start_threshold=-43dB"
     pre_filters = [
         "highpass=f=70",
-        "silenceremove=start_periods=1:start_duration=0:start_threshold=-48dB:detection=peak",
-        "areverse",
-        "silenceremove=start_periods=1:start_duration=0:start_threshold=-48dB:detection=peak",
-        "areverse",
+        trim, "areverse", trim, "areverse",
     ]
+    if role in {"guard", "lord", "emperor", "reaper", "undead"}:
+        pre_filters.append("equalizer=f=175:t=q:w=0.85:g=1.6")
+    if role in {"knight", "loyalist", "madman", "cactus", "alchemist"}:
+        pre_filters.append("equalizer=f=3500:t=q:w=1.1:g=-2")
+    if kind == "death":
+        pre_filters.append("highshelf=f=4200:g=-1.5")
+    if role == "echo" and kind != "win":
+        pre_filters.append("aecho=0.82:0.9:115|230:0.22|0.09")
+    elif role in {"ghost", "undead", "reaper"}:
+        pre_filters.append("aecho=0.85:0.9:47|93:0.12|0.06")
     pre_af = ",".join(pre_filters)
     measured = _measure_loudnorm(ffmpeg_bin, src_wav, pre_af)
 
     if measured:
-        ln = (
-            f"loudnorm=I=-16:TP=-1.5:LRA=11:linear=true"
-            f":measured_I={measured['input_i']}"
-            f":measured_TP={measured['input_tp']}"
-            f":measured_LRA={measured['input_lra']}"
-            f":measured_thresh={measured['input_thresh']}"
-            f":offset={measured['target_offset']}"
-        )
+        # Short lines with high crest factors can cause loudnorm to silently switch
+        # to dynamic mode. Use measured gain and limit only the transient peaks.
+        gain_db = -17.0 - float(measured["input_i"])
+        ln = (f"volume={gain_db:.3f}dB,aresample=96000,"
+              "alimiter=limit=0.80:attack=5:release=65:level=false:latency=true")
     else:
-        ln = "loudnorm=I=-16:TP=-1.5:LRA=11"
+        ln = "loudnorm=I=-17:TP=-2:LRA=11"
 
     af = ",".join(
         pre_filters
@@ -545,6 +578,8 @@ def postprocess_to_ogg(ffmpeg_bin: str, src_wav: Path, dst_ogg: Path) -> None:
         "-ar", "44100",
         "-c:a", "libvorbis",
         "-b:a", "64k",
+        "-metadata", f"title={ROLE_SPECS[role]['lines'][kind]}",
+        "-metadata", f"artist={ROLE_SPECS[role]['name']}",
         "-f", "ogg",
         str(tmp_ogg),
     ]
@@ -616,8 +651,11 @@ def generate_role(
 
     pending_kinds = []
     for kind in kinds:
+        if kind not in spec["lines"]:
+            continue
         out_ogg = OUTPUT_DIR / f"{role_id}_{kind}.ogg"
-        if out_ogg.exists() and out_ogg.stat().st_size > 2000 and not force:
+        if (not force and out_ogg.exists() and out_ogg.stat().st_size > 2000
+                and spec["lines"][kind].encode("utf-8") in out_ogg.read_bytes()):
             results.append({"role": role_id, "kind": kind, "status": "skipped", "bytes": out_ogg.stat().st_size})
         else:
             pending_kinds.append(kind)
@@ -632,7 +670,8 @@ def generate_role(
             anchor_wav = ensure_role_anchor(role_id, backend_info, threads, force_anchors)
 
     seeds = spec.get("seeds", [101, 201, 301])
-    for kind_idx, kind in enumerate(pending_kinds):
+    for kind in pending_kinds:
+        kind_idx = list(spec["lines"]).index(kind)
         t0 = time.monotonic()
         text = spec["lines"][kind]
         out_ogg = OUTPUT_DIR / f"{role_id}_{kind}.ogg"
@@ -647,7 +686,7 @@ def generate_role(
         try:
             for attempt_idx, base_seed in enumerate(seeds):
                 raw_wav.unlink(missing_ok=True)
-                seed = base_seed + kind_idx * 31 + attempt_idx * 13
+                seed = base_seed + kind_idx * 31 + attempt_idx * 13 + spec.get("seed_offsets", {}).get(kind, 0)
                 try:
                     if backend == "audiocpp":
                         cli, vdes_model, base_model, cache_dir = backend_info
@@ -679,7 +718,7 @@ def generate_role(
                     else:
                         synth_with_sapi_fallback(text, raw_wav)
 
-                    ok, reason, dur = inspect_wav(raw_wav, min_dur=0.65, max_dur=7.5)
+                    ok, reason, dur = inspect_wav(raw_wav, min_dur=0.65, max_dur=5.4)
                     if ok:
                         postprocess_to_ogg(ffmpeg_bin, raw_wav, out_ogg)
                         sz = out_ogg.stat().st_size
@@ -710,13 +749,17 @@ def generate_role(
 def main() -> int:
     parser = argparse.ArgumentParser(description="Generate offline OGG voice clips for all 25 KillMom roles.")
     parser.add_argument("--roles", type=str, default="", help="Comma-separated role IDs to generate (default: all 25)")
-    parser.add_argument("--kinds", type=str, default="skill,death,win", help="Comma-separated kinds: skill,death,win")
+    parser.add_argument("--kinds", type=str, default="skill,death,win,alt", help="Comma-separated kinds: skill,death,win,alt")
     parser.add_argument("--force", action="store_true", help="Regenerate OGG clips even if target .ogg already exists")
     parser.add_argument("--force-anchors", action="store_true", help="Regenerate character voice anchors")
     parser.add_argument("--workers", type=int, default=3, help="Parallel role workers (default: 3)")
     parser.add_argument("--threads", type=int, default=8, help="CPU threads per worker for audiocpp_cli (default: 8)")
     parser.add_argument("--dry-run", action="store_true", help="Print detected backend and planned items without generating")
+    parser.add_argument("--sync-lines", action="store_true", help="Write web/voice-lines.js only, without synthesis")
     args = parser.parse_args()
+    if args.sync_lines:
+        (REPO_ROOT / "web" / "voice-lines.js").write_text(render_voice_lines(), encoding="utf-8")
+        return 0
 
     ffmpeg_bin = shutil.which("ffmpeg")
     if not ffmpeg_bin:
@@ -751,7 +794,9 @@ def main() -> int:
         print(f"ERROR: Unknown role(s): {', '.join(unknown)}", file=sys.stderr)
         return 1
 
-    total_planned = len(selected_roles) * len(selected_kinds)
+    if not selected_kinds or set(selected_kinds) - {"skill", "death", "win", "alt"}:
+        parser.error("Expected skill, death, win or alt")
+    total_planned = sum(kind in ROLE_SPECS[r]["lines"] for r in selected_roles for kind in selected_kinds)
     print(f"[TTS] Planned: {len(selected_roles)} roles x {len(selected_kinds)} kinds = {total_planned} clips -> {OUTPUT_DIR}", flush=True)
     if args.dry_run:
         return 0

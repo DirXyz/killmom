@@ -2869,7 +2869,11 @@ input, select, button {
   flex: 1;
   overflow-y: auto;
   padding: 4px 2px;
-  min-height: 230px;
+  min-height: min(230px, 32dvh);
+}
+@media (max-height: 500px) {
+  .settings-modal-card { padding: 12px 16px; }
+  .settings-tab-body { min-height: 0; flex: 1 1 auto; }
 }
 .settings-pane {
   display: flex;
@@ -2951,6 +2955,33 @@ input, select, button {
   font-weight: 800;
   cursor: pointer;
 }
+.voice-library {
+  background: linear-gradient(165deg, #fff 45%, #fff8df);
+  gap: 10px;
+}
+.voice-picker, .voice-audition {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.voice-picker { border-top: 1px solid #d5dce9; padding-top: 8px; }
+.voice-picker select { flex: 1; min-width: 0; cursor: pointer; }
+.voice-picker .mini-switch { flex-shrink: 0; }
+#voice-portrait, #voice-portrait svg { display: block; width: 42px; height: 42px; }
+#voice-takes .seg-btn { min-width: 0; padding: 8px 2px; }
+#voice-takes .seg-btn[hidden] { display: none; }
+.voice-library :focus-visible { outline: 3px solid #1262d3; outline-offset: 2px; }
+.voice-audition { min-height: 42px; margin-top: 2px; }
+#voice-text { flex: 1; color: var(--ink-text); font-size: 14px; font-weight: 800; line-height: 1.5; }
+#voice-text::before { content: "「"; }
+#voice-text::after { content: "」"; }
+#voice-play { flex: none; min-width: 64px; }
+#voice-hint { color: #854d0e; font-weight: 700; }
+@media (max-width: 390px) {
+  .voice-picker { gap: 5px; }
+  #voice-portrait, #voice-portrait svg { width: 32px; height: 32px; }
+  #voice-takes .seg-btn { font-size: 11px; }
+}
 .keybind-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -2996,8 +3027,26 @@ body:not(.platform-android) .android-only {
 }
 
 .platform-android #offline-setup { margin-bottom: 12px; }
+.platform-pc #screen-connect { overflow-y: auto; justify-content: safe center; }
+.platform-pc .connect-shell { flex-shrink: 0; }
+.platform-pc #offline-setup {
+  align-items: center;
+  flex-flow: row wrap;
+  padding: 10px 18px;
+  margin-bottom: 16px;
+  background: #fffae7;
+}
+.platform-pc #offline-setup .field-group { flex-direction: row; align-items: center; gap: 10px; }
+.platform-pc #btn-start-offline { margin-left: auto; }
+.platform-pc .connect-grid .connect-box > p { min-height: 3em; }
+.platform-pc #btn-create-room { margin-top: auto; }
+@media (max-width: 760px) {
+  .platform-pc .connect-grid { grid-template-columns: minmax(0, 1fr); }
+  .platform-pc .offline-hint { display: none; }
+}
 .platform-android .offline-hint { color: var(--ink-muted); font-size: 12px; }
 .single-player #btn-mobile-chat,
+.single-player #ptt-pill,
 .single-player #btn-touch-ptt,
 .single-player #chat-panel { display: none !important; }
 
@@ -3557,11 +3606,19 @@ body.quality-low .seat-dizzy-stars {
 /* ==========================================================================
    Character Voice Dialogue Bubbles (2.5s auto-fade, mute-safe subtitles)
    ========================================================================== */
+#voice-caption {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+  z-index: 98;
+}
 .voice-line-bubble {
   position: absolute;
   z-index: 64;
   transform: translate(-50%, -100%);
-  max-width: min(260px, 78vw);
+  width: max-content;
+  max-width: min(350px, calc(100% - 16px));
   padding: 6px 12px;
   border-radius: 16px;
   border: 2.5px solid var(--outline);
@@ -3575,8 +3632,7 @@ body.quality-low .seat-dizzy-stars {
   font-size: 13px;
   font-weight: 900;
   line-height: 1.3;
-  white-space: nowrap;
-  animation: voiceBubblePop 2.5s ease-out forwards;
+  animation: voiceBubblePop var(--voice-duration, 2.5s) ease-out forwards;
 }
 .voice-line-bubble.kind-skill {
   border-color: #1e2540;
@@ -3609,15 +3665,19 @@ body.quality-low .seat-dizzy-stars {
   color: #fda4af;
 }
 .voice-line-text {
-  overflow: hidden;
-  text-overflow: ellipsis;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-wrap: pretty;
+}
+@media (prefers-reduced-motion: reduce) {
+  .voice-line-bubble { animation: none; }
 }
 @keyframes voiceBubblePop {
   0% {
     opacity: 0;
     transform: translate(-50%, -82%) scale(0.82);
   }
-  12% {
+  5% {
     opacity: 1;
     transform: translate(-50%, -102%) scale(1.03);
   }
@@ -3625,12 +3685,12 @@ body.quality-low .seat-dizzy-stars {
     opacity: 1;
     transform: translate(-50%, -100%) scale(1);
   }
-  82% {
+  92% {
     opacity: 1;
-    transform: translate(-50%, -104%) scale(1);
+    transform: translate(-50%, -100%) scale(1);
   }
   100% {
     opacity: 0;
-    transform: translate(-50%, -118%) scale(0.96);
+    transform: translate(-50%, -106%) scale(0.98);
   }
 }

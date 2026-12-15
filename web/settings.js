@@ -25,6 +25,7 @@ export const DEFAULT_CLIENT_SETTINGS = {
   bgm_enabled: true,
   sfx_enabled: true,
   voice_enabled: true,
+  voice_subtitles: true,
   pc_sensitivity: 100, // 50..200
   key_ptt: "v",
   key_confirm: "Enter",
@@ -92,6 +93,7 @@ export function sanitizeSettings(raw, isAndroid = false) {
   out.bgm_enabled = raw.bgm_enabled !== undefined ? Boolean(raw.bgm_enabled) : true;
   out.sfx_enabled = raw.sfx_enabled !== undefined ? Boolean(raw.sfx_enabled) : true;
   out.voice_enabled = raw.voice_enabled !== undefined ? Boolean(raw.voice_enabled) : true;
+  out.voice_subtitles = raw.voice_subtitles !== undefined ? Boolean(raw.voice_subtitles) : true;
   out.haptic_enabled = raw.haptic_enabled !== undefined ? Boolean(raw.haptic_enabled) : true;
 
   out.joystick_mode = ["auto", "fixed", "floating", "off"].includes(raw.joystick_mode)

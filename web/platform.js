@@ -41,6 +41,16 @@ if (platformInfo.hasOfflineGame) {
 }
 
 export function requestOfflineGame(command) {
+  if (!native) {
+    return apiFetch("/api/offline", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(command),
+    }).then(response => {
+      if (!response.ok) throw new Error("单机对局连接中断，请重新开局。");
+      return response.json();
+    });
+  }
   return new Promise((resolve, reject) => {
     const id = ++offlineRequestId;
     const timeout = setTimeout(() => {
@@ -125,6 +135,7 @@ export async function initPlatformInfo() {
       platformInfo.protocolVersion = Number(info.protocol_version || CLIENT_PROTOCOL_VERSION);
       platformInfo.mirrorPrefix = info.mirror_prefix || "";
       platformInfo.serverConfig = info.config || null;
+        platformInfo.hasOfflineGame = Boolean(info.offline);
       platformInfo.frozen = Boolean(info.frozen);
       platformInfo.repo = info.repo || platformInfo.repo;
     }

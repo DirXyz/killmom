@@ -9,7 +9,8 @@ import {
   initSurfaceTextures,
 } from "./art.js";
 import { SoundEngine, VoiceChat } from "./audio.js";
-import { ROLE_VOICE_LINES, SKILL_EVENT_VOICE_ROLE } from "./voice-lines.js";
+import { ROLE_VOICE_LINES } from "./voice-lines.js";
+import { voiceForEvent, TAKE_LABELS } from "./voice-events.js";
 import { hasSkillArt, roleCardArt, skillArt } from "./role-art.js";
 import { InputManager } from "./input.js";
 import {
@@ -77,6 +78,7 @@ function showScreen(name) {
   Object.entries(screens).forEach(([k, el]) => {
     el.classList.toggle("hidden", k !== name);
   });
+  if (prevScreen !== name) resetRoleVoices();
   if (name !== "game") {
     clearTimeout(roleTapTimer);
     roleTapTimer = undefined;
@@ -443,6 +445,7 @@ function applyAllClientSettings(cfg) {
   initSurfaceTextures(cfg.graphics_quality || "high");
 
   sound.applySettings(cfg);
+  if (!cfg.voice_subtitles) $("voice-caption").replaceChildren();
   inputMgr.applySettings(cfg);
   if (vfx) {
     vfx.applyGraphicsSettings({
@@ -537,6 +540,10 @@ function syncSettingsModalUI(cfg) {
   if ($("set-bgm-chk")) $("set-bgm-chk").checked = Boolean(cfg.bgm_enabled);
   if ($("set-sfx-chk")) $("set-sfx-chk").checked = Boolean(cfg.sfx_enabled);
   if ($("set-voice-chk")) $("set-voice-chk").checked = Boolean(cfg.voice_enabled);
+  $("set-voice-subtitles").checked = cfg.voice_subtitles;
+  const canListen = cfg.voice_enabled && !cfg.muted && cfg.master_volume > 0 && cfg.voice_volume > 0;
+  $("voice-play").disabled = !canListen;
+  $("voice-hint").hidden = canListen;
 
   if ($("set-pc-sens")) {
     $("set-pc-sens").value = cfg.pc_sensitivity;
@@ -580,6 +587,8 @@ function openSettingsModal(defaultTab = "general") {
 }
 
 function switchSettingsTab(tabName) {
+  document.querySelector(".settings-tab-body").scrollTop = 0;
+  if (tabName !== "audio") sound.stopVoicePreview();
   state.capturingKeyField = null;
   document.body.dataset.capturingKey = "0";
   document.querySelectorAll("[data-settings-tab]").forEach((b) => {
@@ -631,13 +640,12 @@ async function bootstrapApp() {
     $("set-version-info").textContent = `当前 ${verText} · 协议 v${platformInfo.protocolVersion}`;
   }
 
+  $("offline-setup").classList.toggle("hidden", !platformInfo.hasOfflineGame);
   if (platformInfo.isAndroid) {
     $("host-connect-box").classList.add("hidden");
     $("connect-grid").classList.add("android-single");
     $("mobile-game-feed").append($("center-stats"), $("csgo-feed"));
-    $("offline-setup").classList.toggle("hidden", !platformInfo.hasOfflineGame);
-    $("join-box-desc").innerHTML =
-      "手机端请蹭 <strong>PC 房主</strong> 开的局（推荐 PC 开“只开房当裁判”+ 樱花映射 TCP 隧道，贴上<strong>地址:端口</strong>就能丝滑直连）。";
+    $("join-box-desc").textContent = "请输入电脑房主发来的局域网地址或映射地址，选择上桌或旁观。";
   }
 
   applyAllClientSettings(cfg);
@@ -970,17 +978,13 @@ function connectToRoom(rawAddr, nickname, { asSpectator = false, spectatorHost =
         voice.handleIncomingFrame(buf);
       },
       onError: (errText) => {
-        showToast(errText || "连不上房主啦，点一下“测测通不通”看看端口开没开。", true);
+        showToast(errText || "未能连接房主，请点“测试连接”检查地址和端口。", true);
       },
       onClose: () => {
         if (state.transport === transport) {
           state.transport = null;
           state.you = null;
           state.lobby = null;
-          if (state.winVoiceTimer) {
-            clearTimeout(state.winVoiceTimer);
-            state.winVoiceTimer = null;
-          }
           state.game = null;
           resetInteractiveGameState();
           $("prompt-modal").classList.add("hidden");
@@ -1094,6 +1098,7 @@ function handleServerMessage(msg) {
         if (feedEl) feedEl.innerHTML = "";
         $("gameover-banner-overlay")?.classList.add("hidden");
         if (prevPhase === "game_over") {
+          resetRoleVoices();
           sound.restartBgm();
         }
       }
@@ -1290,81 +1295,37 @@ function showCutIn(iconHtml, title, sub, borderColor = "#ffc312") {
   }, 1520);
 }
 
-function spawnVoiceLineBubble(seat, roleId, kind = "skill") {
-  const line = ROLE_VOICE_LINES[roleId]?.[kind];
-  if (!line) return;
-  const layer = $("vfx-dom-layer");
-  const stage = $("table-stage");
-  if (!layer || !stage) return;
+const previousTakes = new Map();
 
-  const seatKey = seat != null ? String(seat) : "stage";
-  layer.querySelectorAll(`.voice-line-bubble[data-voice-seat="${seatKey}"]`).forEach((n) => n.remove());
+function resetRoleVoices() {
+  sound.clearVoiceQueue();
+  previousTakes.clear();
+  $("voice-caption").replaceChildren();
+}
 
-  const sr = stage.getBoundingClientRect();
-  let x = sr.width / 2;
-  let y = Math.max(82, sr.height * 0.24);
-
-  if (seat != null && kind !== "win") {
-    const pod = document.querySelector(`[data-seat-pod="${seat}"]`);
-    const pos = getSeatStagePos(seat);
-    if (pod && pos) {
-      const pr = pod.getBoundingClientRect();
-      x = Math.max(96, Math.min(sr.width - 96, pos.x));
-      y = Math.max(54, pr.top - sr.top - 8);
-    } else if (pos) {
-      x = Math.max(96, Math.min(sr.width - 96, pos.x));
-      y = Math.max(54, pos.y - 52);
-    }
-  } else if (kind === "win") {
-    x = sr.width / 2;
-    y = Math.max(88, sr.height * 0.22);
-  }
-
-  const roleName = ROLE_META[roleId]?.name || "";
+function showVoiceCaption({ seat, role, take }, seconds) {
+  if (state.currentScreen !== "game" || !getSettings().voice_subtitles) return;
+  const layer = $("voice-caption");
+  const pod = document.querySelector(`[data-seat-pod="${seat}"]`);
   const el = document.createElement("div");
-  el.className = `voice-line-bubble kind-${kind}`;
-  el.dataset.voiceSeat = seatKey;
-  el.style.left = `${x}px`;
-  el.style.top = `${y}px`;
+  const kind = take === "alt" ? "skill" : take;
+  el.className = "voice-line-bubble kind-" + kind;
+  el.style.setProperty("--voice-duration", Math.max(2.2, seconds + 0.3) + "s");
   el.innerHTML = `
-    ${roleName ? `<span class="voice-line-role-tag">${esc(roleName)}</span>` : ""}
-    <span class="voice-line-text">「${esc(line)}」</span>
+    <span class="voice-line-role-tag">${seat}号 · ${esc(ROLE_META[role].name)}</span>
+    <span class="voice-line-text">${esc(ROLE_VOICE_LINES[role][take])}</span>
   `;
-  layer.appendChild(el);
-  setTimeout(() => el.remove(), 2550);
-}
-
-function triggerRoleVoice(roleId, kind = "skill", seat = null) {
-  if (!roleId || !ROLE_VOICE_LINES[roleId]?.[kind]) return false;
-  spawnVoiceLineBubble(seat, roleId, kind);
-  sound.playRoleVoice(roleId, kind).catch(() => {});
-  return true;
-}
-
-function pickGameOverVoiceTarget(g, winner, isSpectator) {
-  const players = Array.isArray(g?.players) ? g.players : [];
-  if (!players.length || !winner) return null;
-  if (!isSpectator && g?.my_seat != null) {
-    const me = players.find((p) => p.seat === g.my_seat);
-    if (me && me.role && ROLE_VOICE_LINES[me.role] && (me.faction === winner || me.role === winner)) {
-      return { roleId: me.role, seat: me.seat };
-    }
-  }
-  if (winner === "mom") {
-    const mom = players.find((p) => p.role === "mom") || players.find((p) => p.faction === "mom");
-    if (mom?.role) return { roleId: mom.role, seat: mom.seat };
-  } else if (winner === "killer") {
-    const aliveKiller =
-      players.find((p) => p.faction === "killer" && p.status === "alive" && p.role) ||
-      players.find((p) => p.faction === "killer" && p.role);
-    if (aliveKiller?.role) return { roleId: aliveKiller.role, seat: aliveKiller.seat };
-  } else {
-    const solo =
-      players.find((p) => p.role === winner) ||
-      players.find((p) => p.faction === winner && p.role);
-    if (solo?.role) return { roleId: solo.role, seat: solo.seat };
-  }
-  return null;
+  layer.replaceChildren(el);
+  const stage = layer.getBoundingClientRect();
+  const edge = el.offsetWidth / 2 + 8;
+  const center = stage.width / 2;
+  const rect = pod && state.game?.phase !== "game_over" ? pod.getBoundingClientRect() : null;
+  const x = rect ? rect.left - stage.left + rect.width / 2 : center;
+  const y = rect ? rect.top - stage.top - 8 : stage.height * 0.19;
+  el.style.left = Math.max(edge, Math.min(stage.width - edge, x)) + "px";
+  el.style.top = Math.max(el.offsetHeight + 10, Math.min(stage.height - 8, y)) + "px";
+  el.addEventListener("animationend", () => el.remove(), { once: true });
+  setTimeout(() => el.remove(), Math.max(2300, seconds * 1000 + 400));
 }
 
 function processNewEvents(events) {
@@ -1374,7 +1335,6 @@ function processNewEvents(events) {
     return p ? `${s}号 ${p.name}` : `${s}号`;
   };
   const isSpectator = Boolean(state.you?.is_spectator || g?.is_spectator);
-  let playedDeathVoiceInBatch = false;
 
   for (const evt of events) {
     if (evt.id <= state.lastEventId) continue;
@@ -1382,28 +1342,12 @@ function processNewEvents(events) {
     sound.playEvent(evt.type);
     if (vfx) vfx.triggerEvent(evt);
 
-    const mappedSkillVoiceRole = SKILL_EVENT_VOICE_ROLE[evt.type];
-    if (mappedSkillVoiceRole) {
-      triggerRoleVoice(mappedSkillVoiceRole, "skill", evt.source_seat ?? evt.seat ?? null);
-    } else if (evt.type === "role_revealed" && evt.role === "trickster") {
-      triggerRoleVoice("trickster", "skill", evt.seat ?? null);
-    } else if (evt.type === "game_over") {
-      const winner = evt.winner || g?.winner;
-      const target = pickGameOverVoiceTarget(g, winner, isSpectator);
-      if (target) {
-        if (state.winVoiceTimer) {
-          clearTimeout(state.winVoiceTimer);
-          state.winVoiceTimer = null;
-        }
-        if (playedDeathVoiceInBatch) {
-          state.winVoiceTimer = setTimeout(() => {
-            state.winVoiceTimer = null;
-            triggerRoleVoice(target.roleId, "win", target.seat);
-          }, 1700);
-        } else {
-          triggerRoleVoice(target.roleId, "win", target.seat);
-        }
-      }
+    const line = voiceForEvent(evt, g, isSpectator, previousTakes);
+    if (line) {
+      sound.playRoleVoice(line.role, line.take, {
+        seat: line.seat,
+        onStart: getSettings().voice_subtitles ? seconds => showVoiceCaption(line, seconds) : undefined,
+      });
     }
 
     if (evt.type === "card_drawn") {
@@ -1586,28 +1530,8 @@ function processNewEvents(events) {
       sound.playEvent("card_slash");
       spawnSeatDeathSlash(evt.seat);
       const isLocalSelf = !isSpectator && evt.seat === g?.my_seat;
-      const deadPlayer = g?.players?.find((p) => p.seat === evt.seat);
-      if (isLocalSelf) {
-        if (!seatCardImpacts.has(evt.seat)) {
-          triggerSelfDeathOverlay();
-        }
-        const selfRole = deadPlayer?.role || evt.role;
-        if (selfRole && selfRole !== "unknown") {
-          if (triggerRoleVoice(selfRole, "death", evt.seat)) {
-            playedDeathVoiceInBatch = true;
-          }
-        }
-      } else {
-        const isPublicOrGod = Boolean(
-          deadPlayer?.revealed || g?.god_view || g?.phase === "game_over"
-        );
-        const visibleRole =
-          deadPlayer?.role && deadPlayer.role !== "unknown" ? deadPlayer.role : null;
-        if (isPublicOrGod && visibleRole) {
-          if (triggerRoleVoice(visibleRole, "death", evt.seat)) {
-            playedDeathVoiceInBatch = true;
-          }
-        }
+      if (isLocalSelf && !seatCardImpacts.has(evt.seat)) {
+        triggerSelfDeathOverlay();
       }
     } else if (evt.type === "skill_guard") {
       triggerSeatJuice(evt.source_seat, "juice-bounce");
@@ -2117,6 +2041,7 @@ $("nick-modal-input")?.addEventListener("keydown", (e) => {
   btn?.addEventListener("click", () => openSettingsModal("general"));
 });
 $("btn-set-close")?.addEventListener("click", () => {
+  sound.stopVoicePreview();
   state.capturingKeyField = null;
   document.body.dataset.capturingKey = "0";
   $("settings-modal").classList.add("hidden");
@@ -2177,19 +2102,79 @@ $("set-voice-chk")?.addEventListener("change", () => {
   updateClientSettings({ voice_enabled: $("set-voice-chk").checked }, platformInfo);
 });
 
+$("set-voice-subtitles").addEventListener("change", e => {
+  updateClientSettings({ voice_subtitles: e.target.checked }, platformInfo);
+});
+
+let previewTake = "skill";
+const previewRole = $("voice-role");
+const previewButton = $("voice-play");
+for (const faction of ["妈妈阵营", "杀手阵营", "独立阵营"]) {
+  const group = document.createElement("optgroup");
+  group.label = faction;
+  for (const role of Object.keys(ROLE_VOICE_LINES)) {
+    if (ROLE_META[role].factionName === faction) group.append(new Option(ROLE_META[role].name, role));
+  }
+  previewRole.append(group);
+}
+
+function showVoicePreview(take) {
+  sound.stopVoicePreview();
+  const role = previewRole.value;
+  const lines = ROLE_VOICE_LINES[role];
+  previewTake = lines[take] ? take : "skill";
+  const [first, second] = TAKE_LABELS[role] || (lines.alt ? ["技能一", "技能二"] : ["技能"]);
+  const labels = { skill: first, alt: second, death: "出局", win: "胜利" };
+  $("voice-portrait").innerHTML = getRoleSvg(role);
+  $("voice-text").textContent = lines[previewTake];
+  for (const button of document.querySelectorAll("[data-take]")) {
+    const key = button.dataset.take;
+    button.hidden = !lines[key];
+    button.textContent = labels[key] || "";
+    button.classList.toggle("active", key === previewTake);
+    button.setAttribute("aria-pressed", String(key === previewTake));
+  }
+}
+
+function listenToPreview() {
+  if (previewButton.disabled) return;
+  sound.stopVoicePreview();
+  const started = sound.playRoleVoice(previewRole.value, previewTake, {
+    preview: true,
+    onEnd: () => { previewButton.textContent = "试听"; previewButton.setAttribute("aria-pressed", "false"); },
+  });
+  if (started) {
+    previewButton.textContent = "停止";
+    previewButton.setAttribute("aria-pressed", "true");
+  }
+  else showToast("等当前台词播完再试听吧。");
+}
+
+previewRole.addEventListener("change", () => showVoicePreview(previewTake));
+$("voice-takes").addEventListener("click", e => {
+  if (e.target.dataset.take) showVoicePreview(e.target.dataset.take);
+});
+previewButton.addEventListener("click", () => {
+  if (previewButton.getAttribute("aria-pressed") === "true") sound.stopVoicePreview();
+  else listenToPreview();
+});
+showVoicePreview("skill");
+
 const bindVolSlider = (id, key, channel) => {
   const el = $(id);
   if (!el) return;
   el.addEventListener("input", () => {
     updateClientSettings({ [key]: Number(el.value), muted: false }, platformInfo);
   });
-  el.addEventListener("change", () => sound.playPreviewTone(channel));
-  el.addEventListener("pointerup", () => sound.playPreviewTone(channel));
+  el.addEventListener("change", () => {
+    if (channel === "voice") listenToPreview();
+    else sound.playPreviewTone(channel);
+  });
 };
 bindVolSlider("set-master-vol", "master_volume", "sfx");
 bindVolSlider("set-bgm-vol", "bgm_volume", "bgm");
 bindVolSlider("set-sfx-vol", "sfx_volume", "sfx");
-bindVolSlider("set-voice-vol", "voice_volume", "sfx");
+bindVolSlider("set-voice-vol", "voice_volume", "voice");
 
 $("set-pc-sens")?.addEventListener("input", () => {
   updateClientSettings({ pc_sensitivity: Number($("set-pc-sens").value) }, platformInfo);
@@ -2633,10 +2618,6 @@ async function leaveRoom() {
     try {
       await apiFetch("/api/host/stop", { method: "POST" });
     } catch (_) {}
-  }
-  if (state.winVoiceTimer) {
-    clearTimeout(state.winVoiceTimer);
-    state.winVoiceTimer = null;
   }
   state.game = null;
   state.lobby = null;
@@ -4334,7 +4315,7 @@ function renderGameOverCenterBar(g) {
     </div>
     <div class="gameover-center-reason">${esc(g.win_reason)}</div>
   `;
-  if (state.you?.is_host) {
+  if (!state.offline && state.you?.is_host) {
     $("btn-center-restart").onclick = () => sendWs({ type: "restart_lobby" });
   }
   if (state.offline) $("btn-offline-restart").onclick = leaveRoom;
@@ -4358,7 +4339,7 @@ function renderGameOverCenterBar(g) {
       ));
       overlay.innerHTML = `
         <div class="gameover-banner-card">
-          <div class="gameover-banner-title">${isVictory ? "Victory!" : "Game Over"}</div>
+          <div class="gameover-banner-title">${isSpec ? "对局结束" : isVictory ? "你赢了！" : "惜败"}</div>
           <div class="gameover-banner-sub">${esc(g.winner_name)}获胜 · ${esc(g.win_reason)}</div>
           <div class="gameover-banner-hint">点击任意处收起横幅</div>
         </div>

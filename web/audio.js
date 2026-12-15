@@ -99,17 +99,12 @@ export class SoundEngine {
     this.buffers = new Map();
     this.voiceBuffers = new Map();
     this._voicePending = new Map();
-    this._voiceFailed = new Set();
-    this._voiceMaxCache = 48;
+    this._voiceMaxCache = 24;
     this.voiceGain = null;
-    this._activeVoiceSource = null;
-    this._activeVoiceClipGain = null;
-    this._activeVoiceKey = null;
     this._voiceQueue = [];
-    this._voiceMaxQueue = 3;
-    this._voiceDraining = false;
-    this._voiceGapTimer = null;
-    this._voicePlaySeq = 0;
+    this._voiceCurrent = null;
+    this._voiceDuck = 1;
+    this._duckRaf = null;
     this._loading = false;
     this._unlocked = false;
 
@@ -162,8 +157,8 @@ export class SoundEngine {
     this.sfxVolume = Math.max(0, Math.min(1, Number(cfg.sfx_volume ?? 85) / 100));
     this.voiceVolume = Math.max(0, Math.min(1, Number(cfg.voice_volume ?? 100) / 100));
     this._syncVoiceGainNow();
-    if (this.muted || !this.voiceEnabled) {
-      this.clearVoiceQueue(true);
+    if (this._effectiveVoiceGain() <= 0.001 && this._voiceCurrent?.audible) {
+      this.clearVoiceQueue();
     }
     this._syncBgmState();
   }
@@ -186,7 +181,7 @@ export class SoundEngine {
 
   _effectiveVoiceGain() {
     if (this.muted || !this.voiceEnabled) return 0;
-    return Math.max(0, Math.min(1.25, this.masterVolume * this.sfxVolume * this.voiceVolume));
+    return Math.max(0, Math.min(1.25, this.masterVolume * this.voiceVolume));
   }
 
   _syncVoiceGainNow() {
@@ -207,7 +202,7 @@ export class SoundEngine {
 
   _applyBgmVolumeNow() {
     if (!this._bgmAudio) return;
-    const v = Math.max(0, Math.min(1, this._effectiveBgmGain() * this._bgmFadeMult));
+    const v = Math.max(0, Math.min(1, this._effectiveBgmGain() * this._bgmFadeMult * this._voiceDuck));
     this._bgmAudio.volume = v;
   }
 
@@ -339,8 +334,10 @@ export class SoundEngine {
   playPreviewTone(channel = "sfx") {
     const ctx = this._ensureCtx();
     if (!ctx) return;
-    const base = channel === "bgm" ? this.masterVolume * this.bgmVolume : this.masterVolume * this.sfxVolume;
-    const g = this.muted ? 0 : Math.max(0.01, base * 0.16);
+    const base = channel === "bgm"
+      ? (this.bgmEnabled ? this.masterVolume * this.bgmVolume : 0)
+      : this._effectiveSfxGain();
+    const g = this.muted ? 0 : base * 0.16;
     if (g <= 0) return;
     const now = ctx.currentTime;
     const osc = ctx.createOscillator();
@@ -383,39 +380,29 @@ export class SoundEngine {
     return this.ctx;
   }
 
-  _stopActiveVoice(fadeSec = 0.045) {
-    const prevSrc = this._activeVoiceSource;
-    const prevGain = this._activeVoiceClipGain;
-    this._activeVoiceSource = null;
-    this._activeVoiceClipGain = null;
-    this._activeVoiceKey = null;
-    if (this._voiceGapTimer) {
-      clearTimeout(this._voiceGapTimer);
-      this._voiceGapTimer = null;
-    }
-    if (!prevSrc) return;
-    try {
-      prevSrc.onended = null;
-      const ctx = this.ctx;
-      if (ctx && prevGain && fadeSec > 0) {
-        const now = ctx.currentTime;
-        prevGain.gain.cancelScheduledValues(now);
-        prevGain.gain.setValueAtTime(Math.max(0.0001, prevGain.gain.value), now);
-        prevGain.gain.linearRampToValueAtTime(0.0001, now + fadeSec);
-        prevSrc.stop(now + fadeSec + 0.01);
-      } else {
-        prevSrc.stop();
-      }
-    } catch (_) {}
+  // Keep the music transition and speech envelope independent during track changes.
+  _duckMusic(speaking) {
+    if (!this._bgmAudio) return;
+    if (this._duckRaf !== null) cancelAnimationFrame(this._duckRaf);
+    const from = this._voiceDuck;
+    const target = speaking ? 0.4 : 1;
+    const start = performance.now();
+    const step = now => {
+      const t = Math.min(1, Math.max(0, (now - start) / (speaking ? 90 : 320)));
+      this._voiceDuck = from + (target - from) * t;
+      this._applyBgmVolumeNow();
+      this._duckRaf = t < 1 ? requestAnimationFrame(step) : null;
+    };
+    step(start);
   }
 
-  clearVoiceQueue(stopActive = true) {
-    this._voiceQueue = [];
-    this._voicePlaySeq += 1;
-    this._voiceDraining = false;
-    if (stopActive) {
-      this._stopActiveVoice(0.045);
-    }
+  clearVoiceQueue() {
+    this._voiceQueue.length = 0;
+    this._voiceCurrent?.finish(false);
+  }
+
+  stopVoicePreview() {
+    if (this._voiceCurrent?.preview) this.clearVoiceQueue();
   }
 
   async _loadRoleVoiceBuffer(key, url) {
@@ -426,7 +413,6 @@ export class SoundEngine {
       this.voiceBuffers.set(key, cached);
       return cached;
     }
-    if (this._voiceFailed.has(key)) return null;
     if (this._voicePending.has(key)) return this._voicePending.get(key);
 
     const ctx = this._ensureCtx();
@@ -435,10 +421,7 @@ export class SoundEngine {
     const task = (async () => {
       try {
         const resp = await fetch(url);
-        if (!resp.ok) {
-          this._voiceFailed.add(key);
-          return null;
-        }
+        if (!resp.ok) return null;
         const arr = await resp.arrayBuffer();
         const buf = await ctx.decodeAudioData(arr);
         if (this.voiceBuffers.size >= this._voiceMaxCache) {
@@ -448,7 +431,6 @@ export class SoundEngine {
         this.voiceBuffers.set(key, buf);
         return buf;
       } catch (_) {
-        this._voiceFailed.add(key);
         return null;
       } finally {
         this._voicePending.delete(key);
@@ -459,134 +441,89 @@ export class SoundEngine {
     return task;
   }
 
-  async playRoleVoice(roleId, kind = "skill") {
-    if (!roleId || !["skill", "death", "win"].includes(kind)) return false;
-    if (this._suspended || this._effectiveVoiceGain() <= 0.001) return false;
-    const ctx = this._ensureCtx();
-    if (!ctx) return false;
+  playRoleVoice(roleId, take, { onStart, onEnd, preview = false, seat } = {}) {
+    if (this._suspended || !roleId || !["skill", "alt", "death", "win"].includes(take)) return false;
+    const audible = this._effectiveVoiceGain() > 0.001;
+    if (!audible && !onStart) return false;
+    // A real event may interrupt an audition. Auditions never interrupt the game.
+    this.stopVoicePreview();
+    if (preview && this._voiceCurrent) return false;
+    const key = roleId + "_" + take;
+    const kind = take === "alt" ? "skill" : take;
+    const last = this._voiceQueue.at(-1) || this._voiceCurrent;
+    if (last?.key === key && last.seat === seat) return false;
 
-    const key = `${roleId}_${kind}`;
-    const url = `/static/assets/voice/${roleId}_${kind}.ogg`;
-
-    // Preload immediately so queued items play with zero fetch gap
-    const loadPromise = this._loadRoleVoiceBuffer(key, url);
-
-    // Avoid duplicate back-to-back enqueue of the exact same clip
-    const lastQueued = this._voiceQueue.length > 0 ? this._voiceQueue[this._voiceQueue.length - 1] : null;
-    if (lastQueued && lastQueued.key === key) {
-      return true;
-    }
-    if (!lastQueued && this._activeVoiceSource && this._activeVoiceKey === key) {
-      return true;
-    }
-
-    const item = { key, kind, loadPromise };
     if (kind === "win") {
-      // Let any currently playing clip finish naturally, drop stale queued skills, and play win next
-      this._voiceQueue = this._voiceQueue.filter((q) => q.kind === "death").slice(-1);
-      this._voiceQueue.push(item);
-    } else {
-      if (this._voiceQueue.length >= this._voiceMaxQueue) {
-        const dropIdx = this._voiceQueue.findIndex((q) => q.kind === "skill");
-        if (dropIdx >= 0) {
-          this._voiceQueue.splice(dropIdx, 1);
-        } else {
-          this._voiceQueue.shift();
-        }
-      }
-      this._voiceQueue.push(item);
+      this._voiceQueue = this._voiceQueue.filter(q => q.kind === "death").slice(-1);
+    } else if (this._voiceQueue.length >= 3) {
+      const skill = this._voiceQueue.findIndex(q => q.kind === "skill");
+      if (skill < 0 && kind === "skill") return false;
+      this._voiceQueue.splice(Math.max(0, skill), 1);
     }
-
-    if (!this._voiceDraining) {
-      this._drainVoiceQueue();
-    }
+    const buffer = audible
+      ? this._loadRoleVoiceBuffer(key, "/static/assets/voice/" + key + ".ogg").catch(() => null)
+      : null;
+    this._voiceQueue.push({ key, kind, seat, buffer, audible, preview, onStart, onEnd, queuedAt: Date.now() });
+    this._drainVoiceQueue();
     return true;
   }
 
   async _drainVoiceQueue() {
-    if (this._voiceDraining) return;
-    this._voiceDraining = true;
-    const seq = this._voicePlaySeq;
-    try {
-      while (this._voiceQueue.length > 0) {
-        if (seq !== this._voicePlaySeq || this._suspended || this._effectiveVoiceGain() <= 0.001) {
-          break;
-        }
-        const item = this._voiceQueue.shift();
-        const buf = await item.loadPromise;
-        if (!buf || seq !== this._voicePlaySeq || this._suspended || this._effectiveVoiceGain() <= 0.001) {
-          continue;
-        }
-        const ctx = this._ensureCtx();
-        if (!ctx) break;
-        await this._playVoiceBufferOnce(ctx, item.key, buf, seq);
-        if (this._voiceQueue.length > 0 && seq === this._voicePlaySeq && !this._suspended) {
-          await new Promise((resolve) => {
-            this._voiceGapTimer = setTimeout(() => {
-              this._voiceGapTimer = null;
-              resolve();
-            }, 90);
-          });
-        }
-      }
-    } finally {
-      if (seq === this._voicePlaySeq) {
-        this._voiceDraining = false;
-      }
+    if (this._voiceCurrent || this._suspended) return;
+    let item = this._voiceQueue.shift();
+    while (item?.kind === "skill" && Date.now() - item.queuedAt > 3200) {
+      item = this._voiceQueue.shift();
     }
-  }
+    if (!item) return;
+    this._voiceCurrent = item;
+    let timer, src, gain;
+    // The same cancellation path covers fetching, decoding, playback and silent captions.
+    item.finish = completed => {
+      if (this._voiceCurrent !== item) return;
+      clearTimeout(timer);
+      this._voiceCurrent = null;
+      if (src) {
+        src.onended = null;
+        try {
+          const now = this.ctx.currentTime;
+          gain.gain.cancelScheduledValues(now);
+          gain.gain.setTargetAtTime(0, now, 0.008);
+          src.stop(now + 0.04);
+        } catch (_) {}
+        this._duckMusic(false);
+      }
+      item.onEnd?.(completed);
+      this._drainVoiceQueue();
+    };
 
-  _playVoiceBufferOnce(ctx, key, buf, seq) {
-    return new Promise((resolve) => {
-      if (seq !== this._voicePlaySeq || this._suspended || this._effectiveVoiceGain() <= 0.001) {
-        resolve(false);
+    timer = setTimeout(() => item.finish(false), 5000);
+    const buf = await item.buffer;
+    if (this._voiceCurrent !== item) return;
+    clearTimeout(timer);
+    try {
+      if (!buf || !this.ctx || this._effectiveVoiceGain() <= 0.001) {
+        if (!item.onStart) return item.finish(false);
+        item.onStart(2.4);
+        timer = setTimeout(() => item.finish(true), 2400);
         return;
       }
-      try {
-        if (ctx.state === "suspended") {
-          ctx.resume().catch(() => {});
-        }
-        if (!this.voiceGain) {
-          this.voiceGain = ctx.createGain();
-          this.voiceGain.gain.value = this._effectiveVoiceGain();
-          this.voiceGain.connect(ctx.destination);
-        } else {
-          this._syncVoiceGainNow();
-        }
-
-        const src = ctx.createBufferSource();
-        src.buffer = buf;
-        const clipGain = ctx.createGain();
-        const now = ctx.currentTime;
-        clipGain.gain.setValueAtTime(0.001, now);
-        clipGain.gain.linearRampToValueAtTime(1.0, now + 0.012);
-        src.connect(clipGain);
-        clipGain.connect(this.voiceGain);
-
-        this._activeVoiceSource = src;
-        this._activeVoiceClipGain = clipGain;
-        this._activeVoiceKey = key;
-
-        let settled = false;
-        const finish = () => {
-          if (settled) return;
-          settled = true;
-          if (this._activeVoiceSource === src) {
-            this._activeVoiceSource = null;
-            this._activeVoiceClipGain = null;
-            this._activeVoiceKey = null;
-          }
-          resolve(true);
-        };
-        src.onended = finish;
-        // Fallback safety timeout in case onended never fires on suspended audio context
-        const guardMs = Math.max(400, Math.ceil((buf.duration || 3.0) * 1000) + 350);
-        setTimeout(finish, guardMs);
-        src.start(now);
-      } catch (_) {
-        resolve(false);
-      }
-    });
+      const ctx = this.ctx;
+      src = ctx.createBufferSource();
+      src.buffer = buf;
+      gain = ctx.createGain();
+      const now = ctx.currentTime;
+      gain.gain.setValueAtTime(0.001, now);
+      gain.gain.linearRampToValueAtTime(1, now + 0.012);
+      src.connect(gain);
+      gain.connect(this.voiceGain);
+      src.onended = () => item.finish(true);
+      src.start(now);
+      this._duckMusic(true);
+      timer = setTimeout(() => item.finish(false), Math.ceil(buf.duration * 1000) + 450);
+      item.onStart?.(buf.duration);
+    } catch (_) {
+      item.finish(false);
+    }
   }
 
   async _preloadAll() {
@@ -626,7 +563,7 @@ export class SoundEngine {
 
   suspend() {
     this._suspended = true;
-    this._stopActiveVoice(0.02);
+    this.clearVoiceQueue();
     if (this._bgmFadeRaf) {
       cancelAnimationFrame(this._bgmFadeRaf);
       this._bgmFadeRaf = null;

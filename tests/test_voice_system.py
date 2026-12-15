@@ -4,6 +4,7 @@ from pathlib import Path
 
 from game.constants import ROLES, RoomSettings
 from game.engine import GameEngine
+from tools.generate_voices import ROLE_SPECS, render_voice_lines
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 WEB_DIR = REPO_ROOT / "web"
@@ -39,17 +40,21 @@ class TestOfflineVoiceSystem(unittest.TestCase):
         self.assertNotIn("speechSynthesis", audio_js)
         self.assertNotIn("SpeechSynthesisUtterance", audio_js)
 
-    def test_all_75_ogg_voice_assets_exist_valid_and_within_budget(self):
+    def test_offline_voice_assets_match_scripts_and_fit_budget(self):
+        self.assertEqual(set(ROLE_SPECS), set(ROLES))
+        self.assertEqual((WEB_DIR / "voice-lines.js").read_text(encoding="utf-8"), render_voice_lines())
         total_bytes = 0
-        expected_count = len(ROLES) * 3
+        expected_count = sum(len(spec["lines"]) for spec in ROLE_SPECS.values())
+        self.assertEqual(len(list(VOICE_DIR.glob("*.ogg"))), expected_count)
         found = 0
         for role_id in ROLES:
-            for kind in ("skill", "death", "win"):
+            for kind, line in ROLE_SPECS[role_id]["lines"].items():
                 p = VOICE_DIR / f"{role_id}_{kind}.ogg"
                 self.assertTrue(p.is_file(), f"Missing voice asset: {p.name}")
                 data = p.read_bytes()
                 self.assertGreater(len(data), 2000, f"Voice asset suspiciously small: {p.name}")
                 self.assertTrue(data.startswith(b"OggS"), f"Invalid OGG magic header: {p.name}")
+                self.assertIn(line.encode("utf-8"), data, p.name)
                 total_bytes += len(data)
                 found += 1
         self.assertEqual(found, expected_count)
